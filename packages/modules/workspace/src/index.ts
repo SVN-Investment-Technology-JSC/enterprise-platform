@@ -47,3 +47,4 @@ export * from './lib/application/throttled-chat.service.js';
 export * from './lib/application/tenant-limits.port.js';
 export * from './lib/infrastructure/http-tenant-limits.gate.js';
 export * from './lib/infrastructure/postgres-workspace-store.js';
+export * from './lib/infrastructure/workspace-message-encryption.js';

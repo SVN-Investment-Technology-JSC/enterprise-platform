@@ -1,3 +1,4 @@
+import { MESSAGE_FIELDS, messageCipher, type MessageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
 import {
   CORE_CHAT_MESSAGE_EVENT,
   WORKSPACE_CHAT_MESSAGE_CREATED,
@@ -479,7 +480,17 @@ export class PostgresAssistantInbox implements AssistantInbox {
   async add(tenantId: string, userId: string, notice: DraftNotice): Promise<boolean> {
     const pool = await this.pool(tenantId);
     try {
-      const values = [notice.id, userId, notice.category, notice.title, notice.body, notice.link, notice.occurredAt];
+      // Tiêu đề/nội dung ghi bản mã khi tenant bật mã hoá (docs/ma-hoa-tin-nhan.md); chuỗi đã cắt theo trần cũ trước khi mã hoá.
+      const cipher = await messageCipher(pool);
+      const values = [
+        notice.id,
+        userId,
+        notice.category,
+        cipher.seal(NOTICE_TITLE, notice.title),
+        cipher.seal(NOTICE_BODY, notice.body),
+        notice.link,
+        notice.occurredAt,
+      ];
       const result = await pool
         .query(
           `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at, source_id)
@@ -544,10 +555,22 @@ export class PostgresAssistantInbox implements AssistantInbox {
           ORDER BY created_at DESC LIMIT $3`,
         [userId, BACKFILL_DAYS, BACKFILL_LIMIT],
       );
-      // Cũ trước, mới sau: số thứ tự trong hộp tăng theo thời gian.
+      // Cũ trước, mới sau: số thứ tự trong hộp tăng theo thời gian. Chuông có thể đã mã hoá: giải mã rồi ghi lại bản mã của hộp.
+      const cipher = await messageCipher(pool);
       const rows = bells.rows
         .reverse()
-        .map((row) => ({ row, notice: bellNotice({ id: row.id, title: row.title, body: row.body ?? '', deepLink: row.deep_link ?? undefined }, iso(row.created_at) ?? new Date().toISOString()) }))
+        .map((row) => ({
+          row,
+          notice: bellNotice(
+            {
+              id: row.id,
+              title: cipher.open(MESSAGE_FIELDS.notificationTitle, row.title),
+              body: cipher.open(MESSAGE_FIELDS.notificationBody, row.body ?? ''),
+              deepLink: row.deep_link ?? undefined,
+            },
+            iso(row.created_at) ?? new Date().toISOString(),
+          ),
+        }))
         .filter((entry): entry is { row: (typeof bells.rows)[number]; notice: DraftNotice } => Boolean(entry.notice));
       if (rows.length === 0) return 0;
       const result = await pool.query(
@@ -560,8 +583,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
         [
           userId,
           rows.map((entry) => stableUuid(entry.notice.id)),
-          rows.map((entry) => entry.notice.title),
-          rows.map((entry) => entry.notice.body),
+          rows.map((entry) => cipher.seal(NOTICE_TITLE, entry.notice.title)),
+          rows.map((entry) => cipher.seal(NOTICE_BODY, entry.notice.body)),
           rows.map((entry) => entry.notice.link),
           rows.map((entry) => entry.notice.occurredAt),
           rows.map((entry) => entry.notice.sourceId ?? null),
@@ -604,7 +627,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
       // Chưa có mốc: lấy mới nhất, bỏ phần dư ở ĐẦU (cũ nhất); có mốc: bỏ phần dư ở CUỐI (còn mục mới hơn nữa).
       const hasMore = rows.rows.length > size;
       const page = hasMore ? (after ? rows.rows.slice(0, size) : rows.rows.slice(1)) : rows.rows;
-      return { items: page.map(toNotice), hasMore: Boolean(after) && hasMore };
+      const cipher = await messageCipher(pool);
+      return { items: page.map((row) => toNotice(row, cipher)), hasMore: Boolean(after) && hasMore };
     } catch (error) {
       const failure = error as { code?: string; message?: string } | null;
       // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
@@ -653,7 +677,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
         [userId, pivot, category ?? null, size + 1],
       );
       const hasMore = rows.rows.length > size;
-      return { items: rows.rows.slice(0, size).reverse().map(toNotice), hasMore };
+      const cipher = await messageCipher(pool);
+      return { items: rows.rows.slice(0, size).reverse().map((row) => toNotice(row, cipher)), hasMore };
     } catch (error) {
       const failure = error as { code?: string; message?: string } | null;
       // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
@@ -758,12 +783,16 @@ export function stableUuid(id: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-function toNotice(row: Row): AssistantNotice {
+/** Cột (AAD) tiêu đề/nội dung của hộp thông báo trợ lý. */
+const NOTICE_TITLE = MESSAGE_FIELDS.desktopNoticeTitle;
+const NOTICE_BODY = MESSAGE_FIELDS.desktopNoticeBody;
+
+function toNotice(row: Row, cipher: MessageCipher): AssistantNotice {
   return {
     id: row.id,
     category: row.category,
-    title: row.title,
-    body: row.body,
+    title: cipher.open(NOTICE_TITLE, row.title),
+    body: cipher.open(NOTICE_BODY, row.body),
     link: row.link,
     occurredAt: new Date(row.occurred_at).toISOString(),
     alert: false,

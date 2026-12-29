@@ -36,6 +36,23 @@ export const MESSAGE_FIELDS = {
   connectReminderTitle: 'connect_schema.reminders.title',
   /** Bản gốc của tin bị gỡ (kiểm duyệt) trong `audit_logs.detail.original`: JSON được mã hoá thành một chuỗi. */
   connectModerationOriginal: 'connect_schema.audit_logs.detail.original',
+  /** Phần toạ độ + nhãn của `location_meta` (một bản mã ở khoá `sealed`) và toạ độ điểm hành trình (`location_points.coords`). */
+  chatLocationMeta: 'chat_schema.messages.location_meta',
+  chatLocationPoint: 'chat_schema.location_points.coords',
+  connectLocationMeta: 'connect_schema.messages.location_meta',
+  connectLocationPoint: 'connect_schema.location_points.coords',
+  /** Bản sao nội dung trong bao thư outbox (đoạn trích tin, nội dung nhắc hẹn, thông báo), xem `outbox.ts`. */
+  outboxPayload: 'integration_schema.outbox_events.payload',
+  /** Chuông thông báo (`notification_schema`) và hộp thông báo của trợ lý máy tính (`core_schema.desktop_notices`), xem `notifications.ts`. */
+  notificationTitle: 'notification_schema.notifications.title',
+  notificationBody: 'notification_schema.notifications.body',
+  notificationEventTitle: 'notification_schema.notification_events.payload.notification.title',
+  notificationEventBody: 'notification_schema.notification_events.payload.notification.body',
+  desktopNoticeTitle: 'core_schema.desktop_notices.title',
+  desktopNoticeBody: 'core_schema.desktop_notices.body',
+  /** Chat công việc/dự án của Workspace. */
+  workspaceChatBody: 'workspace_schema.chat_messages.body',
+  workspaceReminderTitle: 'workspace_schema.chat_reminders.title',
 } as const;
 
 export type MessageField = (typeof MESSAGE_FIELDS)[keyof typeof MESSAGE_FIELDS];

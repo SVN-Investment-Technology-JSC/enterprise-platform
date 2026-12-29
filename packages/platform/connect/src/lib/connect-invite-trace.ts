@@ -13,6 +13,7 @@ import {
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import { randomUUID } from 'node:crypto';
 import { writeChanged, writeNotice } from './connect-events.js';
+import { sealOutboxEnvelopeFor } from '@enterprise-platform/platform-chat/message-crypto';
 import * as store from './connect-store.js';
 
 /**
@@ -289,7 +290,7 @@ export async function afterMembersAdded(
 /** Ghi thông báo chuông cho NHÂN VIÊN (`connect.staff.notice`, catalog module chat). Không có người nhận nào thì bỏ qua. */
 export async function writeStaffNotice(db: store.Db, tenantId: string, payload: ConnectStaffNoticePayload): Promise<void> {
   if (payload.recipientUserIds.length === 0 && payload.recipientPermissions.length === 0) return;
-  const event = createIntegrationEvent({ id: randomUUID(), type: CONNECT_STAFF_NOTICE_EVENT, tenantId, source: CONNECT_SOURCE, correlationId: payload.conversationId, payload });
+  const event = await sealOutboxEnvelopeFor(db, createIntegrationEvent({ id: randomUUID(), type: CONNECT_STAFF_NOTICE_EVENT, tenantId, source: CONNECT_SOURCE, correlationId: payload.conversationId, payload }));
   await db.query(
     `INSERT INTO integration_schema.outbox_events (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
      VALUES ($1, 'connect-conversation', $2, $3, 1, $4::jsonb, $5)`,

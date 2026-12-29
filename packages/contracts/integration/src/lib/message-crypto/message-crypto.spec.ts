@@ -12,7 +12,7 @@ import {
   wrapDataKey,
 } from './cipher.js';
 import { parseMessageCryptoConfig, setMessageCryptoConfigForTests } from './config.js';
-import { openJsonKeys, sealJsonKeys } from './json-fields.js';
+import { openJsonGroup, openJsonKeys, sealJsonGroup, sealJsonKeys } from './json-fields.js';
 import { blindSearchCondition, collectSearchMatches } from './search.js';
 import { containsInsensitive, foldDiacritics, indexTerms, plainLength, queryTerms, searchWords } from './search-terms.js';
 import { MESSAGE_UNREADABLE_TEXT, messageCipher, plainMessageCipher, type Queryable } from './tenant-cipher.js';
@@ -232,6 +232,25 @@ describe('messageCipher (khoá theo tenant)', () => {
     expect(typeof detail.original).toBe('string');
     expect(detail.reason).toBe('spam');
     expect(openJsonKeys(cipher, MESSAGE_FIELDS.connectModerationOriginal, detail, ['original'], 'object')).toEqual({ reason: 'spam', original: { body: 'bậy', attachments: [] } });
+  });
+
+  it('gom nhiều khoá thành một bản mã (toạ độ vị trí), phần còn lại để bản rõ; khoá sai thì null', async () => {
+    setMessageCryptoConfigForTests(parseMessageCryptoConfig({ CHAT_ENCRYPTION: 'on', CHAT_ENCRYPTION_KEYS: `v1:${key32()}` }));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const db = new KeyDb();
+    await messageCipher(db);
+    const cipher = await messageCipher(db);
+    const group = { keys: ['lat', 'lng', 'label'], into: 'sealed' };
+    const meta = { lat: 21.02, lng: 105.85, label: 'Kho', liveUntil: '2026-12-30T00:00:00.000Z' };
+    const sealed = sealJsonGroup(cipher, MESSAGE_FIELDS.chatLocationMeta, meta, group);
+    expect(Object.keys(sealed).sort()).toEqual(['liveUntil', 'sealed']);
+    expect(JSON.stringify(sealed)).not.toMatch(/21\.02|Kho/);
+    expect(sealJsonGroup(cipher, MESSAGE_FIELDS.chatLocationMeta, sealed, group)).toBe(sealed);
+    expect(openJsonGroup(cipher, MESSAGE_FIELDS.chatLocationMeta, sealed, group)).toEqual(meta);
+    expect(openJsonGroup(cipher, MESSAGE_FIELDS.connectLocationMeta, sealed, group)).toBeNull();
+    expect(openJsonGroup(plainMessageCipher, MESSAGE_FIELDS.chatLocationMeta, meta, group)).toBe(meta);
+    expect(sealJsonGroup(plainMessageCipher, MESSAGE_FIELDS.chatLocationMeta, meta, group)).toBe(meta);
+    error.mockRestore();
   });
 });
 

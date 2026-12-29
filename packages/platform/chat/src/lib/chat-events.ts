@@ -15,6 +15,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { ChatDb } from './chat.store.js';
+import { sealOutboxEnvelopeFor } from '../message-crypto.js';
 
 const SOURCE = 'platform-chat';
 
@@ -41,14 +42,18 @@ async function insertOutbox(
   payload: unknown,
   newId: () => string,
 ): Promise<void> {
-  const event = createIntegrationEvent({
-    id: newId(),
-    type,
-    tenantId,
-    source: SOURCE,
-    correlationId: newId(),
-    payload,
-  });
+  // Đoạn trích tin trong bao thư được mã hoá khi lưu (relay giải mã lại trước khi phát), xem `OUTBOX_SEALED_PAYLOAD_KEYS`.
+  const event = await sealOutboxEnvelopeFor(
+    db,
+    createIntegrationEvent({
+      id: newId(),
+      type,
+      tenantId,
+      source: SOURCE,
+      correlationId: newId(),
+      payload,
+    }),
+  );
   await db.query(
     `INSERT INTO integration_schema.outbox_events
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)

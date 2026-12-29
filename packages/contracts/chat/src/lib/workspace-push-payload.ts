@@ -1,4 +1,4 @@
-import { chatNoticeTag, type ChatPushMessage, type ChatPushRecalledMessage } from './contracts-chat.js';
+import { chatNoticeTag, chatPushPrivateTitle, type ChatPushMessage, type ChatPushRecalledMessage } from './contracts-chat.js';
 
 /**
  * Thông báo đẩy (Web Push) cho chat của Workspace: chat từng công việc và trao đổi chung của dự án. Phần này chỉ đọc payload
@@ -42,6 +42,8 @@ export interface WorkspacePushPayload {
   readonly mutedUserIds: string[];
   /** Sự kiện nhắc tên: người nhận thấy "nhắc đến bạn". */
   readonly mention: boolean;
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy". */
+  readonly hidePreview?: boolean;
 }
 
 /** Đọc payload `workspace.chat.message.created` hoặc `workspace.mention.created`; thiếu thông tin tối thiểu thì null. */
@@ -66,6 +68,7 @@ export function parseWorkspacePushPayload(type: string, value: unknown): Workspa
     recipientUserIds: ids(mention ? record.mentionedUserIds : record.recipientUserIds),
     mutedUserIds: ids(record.mutedUserIds),
     mention,
+    ...(record.hidePreview === true ? { hidePreview: true } : {}),
   };
 }
 
@@ -103,8 +106,8 @@ export function workspacePushMessageFor(payload: WorkspacePushPayload, actorName
   return {
     type: 'chat.message',
     tag: chatNoticeTag(payload.messageId),
-    title: `${actorName || 'Đồng nghiệp'} · ${where}${payload.mention ? ' nhắc đến bạn' : ''}`,
-    body,
+    title: payload.hidePreview ? chatPushPrivateTitle(actorName) : `${actorName || 'Đồng nghiệp'} · ${where}${payload.mention ? ' nhắc đến bạn' : ''}`,
+    body: payload.hidePreview ? '' : body,
     conversationId: payload.threadId,
     workId: payload.entityId,
     url: `/dashboard#chat/work/${payload.entityId}`,

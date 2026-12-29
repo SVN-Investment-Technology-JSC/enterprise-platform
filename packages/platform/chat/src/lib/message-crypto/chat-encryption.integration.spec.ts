@@ -7,9 +7,15 @@ import { Pool, type PoolClient } from 'pg';
 import { ChatService, type ChatDatabases, type ChatStorage } from '../chat.service.js';
 import { ChatReminderService } from '../chat-reminder.service.js';
 import { sweepChatReminders } from '../chat-reminder-sweep.js';
-import { parseMessageCryptoConfig, setMessageCryptoConfigForTests } from './config.js';
-import { runMessageEncryptionJob, type MessageEncryptionJobOptions } from './backfill.js';
-import { messageCipher } from './tenant-cipher.js';
+import {
+  messageCipher,
+  openOutboxEnvelope,
+  parseMessageCryptoConfig,
+  runMessageEncryptionJob,
+  setMessageCryptoConfigForTests,
+  type MessageEncryptionJobOptions,
+} from '@enterprise-platform/contracts-integration/message-crypto';
+import { MESSAGE_ENCRYPTION_TARGETS } from './chat-targets.js';
 
 /**
  * Mã hoá tin nhắn khi lưu, chat nội bộ, trên PostgreSQL thật (DB tạm, xoá khi xong): mọi đường ghi chỉ để bản mã trong DB, mọi đường đọc
@@ -96,9 +102,9 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
       [id],
     )).rows[0];
   /** Chạy job tới khi xong (mỗi lần một ngân sách nhỏ). */
-  const runUntilDone = async (options: MessageEncryptionJobOptions) => {
+  const runUntilDone = async (options: Omit<MessageEncryptionJobOptions, 'targets'>) => {
     for (let i = 0; i < 200; i += 1) {
-      const result = await runMessageEncryptionJob(pool, { batchSize: 7, ...options });
+      const result = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, batchSize: 7, ...options });
       if (result.state === 'done') return result;
       if (result.state === 'skipped') throw new Error(result.reason);
     }
@@ -257,7 +263,50 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     await pool.query(`DELETE FROM integration_schema.outbox_events`);
     await sweepChatReminders(pool, TENANT, new Date(Date.now() + 120_000));
     const due = (await pool.query<{ payload: { payload: { title: string } } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.reminder.due'`)).rows;
-    expect(due[0]?.payload.payload.title).toBe('Gửi hợp đồng cho khách');
+    // Bản sao nội dung trong outbox cũng là bản mã; relay giải mã trước khi phát (`openOutboxEnvelope`).
+    expect(due[0]?.payload.payload.title.startsWith('enc:v1:')).toBe(true);
+    expect((openOutboxEnvelope(await messageCipher(pool), due[0]!.payload).payload as { title: string }).title).toBe('Gửi hợp đồng cho khách');
+    // Sự kiện tin mới / nhắc tên của các tin trên: đoạn trích chỉ có bản mã.
+    const excerpts = (await pool.query<{ e: string | null }>(
+      `SELECT payload->'payload'->>'excerpt' AS e FROM integration_schema.outbox_events WHERE event_type IN ('core.chat.message', 'core.chat.mention')`,
+    )).rows;
+    expect(excerpts.every((row) => !row.e || row.e.startsWith('enc:v1:'))).toBe(true);
+  });
+
+  it('vị trí: toạ độ và nhãn chỉ có bản mã (location_meta.sealed, location_points.coords); xem, cập nhật, hành trình như cũ', async () => {
+    on();
+    const group = await chat.createGroup(an, { title: 'Giao hàng mã hoá', memberIds: [ids.binh] });
+    const sent = await chat.send(an, group.id, { body: '', location: { lat: 21.0285, lng: 105.8542, accuracy: 9, label: 'Kho Gia Lâm', liveMinutes: 60 } });
+    const mid = sent.message.id;
+    expect(sent.message.location).toMatchObject({ lat: 21.0285, lng: 105.8542, accuracy: 9, label: 'Kho Gia Lâm', live: true });
+    const meta = (await pool.query<{ m: Record<string, unknown>; t: string }>(`SELECT location_meta AS m, location_meta::text AS t FROM chat_schema.messages WHERE id = $1`, [mid])).rows[0]!;
+    expect(String(meta.m.sealed).startsWith('enc:v1:')).toBe(true);
+    expect(meta.m).not.toHaveProperty('lat');
+    expect(meta.t).not.toMatch(/21\.02|105\.85|Gia Lâm/);
+    expect(meta.m.liveUntil).toEqual(expect.any(String));
+    const points = async () =>
+      (await pool.query<{ lat: number | null; lng: number | null; coords: string | null }>(`SELECT lat, lng, coords FROM chat_schema.location_points WHERE message_id = $1 ORDER BY seq`, [mid])).rows;
+    expect(await points()).toEqual([{ lat: null, lng: null, coords: expect.stringMatching(/^enc:v1:/) }]);
+
+    // Cập nhật (lùi `updatedAt` để vượt nhịp tối thiểu): thêm điểm mã hoá, hành trình đọc ra bản rõ.
+    await pool.query(`UPDATE chat_schema.messages SET location_meta = jsonb_set(location_meta, '{updatedAt}', to_jsonb((now() - interval '2 minutes')::text)) WHERE id = $1`, [mid]);
+    expect(await chat.updateLiveLocation(an, group.id, mid, { lat: 21.0385, lng: 105.8542, accuracy: 5 })).toEqual({ live: true });
+    const trail = await chat.locationTrail(binh, group.id, mid);
+    expect(trail.points.map((p) => p.lat)).toEqual([21.0285, 21.0385]);
+    expect(trail.location).toMatchObject({ lat: 21.0385, accuracy: 5, label: 'Kho Gia Lâm', live: true });
+    expect((await points()).every((p) => p.lat === null && p.coords?.startsWith('enc:v1:'))).toBe(true);
+    const listed = await chat.messages(binh, group.id, {});
+    expect(listed.messages.find((m) => m.id === mid)?.location).toMatchObject({ lat: 21.0385, label: 'Kho Gia Lâm' });
+    const stopped = await chat.stopLiveLocation(an, group.id, mid);
+    expect(stopped.location).toMatchObject({ live: false, lat: 21.0385 });
+
+    // Tin vị trí bản rõ cũ (trước khi bật) vẫn đọc được; job ở bước sau sẽ mã hoá nó.
+    off();
+    const legacy = await chat.send(an, group.id, { body: '', location: { lat: 10.5, lng: 106.5, label: 'Cũ', liveMinutes: 15 } });
+    on();
+    const legacyRow = (await pool.query<{ m: Record<string, unknown> }>(`SELECT location_meta AS m FROM chat_schema.messages WHERE id = $1`, [legacy.message.id])).rows[0]!;
+    expect(legacyRow.m.lat).toBe(10.5);
+    expect((await chat.locationTrail(binh, group.id, legacy.message.id)).points).toEqual([expect.objectContaining({ lat: 10.5, lng: 106.5 })]);
   });
 
   it('job chuyển dữ liệu cũ: dừng giữa chừng rồi chạy tiếp, mã hoá hết và dựng chỉ mục tìm kiếm', async () => {
@@ -272,7 +321,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
 
     // Chỉ đủ thời gian cho MỘT lô (đồng hồ giả tăng 1 mỗi lần hỏi).
     let tick = 0;
-    const partial = await runMessageEncryptionJob(pool, { mode: 'encrypt', batchSize: 10, budgetMs: 3, now: () => (tick += 1) });
+    const partial = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'encrypt', batchSize: 10, budgetMs: 3, now: () => (tick += 1) });
     expect(partial.state).toBe('working');
     const progress = await pool.query<{ last_id: string | null; done_at: Date | null }>(
       `SELECT last_id, done_at FROM core_schema.message_encryption_jobs WHERE target = 'chat_schema.messages' AND mode = 'encrypt'`,
@@ -305,6 +354,12 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
       `SELECT (SELECT count(*) FROM chat_schema.group_notes WHERE body NOT LIKE 'enc:%') + (SELECT count(*) FROM chat_schema.attachments WHERE file_name NOT LIKE 'enc:%') AS n`,
     );
     expect(Number(leftovers.rows[0].n)).toBe(0);
+    // Toạ độ cũ (bản rõ) cũng đã mã hoá: location_meta có `sealed`, điểm hành trình chỉ còn `coords`.
+    const plainLocations = await pool.query<{ n: string }>(
+      `SELECT (SELECT count(*) FROM chat_schema.messages WHERE location_meta IS NOT NULL AND (location_meta ? 'lat' OR NOT location_meta ? 'sealed'))
+            + (SELECT count(*) FROM chat_schema.location_points WHERE lat IS NOT NULL OR coords IS NULL) AS n`,
+    );
+    expect(Number(plainLocations.rows[0].n)).toBe(0);
   });
 
   it('xoay khoá chủ (bọc lại DEK) và xoay khoá dữ liệu (mã hoá lại về phiên bản mới)', async () => {
@@ -318,7 +373,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     const direct = await chat.openDirect(an, ids.binh);
     expect((await chat.messages(an, direct.id)).messages[0]?.body).toBe('Báo giá hợp đồng tháng 12 https://erp.vn/bg');
 
-    const first = await runMessageEncryptionJob(pool, { mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
+    const first = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
     expect(first.createdVersion).toBe(2);
     await runUntilDone({ mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
     const keyRows = await pool.query<{ version: number; is_active: boolean }>(`SELECT version, is_active FROM core_schema.message_encryption_keys ORDER BY version`);
@@ -328,7 +383,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     );
     expect(versions.rows.map((row) => row.v)).toEqual(['2']);
     // Chạy lại cùng nhãn không tạo thêm phiên bản.
-    expect((await runMessageEncryptionJob(pool, { mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 })).createdVersion).toBeUndefined();
+    expect((await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 })).createdVersion).toBeUndefined();
     on(`v2:${KEK2}`);
     const after = await chat.messages(an, direct.id);
     expect(after.messages[0]?.body).toBe('Báo giá hợp đồng tháng 12 https://erp.vn/bg');
@@ -338,7 +393,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
   });
 
   it('giải mã ngược (rollback): CHAT_ENCRYPTION=off, job decrypt đưa DB về bản rõ, xoá chỉ mục mù', async () => {
-    expect((await runMessageEncryptionJob(pool, { mode: 'decrypt' })).state).toBe('skipped');
+    expect((await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'decrypt' })).state).toBe('skipped');
     off(`v2:${KEK2}`);
     await runUntilDone({ mode: 'decrypt' });
     const left = await pool.query<{ n: string }>(
@@ -346,7 +401,9 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
             + (SELECT count(*) FROM chat_schema.attachments WHERE file_name LIKE 'enc:%')
             + (SELECT count(*) FROM chat_schema.group_notes WHERE title LIKE 'enc:%' OR body LIKE 'enc:%')
             + (SELECT count(*) FROM chat_schema.reminders WHERE title LIKE 'enc:%')
-            + (SELECT count(*) FROM chat_schema.messages WHERE system_event->>'title' LIKE 'enc:%' OR system_event->>'question' LIKE 'enc:%') AS n`,
+            + (SELECT count(*) FROM chat_schema.messages WHERE system_event->>'title' LIKE 'enc:%' OR system_event->>'question' LIKE 'enc:%')
+            + (SELECT count(*) FROM chat_schema.messages WHERE location_meta ? 'sealed')
+            + (SELECT count(*) FROM chat_schema.location_points WHERE coords IS NOT NULL OR lat IS NULL) AS n`,
     );
     expect(Number(left.rows[0].n)).toBe(0);
     setMessageCryptoConfigForTests(parseMessageCryptoConfig({}));

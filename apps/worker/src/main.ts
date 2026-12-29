@@ -9,6 +9,8 @@ import {
   IdempotentInbox,
   outboxHealth,
   outboxHealthWarning,
+  outboxRetentionDaysFromEnv,
+  purgeDeliveredOutbox,
   RabbitMqConsumer,
   RabbitMqPublisher,
   TransactionalOutboxRelay,
@@ -76,6 +78,7 @@ import {
   WORKSPACE_INTEGRATION_BINDINGS,
   WORKSPACE_INTEGRATION_QUEUE,
   workspaceChatReminderReady,
+  WORKSPACE_MESSAGE_ENCRYPTION_TARGETS,
 } from '@enterprise-platform/module-workspace';
 import {
   createSocialActivityEvents,
@@ -100,6 +103,8 @@ import {
 } from '@enterprise-platform/module-maintenance';
 import {
   ChatPushDispatcher,
+  createPushPrivacy,
+  withHiddenPreview,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_CONVERSATION_READ_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
@@ -140,7 +145,13 @@ import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIn
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
-import { messageEncryptionJobFromEnv, runMessageEncryptionJob } from '@enterprise-platform/platform-chat/message-crypto';
+import {
+  MESSAGE_ENCRYPTION_TARGETS,
+  NOTIFICATION_MESSAGE_ENCRYPTION_TARGETS,
+  messageEncryptionJobFromEnv,
+  runMessageEncryptionJob,
+  type MessageEncryptionTarget,
+} from '@enterprise-platform/platform-chat/message-crypto';
 import { connectGroupEventsReady, connectRemindersReady, sweepConnectGroupEventReminders, sweepConnectReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
@@ -263,6 +274,10 @@ const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSend
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
+// "Ẩn nội dung trong thông báo đẩy" theo doanh nghiệp (Super admin, tính năng `feature.push_hide_preview`, mặc định tắt).
+const pushPrivacy = createPushPrivacy(platformPool);
+const pushPayloadOf = async (tenantId: string, payload: unknown): Promise<unknown> =>
+  (await pushPrivacy.hidePreview(tenantId)) ? withHiddenPreview(payload) : payload;
 /** Tin mới của ERP Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
 const CONNECT_MESSAGE_SENT = 'connect.message.sent';
 // Gọi thoại/video giữa khách và nhân viên (ERP Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
@@ -462,8 +477,9 @@ void chatPushConsumer
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            await chatPush.handleWorkspace(pool, event.type, event.payload);
-            await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
+            const payload = await pushPayloadOf(event.tenantId, event.payload);
+            await chatPush.handleWorkspace(pool, event.type, payload);
+            await fcmPush.handleWorkspaceChat(pool, event.type, payload);
             return;
           }
           if (event.type === CONNECT_PARTNER_NOTICE_EVENT) {
@@ -475,7 +491,7 @@ void chatPushConsumer
           }
           if (event.type === CONNECT_MESSAGE_SENT) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            const outcome = await connectStaffPush.handle(pool, event.payload);
+            const outcome = await connectStaffPush.handle(pool, await pushPayloadOf(event.tenantId, event.payload));
             // Chỉ số: số người nhận và số thiết bị theo kênh, không kèm nội dung.
             if (outcome.recipients > 0) console.info(`connect.staff.push tenant=${event.tenantId} recipients=${outcome.recipients} fcm=${outcome.fcm} webpush=${outcome.webpush}`);
             return;
@@ -491,8 +507,9 @@ void chatPushConsumer
             return;
           }
           if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-          await chatPush.handle(pool, event.payload);
-          await fcmPush.handleChatMessage(pool, event.payload);
+          const payload = await pushPayloadOf(event.tenantId, event.payload);
+          await chatPush.handle(pool, payload);
+          await fcmPush.handleChatMessage(pool, payload);
         });
       },
       { mode: 'shared' },
@@ -528,7 +545,7 @@ void connectPushConsumer
             return;
           }
           // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).
-          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
+          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: await pushPayloadOf(event.tenantId, event.payload) });
           // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
           console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
           // Cầu nối tài khoản ERP: khách được báo mà đứng sau là người dùng ERP của công ty khác → báo thêm ở công ty đó (Web Push trình duyệt ERP, trợ lý máy tính).
@@ -1476,6 +1493,12 @@ const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
 // (encrypt | rotate | decrypt; không đặt = không chạy). Mỗi nhịp mỗi tenant làm một phần (giới hạn thời gian), tuần tự từng tenant dưới khoá
 // SHARED của vòng đời tenant; dừng giữa chừng (đổi biến, khởi động lại) thì lần sau chạy tiếp từ con trỏ đã lưu.
 const MESSAGE_ENCRYPTION_JOB = messageEncryptionJobFromEnv(process.env);
+/** Mọi bảng/cột có nội dung được mã hoá, theo phân hệ (mỗi phân hệ khai báo đích của mình). */
+const MESSAGE_ENCRYPTION_ALL_TARGETS: readonly MessageEncryptionTarget[] = [
+  ...MESSAGE_ENCRYPTION_TARGETS,
+  ...WORKSPACE_MESSAGE_ENCRYPTION_TARGETS,
+  ...NOTIFICATION_MESSAGE_ENCRYPTION_TARGETS,
+];
 const MESSAGE_ENCRYPTION_INTERVAL_MS = Number(process.env.CHAT_ENCRYPTION_JOB_INTERVAL_MS ?? 10_000);
 const messageEncryptionDone = new Set<string>();
 let messageEncryptionRunning = false;
@@ -1486,7 +1509,7 @@ async function runMessageEncryptionTick(): Promise<void> {
     const outcome = await withActiveTenant(
       platformPool,
       database.tenantId,
-      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, budgetMs: 4_000 }),
+      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, targets: MESSAGE_ENCRYPTION_ALL_TARGETS, budgetMs: 4_000 }),
       { mode: 'shared' },
     ).catch((error: unknown) => {
       console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: job lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
@@ -1516,6 +1539,42 @@ const messageEncryptionTimer = MESSAGE_ENCRYPTION_JOB && MESSAGE_ENCRYPTION_INTE
           messageEncryptionRunning = false;
         });
     }, MESSAGE_ENCRYPTION_INTERVAL_MS)
+  : undefined;
+
+// Dọn outbox: xoá sự kiện ĐÃ GIAO quá `OUTBOX_RETENTION_DAYS` ngày (mặc định 7; 0 = tắt), nhịp `OUTBOX_RETENTION_INTERVAL_MS` (mặc định 6 giờ).
+// Sự kiện chưa giao / bị đỗ lỗi không bị xoá. Tuần tự từng tenant dưới khoá SHARED của vòng đời tenant, mỗi tenant tối đa vài giây mỗi nhịp.
+const OUTBOX_RETENTION_DAYS = outboxRetentionDaysFromEnv(process.env);
+const OUTBOX_RETENTION_INTERVAL_MS = Number(process.env.OUTBOX_RETENTION_INTERVAL_MS ?? 6 * 60 * 60 * 1000);
+let outboxRetentionRunning = false;
+async function runOutboxRetentionTick(): Promise<void> {
+  for (const database of await activeTenantDatabases()) {
+    const outcome = await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        const ready = await pool.query<{ ok: boolean }>(`SELECT to_regclass('integration_schema.outbox_events') IS NOT NULL AS ok`);
+        return ready.rows[0]?.ok ? purgeDeliveredOutbox(pool, { olderThanDays: OUTBOX_RETENTION_DAYS, budgetMs: 5_000 }) : 0;
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => {
+      console.warn(`[outbox] Tenant ${database.tenantId}: dọn sự kiện cũ lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
+      return null;
+    });
+    const removed = outcome && outcome.executed ? outcome.value : 0;
+    if (removed) console.info(`[outbox] Tenant ${database.tenantId}: đã xoá ${removed} sự kiện đã giao quá ${OUTBOX_RETENTION_DAYS} ngày.`);
+  }
+}
+const outboxRetentionTimer = OUTBOX_RETENTION_DAYS > 0 && OUTBOX_RETENTION_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (outboxRetentionRunning) return;
+      outboxRetentionRunning = true;
+      void runOutboxRetentionTick()
+        .catch((error: unknown) => console.warn('[outbox] Nhịp dọn lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          outboxRetentionRunning = false;
+        });
+    }, OUTBOX_RETENTION_INTERVAL_MS)
   : undefined;
 
 let relayDatabases: readonly TenantDatabaseReference[] = [];
@@ -1585,6 +1644,7 @@ async function shutdown() {
   if (fastRelayTimer) clearInterval(fastRelayTimer);
   if (appReleaseTimer) clearInterval(appReleaseTimer);
   if (messageEncryptionTimer) clearInterval(messageEncryptionTimer);
+  if (outboxRetentionTimer) clearInterval(outboxRetentionTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),

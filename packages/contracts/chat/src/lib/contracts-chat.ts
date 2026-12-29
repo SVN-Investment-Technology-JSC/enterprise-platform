@@ -927,6 +927,19 @@ export interface CoreChatMessagePayload {
   readonly hasImage: boolean;
   readonly mentionedUserIds: readonly string[];
   readonly recipientUserIds: readonly string[];
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (không bao giờ có trong outbox). */
+  readonly hidePreview?: boolean;
+}
+
+/**
+ * Tính năng theo doanh nghiệp (Super admin bật ở Hạn mức & tính năng, mặc định tắt): thông báo đẩy FCM/APNs/Web Push của chat nội bộ, chat công việc
+ * và chat khách chỉ ghi "Tin nhắn mới từ <tên>", không kèm nội dung. Cùng khoá với danh mục `LIMIT_FEATURES` (contracts-tenancy).
+ */
+export const CHAT_PUSH_HIDE_PREVIEW_FEATURE = 'feature.push_hide_preview';
+
+/** Chữ thông báo đẩy khi ẩn nội dung. */
+export function chatPushPrivateTitle(senderName: string): string {
+  return `Tin nhắn mới từ ${senderName.trim() || 'đồng nghiệp'}`;
 }
 
 /** Nội dung đẩy tới service worker (đã mã hoá đầu cuối theo chuẩn Web Push). */

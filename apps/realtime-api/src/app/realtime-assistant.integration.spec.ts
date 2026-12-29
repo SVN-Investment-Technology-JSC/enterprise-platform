@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { parseMessageCryptoConfig, setMessageCryptoConfigForTests } from '@enterprise-platform/contracts-integration/message-crypto';
 import { Pool } from 'pg';
 import { PostgresAssistantInbox, stableUuid, type DraftNotice } from './realtime-assistant';
 
@@ -274,5 +275,24 @@ integration('Trợ lý: thông báo chuông CŨ và trạng thái đã đọc (c
     const gone = randomUUID();
     expect(await inbox.stateOf('t', who, [c.id, gone, 'khong-phai-uuid'])).toEqual({ read: [], removed: [gone] });
     expect(await inbox.markRead('t', who, { ids: ['khong-phai-uuid'] })).toBe(0);
+  });
+  it('mã hoá khi lưu: tiêu đề/nội dung trong hộp là bản mã, trợ lý vẫn nhận bản rõ', async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS core_schema.message_encryption_keys (
+      version integer PRIMARY KEY, wrapped_key text NOT NULL, kek_version varchar(32) NOT NULL, label varchar(64),
+      is_active boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), rewrapped_at timestamptz, retired_at timestamptz)`);
+    await pool.query(`ALTER TABLE core_schema.desktop_notices ALTER COLUMN title TYPE text, ALTER COLUMN body TYPE text`);
+    setMessageCryptoConfigForTests(parseMessageCryptoConfig({ CHAT_ENCRYPTION: 'on', CHAT_ENCRYPTION_KEYS: `v1:${randomBytes(32).toString('base64')}` }));
+    try {
+      const who = randomUUID();
+      expect(await inbox.add('t', who, { id: stableUuid('enc1'), category: 'chat', title: 'Tin mới từ An', body: 'Báo giá hợp đồng tháng 12', link: '/dashboard#chat/x', occurredAt: new Date().toISOString() })).toBe(true);
+      const row = (await pool.query<{ title: string; body: string }>(`SELECT title, body FROM core_schema.desktop_notices WHERE user_id = $1`, [who])).rows[0]!;
+      expect(row.title.startsWith('enc:v1:')).toBe(true);
+      expect(row.body.startsWith('enc:v1:')).toBe(true);
+      const listed = await inbox.list('t', who, undefined, 10);
+      expect(listed.items.map((item) => [item.title, item.body])).toEqual([['Tin mới từ An', 'Báo giá hợp đồng tháng 12']]);
+      expect((await inbox.listOlder('t', who, undefined, undefined, 10)).items[0]?.body).toBe('Báo giá hợp đồng tháng 12');
+    } finally {
+      setMessageCryptoConfigForTests(null);
+    }
   });
 });

@@ -8,7 +8,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { Pool, PoolClient } from 'pg';
-import { MESSAGE_FIELDS, messageCipher } from '../message-crypto.js';
+import { MESSAGE_FIELDS, messageCipher, sealOutboxEnvelope } from '../message-crypto.js';
 
 /** Phần của `pg.Pool` mà bộ quét cần. */
 export type ChatReminderPool = Pick<Pool, 'query' | 'connect'>;
@@ -110,14 +110,17 @@ export async function sweepChatReminders(
         recipientUserIds,
         deepLink: chatReminderLink(row.conversation_id, row.message_id),
       };
-      const event = createIntegrationEvent({
-        id: newId(),
-        type: CORE_CHAT_REMINDER_DUE_EVENT,
-        tenantId,
-        source: 'platform-chat',
-        correlationId: row.id,
-        payload,
-      });
+      const event = sealOutboxEnvelope(
+        cipher,
+        createIntegrationEvent({
+          id: newId(),
+          type: CORE_CHAT_REMINDER_DUE_EVENT,
+          tenantId,
+          source: 'platform-chat',
+          correlationId: row.id,
+          payload,
+        }),
+      );
       await client.query(
         `INSERT INTO integration_schema.outbox_events
            (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)

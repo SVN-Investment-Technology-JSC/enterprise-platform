@@ -1,4 +1,5 @@
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
+import { messageCipher, openOutboxEnvelope, outboxEnvelopeSealed, type MessageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
 import amqp, { type Channel, type ConfirmChannel, type ChannelModel, type ConsumeMessage } from 'amqplib';
 import type { Pool } from 'pg';
 
@@ -213,9 +214,16 @@ export class TransactionalOutboxRelay {
       const failed: { id: string; message: string }[] = [];
       // Bước 1: chuẩn hoá bao thư và hỏi `mayPublish` (nếu có); sự kiện bị từ chối vẫn được đánh dấu đã xử lý như trước.
       const ready: { id: string; event: IntegrationEventEnvelope }[] = [];
+      // Nội dung trong bao thư có thể đã mã hoá khi lưu (docs/ma-hoa-tin-nhan.md): giải mã trước khi phát để consumer nhận bản rõ như cũ.
+      // Khoá nạp một lần cho lô, chỉ khi có bao thư mã hoá; nạp trên pool (không trong giao dịch đang khoá dòng outbox).
+      let cipher: MessageCipher | null = null;
       for (const row of result.rows) {
         try {
-          const event = normalizeOutboxEnvelope(row, this.tenantId);
+          let event = normalizeOutboxEnvelope(row, this.tenantId);
+          if (outboxEnvelopeSealed(event)) {
+            cipher ??= await messageCipher(this.pool);
+            event = openOutboxEnvelope(cipher, event);
+          }
           if (!this.mayPublish || await this.mayPublish(event)) ready.push({ id: row.id, event });
           else done.push(row.id);
         } catch (error) {
@@ -627,4 +635,42 @@ export function outboxHealthWarning(
   if ((health.oldestPendingAgeSeconds ?? 0) > limits.ageSeconds)
     parts.push(`sự kiện cũ nhất chờ ${health.oldestPendingAgeSeconds}s (> ${limits.ageSeconds}s)`);
   return parts.length ? parts.join('; ') : null;
+}
+
+/** Số ngày giữ sự kiện outbox ĐÃ GIAO trước khi xoá (biến `OUTBOX_RETENTION_DAYS`, mặc định 7; 0 = tắt dọn). */
+export const OUTBOX_RETENTION_DEFAULT_DAYS = 7;
+
+export function outboxRetentionDaysFromEnv(env: Readonly<Record<string, string | undefined>>): number {
+  const raw = env.OUTBOX_RETENTION_DAYS?.trim();
+  if (!raw) return OUTBOX_RETENTION_DEFAULT_DAYS;
+  const days = Number(raw);
+  return Number.isFinite(days) && days >= 0 ? Math.floor(days) : OUTBOX_RETENTION_DEFAULT_DAYS;
+}
+
+/**
+ * Xoá các sự kiện outbox đã giao (`published_at` có giá trị) quá `olderThanDays` ngày, theo lô nhỏ (mỗi lô một câu DELETE tự commit, không khoá
+ * bảng lâu) cho tới khi hết hoặc hết `budgetMs`. Không đụng sự kiện chưa giao hay đang bị đỗ lỗi (`published_at` rỗng). Sự kiện mang bản sao nội
+ * dung (đoạn trích tin...) vì vậy không còn mãi trong DB. Trả số dòng đã xoá.
+ */
+export async function purgeDeliveredOutbox(
+  pool: Pick<Pool, 'query'>,
+  options: { readonly olderThanDays: number; readonly batchSize?: number; readonly budgetMs?: number; readonly now?: () => number },
+): Promise<number> {
+  if (!(options.olderThanDays > 0)) return 0;
+  const now = options.now ?? Date.now;
+  const deadline = now() + (options.budgetMs ?? 5_000);
+  const batch = Math.min(Math.max(Math.trunc(options.batchSize ?? 2_000), 1), 20_000);
+  let removed = 0;
+  for (;;) {
+    const result = await pool.query(
+      `DELETE FROM integration_schema.outbox_events
+        WHERE id IN (SELECT id FROM integration_schema.outbox_events
+                      WHERE published_at IS NOT NULL AND published_at < now() - make_interval(days => $1::int)
+                      LIMIT $2)`,
+      [options.olderThanDays, batch],
+    );
+    const count = result.rowCount ?? 0;
+    removed += count;
+    if (count < batch || now() >= deadline) return removed;
+  }
 }

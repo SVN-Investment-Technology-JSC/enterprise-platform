@@ -12,7 +12,7 @@ import type {
   StaffInvitation,
 } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
-import { isEncryptedValue, messageCipher, type MessageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { MESSAGE_FIELDS, isEncryptedValue, messageCipher, openLocationMeta, sealLocationMeta, type MessageCipher } from '@enterprise-platform/platform-chat/message-crypto';
 import { CONNECT_FIELDS, previewSet, sealMessageBody } from './connect-crypto.js';
 import { currentInviteShortCodeIssuer, type InviteShortCodeInput } from './connect-invite-codes.js';
 
@@ -30,10 +30,27 @@ export { messageCipher, type MessageCipher };
 export { CONNECT_FIELDS, CONNECT_STORED_BODY_MAX, ConnectBodyTooLongError, previewSet, sealMessageBody } from './connect-crypto.js';
 
 /** Giải mã thân tin của các dòng vừa đọc (mọi SELECT có cột `body` của `connect_schema.messages` phải đi qua đây hoặc `openMessageRow`). */
+/** `location_meta` có toạ độ đã mã hoá (khoá `sealed`). */
+function sealedLocation(row: { readonly location_meta?: unknown }): boolean {
+  const meta = row.location_meta as Record<string, unknown> | null | undefined;
+  return Boolean(meta && typeof meta === 'object' && isEncryptedValue(meta['sealed']));
+}
+
+/**
+ * Giải mã thân tin (và toạ độ của tin vị trí) của các dòng tin vừa đọc. Mọi đường đọc `connect_schema.messages` đi qua đây; `location_meta` không đọc
+ * được (thiếu khoá) thì về null: tin hiện như tin chữ.
+ */
 export async function openMessageRows<T extends { readonly body: string }>(db: Db, rows: readonly T[]): Promise<T[]> {
-  if (!rows.some((row) => isEncryptedValue(row.body))) return rows as T[];
+  if (!rows.some((row) => isEncryptedValue(row.body) || sealedLocation(row as { readonly location_meta?: unknown }))) return rows as T[];
   const cipher = await messageCipher(db);
-  return rows.map((row) => (isEncryptedValue(row.body) ? { ...row, body: cipher.open(CONNECT_FIELDS.body, row.body) } : row));
+  return rows.map((row) => {
+    let out = row;
+    if (isEncryptedValue(row.body)) out = { ...out, body: cipher.open(CONNECT_FIELDS.body, row.body) };
+    if (sealedLocation(row as { readonly location_meta?: unknown })) {
+      out = { ...out, location_meta: openLocationMeta(cipher, MESSAGE_FIELDS.connectLocationMeta, (row as { location_meta?: unknown }).location_meta) };
+    }
+    return out;
+  });
 }
 
 export async function openMessageRow<T extends { readonly body: string }>(db: Db, row: T | null | undefined): Promise<T | null> {
@@ -788,7 +805,8 @@ export async function insertMessage(
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const replyFile = input.replyToAttachmentId ?? null;
   const expiresAt = input.expiresAt ?? null;
-  const sealed = sealMessageBody(await messageCipher(db), input.body, input.kind ?? 'text');
+  const cipher = await messageCipher(db);
+  const sealed = sealMessageBody(cipher, input.body, input.kind ?? 'text');
   const tokens = sealed.tokens;
   const extraColumns = [...(replyFile ? ['reply_to_attachment_id'] : []), ...(expiresAt ? ['expires_at'] : []), ...(tokens ? ['search_tokens'] : [])];
   const extraValues = [...(replyFile ? [replyFile] : []), ...(expiresAt ? [expiresAt] : []), ...(tokens ? [tokens] : [])];
@@ -798,7 +816,7 @@ export async function insertMessage(
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${extraCasts.map((cast, i) => `, $${13 + i}${cast}`).join('')}) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
     [
-      input.conversationId, input.senderType, input.senderId, input.senderName, sealed.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
+      input.conversationId, input.senderType, input.senderId, input.senderName, sealed.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(sealLocationMeta(cipher, MESSAGE_FIELDS.connectLocationMeta, input.location)) : null,
       ...extraValues,
     ],
   );
