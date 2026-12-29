@@ -18,9 +18,43 @@ import {
   type ChatSharedItem,
   type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
+import { BadRequestException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { callPreviewExcerpt } from './call-message.js';
 import { locationView, type StoredLocation } from './chat-location.js';
+import {
+  CHAT_SYSTEM_EVENT_SEALED_KEYS,
+  CHAT_SYSTEM_EVENT_SEALED_TYPES,
+  MESSAGE_FIELDS,
+  blindSearchCondition,
+  collectSearchMatches,
+  containsInsensitive,
+  messageCipher,
+  openJsonKeys,
+  plainLength,
+  sealJsonKeys,
+  type MessageCipher,
+} from '../message-crypto.js';
+
+const BODY = MESSAGE_FIELDS.chatMessageBody;
+const FILE_NAME = MESSAGE_FIELDS.chatAttachmentName;
+/** Trần bản rõ của thân tin (trước đây là CHECK `char_length(body) <= 5000` trong DB; bản mã dài hơn nên kiểm ở đây). */
+const BODY_MAX = 5000;
+
+function assertBodyLength(body: string): void {
+  if (plainLength(body) > BODY_MAX) throw new BadRequestException(`Tin nhắn tối đa ${BODY_MAX} ký tự.`);
+}
+
+/** Tin hệ thống "đã tạo ghi chú/bình chọn" mang bản sao nội dung (tiêu đề ghi chú, câu hỏi): mã hoá các chuỗi đó khi ghi. */
+export function sealSystemEvent(cipher: MessageCipher, event: ChatSystemEvent | null): ChatSystemEvent | null {
+  if (!event || !(CHAT_SYSTEM_EVENT_SEALED_TYPES as readonly string[]).includes(event.type)) return event;
+  return sealJsonKeys(cipher, MESSAGE_FIELDS.chatSystemEventText, event as unknown as Record<string, unknown>, CHAT_SYSTEM_EVENT_SEALED_KEYS, 'string') as unknown as ChatSystemEvent;
+}
+
+export function openSystemEvent(cipher: MessageCipher, event: ChatSystemEvent | null): ChatSystemEvent | null {
+  if (!event || !(CHAT_SYSTEM_EVENT_SEALED_TYPES as readonly string[]).includes(event.type)) return event;
+  return openJsonKeys(cipher, MESSAGE_FIELDS.chatSystemEventText, event as unknown as Record<string, unknown>, CHAT_SYSTEM_EVENT_SEALED_KEYS, 'string') as unknown as ChatSystemEvent;
+}
 
 /** Phần của `pg` mà kho cần: chạy được cả trên pool lẫn client trong giao dịch. */
 export type ChatDb = Pick<PoolClient, 'query'>;
@@ -767,7 +801,10 @@ export async function listConversations(db: ChatDb, userId: string, conversation
                GREATEST(COALESCE(mine.last_message_at, mine.created_at), mine.cleared_at) DESC, mine.id`,
     [userId, conversationId ?? null],
   );
-  return result.rows.map((row) => conversationView(row, userId));
+  const cipher = await messageCipher(db);
+  return result.rows.map((row) =>
+    conversationView({ ...row, m_body: cipher.openNullable(BODY, row.m_body), m_system_event: openSystemEvent(cipher, row.m_system_event) }, userId),
+  );
 }
 
 function conversationView(row: ListRow, userId: string): ChatConversationView {
@@ -886,7 +923,7 @@ export async function findMessage(db: ChatDb, id: string, lock = false): Promise
     conversationId: row.conversation_id,
     senderId: row.sender_id,
     kind: row.kind,
-    body: row.body,
+    body: (await messageCipher(db)).open(BODY, row.body),
     mentions: row.mentions ?? [],
     isDeleted: row.is_deleted,
     createdAt: iso(row.created_at),
@@ -934,19 +971,40 @@ export async function searchMessages(
   limit: number,
   clearedAt: string | null = null,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
-  const result = await db.query<MessageRow>(
-    `${MESSAGE_SELECT}
-      WHERE m.conversation_id = $1
-        AND m.kind = 'text' AND NOT m.is_deleted
-        AND m.body ILIKE $2
-        AND ($5::timestamptz IS NULL OR m.created_at > $5::timestamptz)
-        AND ($4::uuid IS NULL OR (m.created_at, m.id) < (
-              SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid AND b.conversation_id = $1))
-      ORDER BY m.created_at DESC, m.id DESC
-      LIMIT $3`,
-    [conversationId, `%${escapeLike(query)}%`, limit + 1, before, clearedAt],
+  // Tin đã mã hoá: lấy ứng viên theo chỉ mục tìm kiếm mù rồi giải mã, lọc lại đúng như ILIKE cũ; tin bản rõ cũ vẫn lọc bằng ILIKE.
+  const cipher = await messageCipher(db);
+  const condition = blindSearchCondition({
+    cipher,
+    field: BODY,
+    query,
+    accentSensitive: true,
+    tokensColumn: 'm.search_tokens',
+    bodyColumn: 'm.body',
+    plainPredicate: 'm.body ILIKE $2',
+    nextParam: 7,
+  });
+  const found = await collectSearchMatches<MessageRow>(
+    async (after, size) =>
+      (
+        await db.query<MessageRow>(
+          `${MESSAGE_SELECT}
+            WHERE m.conversation_id = $1
+              AND m.kind = 'text' AND NOT m.is_deleted
+              AND ${condition.sql}
+              AND ($5::timestamptz IS NULL OR m.created_at > $5::timestamptz)
+              AND ($4::uuid IS NULL OR (m.created_at, m.id) < (
+                    SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid AND b.conversation_id = $1))
+              AND ($6::uuid IS NULL OR (m.created_at, m.id) < (
+                    SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $6::uuid AND b.conversation_id = $1))
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT $3`,
+          [conversationId, `%${escapeLike(query)}%`, size, before, clearedAt, after?.id ?? null, ...condition.params],
+        )
+      ).rows,
+    (row) => containsInsensitive(cipher.open(BODY, row.body), query),
+    limit,
   );
-  return { messages: await hydrate(db, result.rows.slice(0, limit)), hasMore: result.rows.length > limit };
+  return { messages: await hydrate(db, found.rows), hasMore: found.hasMore };
 }
 
 /** Doanh nghiệp đã có bảng tin ghim (migration 0023)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
@@ -1018,6 +1076,7 @@ export async function loadMessageView(db: ChatDb, id: string): Promise<ChatMessa
 
 async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMessageView[]> {
   if (rows.length === 0) return [];
+  const cipher = await messageCipher(db);
   const ids = rows.map((row) => row.id);
   // Tin gốc của các tin trả lời (chưa thu hồi): lấy tệp cùng lượt để trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời.
   const replied = rows.flatMap((row) => (row.r_id && !row.r_is_deleted ? [row.r_id] : []));
@@ -1038,7 +1097,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
   const filesOf = new Map<string, ChatAttachmentView[]>();
   for (const row of attachments.rows) {
     const list = filesOf.get(row.message_id) ?? [];
-    list.push({ id: row.id, fileName: row.file_name, contentType: row.content_type, sizeBytes: Number(row.size_bytes), isImage: row.is_image });
+    list.push({ id: row.id, fileName: cipher.open(FILE_NAME, row.file_name), contentType: row.content_type, sizeBytes: Number(row.size_bytes), isImage: row.is_image });
     filesOf.set(row.message_id, list);
   }
   const reactionsOf = new Map<string, ChatReactionSummary[]>();
@@ -1053,14 +1112,14 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     conversationId: row.conversation_id,
     senderId: row.sender_id,
     kind: row.kind,
-    body: row.is_deleted ? '' : row.body,
+    body: row.is_deleted ? '' : cipher.open(BODY, row.body),
     mentions: row.is_deleted ? [] : (row.mentions ?? []),
     replyTo: row.r_id
       ? buildChatReplyPreview(
           {
             id: row.r_id,
             senderId: row.r_sender_id as string,
-            body: row.r_body ?? '',
+            body: cipher.open(BODY, row.r_body ?? ''),
             isDeleted: Boolean(row.r_is_deleted),
             attachments: filesOf.get(row.r_id) ?? [],
           },
@@ -1070,7 +1129,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
       : null,
     attachments: row.is_deleted ? [] : (filesOf.get(row.id) ?? []),
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
-    systemEvent: row.system_event ?? null,
+    systemEvent: openSystemEvent(cipher, row.system_event ?? null),
     ...(row.call_meta ? { call: row.call_meta } : {}),
     ...(row.location_meta && !row.is_deleted ? { location: locationView(row.location_meta, new Date()) } : {}),
     ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
@@ -1197,18 +1256,28 @@ export async function insertMessage(
     readonly replyToAttachmentId?: string;
   },
 ): Promise<{ id: string; createdAt: string }> {
+  // Mã hoá khi lưu: `has_link`, `mentions` đã tính từ bản rõ ở tầng gọi; độ dài bản rõ cũng đã kiểm ở tầng gọi (CHAT_MAX_BODY_LENGTH).
+  assertBodyLength(input.body);
+  const cipher = await messageCipher(db);
+  const systemEvent = sealSystemEvent(cipher, input.systemEvent);
   const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
   const values: unknown[] = [
     input.conversationId,
     input.senderId,
     input.kind,
-    input.body,
+    cipher.seal(BODY, input.body),
     input.mentions,
     input.replyToId,
     input.clientId,
-    input.systemEvent ? JSON.stringify(input.systemEvent) : null,
+    systemEvent ? JSON.stringify(systemEvent) : null,
   ];
   const placeholders = ['$1', '$2', '$3', '$4', '$5::uuid[]', '$6', '$7', '$8::jsonb'];
+  const tokens = input.body ? cipher.searchTokens(BODY, input.body) : null;
+  if (tokens) {
+    values.push(tokens);
+    columns.push('search_tokens');
+    placeholders.push(`$${values.length}::bigint[]`);
+  }
   if (input.id) {
     values.push(input.id);
     columns.push('id');
@@ -1265,16 +1334,22 @@ export async function updateMessageBody(
   /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029): tính lại theo nội dung mới. */
   hasLink?: boolean,
 ): Promise<void> {
+  assertBodyLength(body);
+  const cipher = await messageCipher(db);
+  const stored = cipher.seal(BODY, body);
+  // Cột `search_tokens` chỉ có khi đã chạy migration 0090 (khi đó mới có khoá để mã hoá); không mã hoá thì xoá HMAC cũ (tìm bằng bản rõ).
+  const tokens = cipher.encrypting ? `, search_tokens = $5::bigint[]` : '';
+  const tokenValues = cipher.encrypting ? [body ? cipher.searchTokens(BODY, body) : null] : [];
   if (hasLink === undefined) {
     await db.query(
-      `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now() WHERE id = $1`,
-      [id, body, mentions],
+      `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now()${tokens.replace('$5', '$4')} WHERE id = $1`,
+      [id, stored, mentions, ...tokenValues],
     );
     return;
   }
   await db.query(
-    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, has_link = $4, updated_at = now() WHERE id = $1`,
-    [id, body, mentions, hasLink],
+    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, has_link = $4, updated_at = now()${tokens} WHERE id = $1`,
+    [id, stored, mentions, hasLink, ...tokenValues],
   );
 }
 
@@ -1283,8 +1358,9 @@ export async function updateMessageBody(
  * khỏi kho sau giao dịch. `withHasLink`: doanh nghiệp đã có cột `has_link` (migration 0029).
  */
 export async function recallMessage(db: ChatDb, id: string, withHasLink = false): Promise<string[]> {
+  const clearTokens = (await messageCipher(db)).encrypting ? ', search_tokens = NULL' : '';
   await db.query(
-    `UPDATE chat_schema.messages SET body = '', mentions = '{}', sticker_id = NULL, is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
+    `UPDATE chat_schema.messages SET body = '', mentions = '{}', sticker_id = NULL, is_deleted = true${withHasLink ? ', has_link = false' : ''}${clearTokens}, updated_at = now() WHERE id = $1`,
     [id],
   );
   await db.query(`DELETE FROM chat_schema.reactions WHERE message_id = $1`, [id]);
@@ -1372,7 +1448,7 @@ export async function insertAttachment(
   await db.query(
     `INSERT INTO chat_schema.attachments (id, conversation_id, uploaded_by, file_name, content_type, size_bytes, storage_key, is_image)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [input.id, input.conversationId, input.uploadedBy, input.fileName, input.contentType, input.sizeBytes, input.storageKey, input.isImage],
+    [input.id, input.conversationId, input.uploadedBy, (await messageCipher(db)).seal(FILE_NAME, input.fileName), input.contentType, input.sizeBytes, input.storageKey, input.isImage],
   );
 }
 
@@ -1404,7 +1480,7 @@ export async function findAttachment(db: ChatDb, id: string): Promise<Attachment
     conversationId: row.conversation_id,
     messageId: row.message_id,
     uploadedBy: row.uploaded_by,
-    fileName: row.file_name,
+    fileName: (await messageCipher(db)).open(FILE_NAME, row.file_name),
     contentType: row.content_type,
     sizeBytes: Number(row.size_bytes),
     storageKey: row.storage_key,
@@ -1609,6 +1685,7 @@ export async function listSharedAttachments(
       input.limit + 1,
     ],
   );
+  const cipher = await messageCipher(db);
   const items = result.rows.slice(0, input.limit).map(
     (row): ChatSharedItem => ({
       kind: input.media ? 'media' : 'file',
@@ -1618,7 +1695,7 @@ export async function listSharedAttachments(
       createdAt: iso(row.m_created_at),
       attachment: {
         id: row.id,
-        fileName: row.file_name,
+        fileName: cipher.open(FILE_NAME, row.file_name),
         contentType: row.content_type,
         sizeBytes: Number(row.size_bytes),
         isImage: row.is_image,
@@ -1672,7 +1749,8 @@ export async function listLinkMessages(
       LIMIT $4`,
     [input.conversationId, input.clearedAt, input.before, input.limit],
   );
-  return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: row.body, createdAt: iso(row.created_at) }));
+  const cipher = await messageCipher(db);
+  return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: cipher.open(BODY, row.body), createdAt: iso(row.created_at) }));
 }
 
 /* ------------------------- Cài đặt chat theo người (migration 0049) ------------------------- */

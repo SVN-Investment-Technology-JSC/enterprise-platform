@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { callFallbackBody, callMetaOf } from './call-message.js';
 import { writeChatSignal } from './chat-events.js';
 import * as store from './chat.store.js';
+import { MESSAGE_FIELDS, messageCipher } from '../message-crypto.js';
 
 /** Phần của `pg.Pool` mà bộ ghi cần (một giao dịch ngắn cho mỗi cuộc gọi). */
 export type CallMessagePool = Pick<Pool, 'connect'>;
@@ -39,7 +40,7 @@ export async function recordCallMessage(
        VALUES ($1, $2, 'call', $3, $4::jsonb)
        ON CONFLICT ((call_meta ->> 'callId')) WHERE kind = 'call' DO NOTHING
        RETURNING id, created_at`,
-      [payload.conversationId, payload.initiatorId, callFallbackBody(meta), JSON.stringify(meta)],
+      [payload.conversationId, payload.initiatorId, (await messageCipher(client)).seal(MESSAGE_FIELDS.chatMessageBody, callFallbackBody(meta)), JSON.stringify(meta)],
     );
     const row = inserted.rows[0];
     if (!row) {

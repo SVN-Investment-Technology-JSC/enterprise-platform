@@ -1,5 +1,5 @@
 import { CONNECT_CRM_DEFAULT_SETTINGS, normalizePortalPermissions, type ConnectCrmSettings, type ConnectErpCard, type ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
-import { isMissingColumn, isMissingRelation, MESSAGE_COLUMNS, type Db, type MessageRow } from './connect-store.js';
+import { isMissingColumn, isMissingRelation, MESSAGE_COLUMNS, messageCipher, openMessageRow, sealMessageBody, type Db, type MessageRow } from './connect-store.js';
 
 /**
  * SQL riêng của phần Connect ↔ CRM (W4). Đọc cột mới qua `to_jsonb(...)` để api chạy được trên DB chưa chạy 0071/0076 (coi như chưa gắn CRM, chưa có cài đặt);
@@ -180,9 +180,9 @@ export async function insertCardMessage(
   const result = await db.query<MessageRow & { erp_card: StoredErpCard }>(
     `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, reply_to_id, mentions, erp_card)
      VALUES ($1, $2, $3, $4, $5, 'erp_card', $6, '{}'::uuid[], $7::jsonb) RETURNING ${ERP_CARD_COLUMNS}`,
-    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.replyToId ?? null, JSON.stringify(input.card)],
+    [input.conversationId, input.senderType, input.senderId, input.senderName, sealMessageBody(await messageCipher(db), input.body, 'erp_card').body, input.replyToId ?? null, JSON.stringify(input.card)],
   );
-  return result.rows[0];
+  return (await openMessageRow(db, result.rows[0])) as MessageRow & { erp_card: StoredErpCard };
 }
 
 export async function cardMessage(db: Db, conversationId: string, messageId: string): Promise<(MessageRow & { erp_card: StoredErpCard | null }) | null> {
@@ -190,7 +190,7 @@ export async function cardMessage(db: Db, conversationId: string, messageId: str
     `SELECT ${MESSAGE_COLUMNS}, to_jsonb(m)->'erp_card' AS erp_card FROM connect_schema.messages m WHERE m.conversation_id = $1 AND m.id = $2`,
     [conversationId, messageId],
   );
-  return result.rows[0] ?? null;
+  return openMessageRow(db, result.rows[0]);
 }
 
 /** Thẻ của các tin (dựng DTO): chỉ khi có tin `erp_card`; DB chưa có cột thì rỗng. */
@@ -203,7 +203,8 @@ export async function cardsOfMessages(db: Db, messageIds: readonly string[]): Pr
 }
 
 export async function updateCard(db: Db, messageId: string, card: StoredErpCard): Promise<void> {
-  await db.query(`UPDATE connect_schema.messages SET erp_card = $2::jsonb, body = $3, updated_at = now() WHERE id = $1`, [messageId, JSON.stringify(card), card.title ? `${card.code} · ${card.title}`.slice(0, 200) : card.code]);
+  const body = card.title ? `${card.code} · ${card.title}`.slice(0, 200) : card.code;
+  await db.query(`UPDATE connect_schema.messages SET erp_card = $2::jsonb, body = $3, updated_at = now() WHERE id = $1`, [messageId, JSON.stringify(card), sealMessageBody(await messageCipher(db), body, 'erp_card').body]);
 }
 
 /** Mọi tin thẻ của một bản ghi ERP (để làm mới): tin mới nhất trước, giới hạn. */

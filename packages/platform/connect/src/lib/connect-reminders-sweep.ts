@@ -1,5 +1,7 @@
 import { nextChatReminderOccurrence, type ChatReminderRepeat } from '@enterprise-platform/contracts-chat';
 import type { Pool, PoolClient } from 'pg';
+import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { CONNECT_FIELDS } from './connect-crypto.js';
 import { writeNotice } from './connect-events.js';
 import { writeStaffNotice } from './connect-invite-trace.js';
 import { customerReminderText, reminderRecipients } from './connect-reminders-logic.js';
@@ -63,7 +65,9 @@ export async function sweepConnectReminders(pool: ConnectReminderSweepPool, tena
           FOR UPDATE OF r SKIP LOCKED`,
       [now],
     );
-    for (const row of due.rows) {
+    const cipher = await messageCipher(client);
+    for (const raw of due.rows) {
+      const row = { ...raw, title: cipher.open(CONNECT_FIELDS.reminderTitle, raw.title) };
       const next = row.repeat === 'NONE' ? null : nextChatReminderOccurrence(row.anchor_at, row.repeat, now);
       await client.query(
         `UPDATE connect_schema.reminders SET fired_at = remind_at, remind_at = COALESCE($2::timestamptz, remind_at), updated_at = now() WHERE id = $1`,

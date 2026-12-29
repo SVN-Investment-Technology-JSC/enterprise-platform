@@ -40,7 +40,7 @@ import {
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Actor, ConnectDatabases } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
-import type { ConnectStorage } from './connect-files.js';
+import { connectStorageName, type ConnectStorage } from './connect-files.js';
 import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { ActionLimiter } from './connect-action-limiter.js';
@@ -50,6 +50,7 @@ import { ConnectScope, type ScopeActor } from './connect-scope.js';
 import { ConnectPrivacy, liveMessageSql } from './connect-privacy.js';
 import { MessageActionsSchema, notHiddenSql, readMessageSettings, savedMessageIds } from './connect-message-actions.store.js';
 import type { StoredLocation } from '@enterprise-platform/platform-chat/location';
+import { blindSearchCondition, collectSearchMatches, containsInsensitive } from '@enterprise-platform/platform-chat/message-crypto';
 import { ConnectReminders } from './connect-reminders.js';
 import { ConnectLocations, connectLocationView, insertFirstPoint, pointsReady, prepareConnectLocation, type StoredConnectLocation } from './connect-location.js';
 
@@ -238,8 +239,7 @@ export class ConnectChat {
         )
       ).rows.map((r) => [r.conversation_id, r]),
     );
-    const last = new Map(
-      (
+    const lastRows = (
         await db.query<store.MessageRow & { attachment_count: number; has_image: boolean; expires_at: Date | null }>(
           `SELECT DISTINCT ON (m.conversation_id) ${store.MESSAGE_COLUMNS_PREFIXED('m')}, ${columns.expires ? 'm.expires_at' : 'NULL::timestamptz AS expires_at'},
                   (SELECT count(*)::int FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed) AS attachment_count,
@@ -250,8 +250,8 @@ export class ConnectChat {
             ORDER BY m.conversation_id, m.seq DESC`,
           [viewer.type, viewer.id, ids, cutoff],
         )
-      ).rows.map((r) => [r.conversation_id, r]),
-    );
+      ).rows;
+    const last = new Map((await store.openMessageRows(db, lastRows)).map((r) => [r.conversation_id, r]));
     const allParticipants = (
       await db.query<{ conversation_id: string; participant_type: 'staff' | 'customer'; participant_id: string; role: ChatMemberRole; display_name: string | null }>(
         `SELECT p.conversation_id, p.participant_type, p.participant_id, p.role, a.display_name
@@ -352,16 +352,18 @@ export class ConnectChat {
     };
   }
 
-  async messageViews(tenantId: string, viewer: Viewer, rows: readonly store.MessageRow[]): Promise<ConnectMessageView[]> {
-    if (rows.length === 0) return [];
+  async messageViews(tenantId: string, viewer: Viewer, input: readonly store.MessageRow[]): Promise<ConnectMessageView[]> {
+    if (input.length === 0) return [];
     const db = await this.databases.pool(tenantId);
+    // Nơi gọi thường đã giải mã; giải lại ở đây (bản rõ đi qua nguyên vẹn) để không đường nào trả bản mã ra API.
+    const rows = await store.openMessageRows(db, input);
     const ids = rows.map((r) => r.id);
     const reactions = (await db.query<{ message_id: string; participant_id: string; reaction: ChatReaction }>(`SELECT message_id, participant_id, reaction FROM connect_schema.message_reactions WHERE message_id = ANY($1::uuid[]) ORDER BY created_at`, [ids])).rows;
     const replyIds = [...new Set(rows.map((r) => r.reply_to_id).filter((id): id is string => Boolean(id)))];
     const replies = new Map(
       replyIds.length === 0
         ? []
-        : (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`, [replyIds])).rows.map((r) => [r.id, r]),
+        : (await store.openMessageRows(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`, [replyIds])).rows)).map((r) => [r.id, r]),
     );
     // Tệp của các tin và của tin gốc được trả lời (một lượt): trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời ("Ảnh 3/6").
     const attachments = await store.attachmentsOfMessages(db, [...new Set([...ids, ...[...replies.values()].filter((r) => r.deleted_at === null).map((r) => r.id)])]);
@@ -433,11 +435,18 @@ export class ConnectChat {
     const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
     const hidesReady = await this.actionsSchema.ready(tenantId, db);
     if (kind === 'link') {
-      const rows = (await db.query<{ id: string; sender_id: string | null; body: string; created_at: Date }>(
-        `SELECT m.id, m.sender_id, m.body, m.created_at FROM connect_schema.messages m WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.seq > $2 AND m.body ~* 'https?://'
+      // Tin đã mã hoá: ứng viên theo HMAC của tiền tố "http" (URL tách thành từ "https"/"http"), rồi lọc lại bằng biểu thức cũ sau khi giải mã.
+      const cipher = await store.messageCipher(db);
+      const nextParam = hidesReady ? 6 : 4;
+      const links = blindSearchCondition({
+        cipher, field: store.CONNECT_FIELDS.body, query: 'http', accentSensitive: false,
+        tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: `m.body ~* 'https?://'`, nextParam,
+      });
+      const rows = (await store.openMessageRows(db, (await db.query<{ id: string; sender_id: string | null; body: string; created_at: Date }>(
+        `SELECT m.id, m.sender_id, m.body, m.created_at FROM connect_schema.messages m WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.seq > $2 AND ${links.sql}
             AND ${liveMessageSql('m', columns)} AND ($3::timestamptz IS NULL OR m.created_at >= $3)${notHiddenSql(hidesReady, 'm', '$4', '$5')} ORDER BY m.seq DESC LIMIT 400`,
-        [access.conversation.id, cleared, cutoff, ...(hidesReady ? [viewer.type, viewer.id] : [])],
-      )).rows;
+        [access.conversation.id, cleared, cutoff, ...(hidesReady ? [viewer.type, viewer.id] : []), ...links.params],
+      )).rows)).filter((row) => /https?:\/\//i.test(row.body));
       const all: ChatSharedItem[] = [];
       for (const row of rows) {
         [...new Set(row.body.match(/https?:\/\/[^\s<>"']+/gi) ?? [])].forEach((url, index) => all.push({ kind: 'link', key: `${row.id}:${index}`, messageId: row.id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string, attachment: null, url, isVideo: false }));
@@ -456,7 +465,7 @@ export class ConnectChat {
         ORDER BY m.seq DESC, a.id DESC LIMIT $4`,
       [access.conversation.id, cleared, before && isUuid(before) ? before : null, limit + 1, cutoff, ...(hidesReady ? [viewer.type, viewer.id] : [])],
     )).rows;
-    const page = rows.slice(0, limit);
+    const page = await store.openAttachmentRows(db, rows.slice(0, limit));
     return {
       items: page.map((row) => ({
         kind, key: row.id, messageId: row.message_id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string,
@@ -598,7 +607,7 @@ export class ConnectChat {
 
   private async ownMessage(tenantId: string, viewer: Viewer, messageId: string, db: store.Db): Promise<store.MessageRow & { access: Access }> {
     const id = requireUuid(messageId, 'Mã tin');
-    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
+    const row = await store.openMessageRow(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0]);
     if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
     const access = await this.access(tenantId, viewer, row.conversation_id, db);
     // Tin đã tự xoá: không sửa, thu hồi, thả cảm xúc, ghim hay chuyển tiếp được nữa (khách không thấy tin; nhân viên chỉ thấy dòng giữ chỗ).
@@ -633,7 +642,13 @@ export class ConnectChat {
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));
       const kept = Array.isArray(mentions) ? mentions.filter(isUuid).map((m) => m.toLowerCase()).filter((m) => m !== viewer.id && (members.has(m) || (m === CHAT_MENTION_ALL_ID && CHAT_MENTION_ALL_PATTERN.test(text)))) : row.mentions;
-      await db.query(`UPDATE connect_schema.messages SET body = $2, mentions = $3::uuid[], edited_at = now(), updated_at = now() WHERE id = $1`, [row.id, text, kept]);
+      const cipher = await store.messageCipher(db);
+      const sealed = store.sealMessageBody(cipher, text, row.kind);
+      // `search_tokens` chỉ có khi đã chạy migration 0090 (khi đó mới mã hoá được).
+      await db.query(
+        `UPDATE connect_schema.messages SET body = $2, mentions = $3::uuid[], edited_at = now(), updated_at = now()${cipher.encrypting ? ', search_tokens = $4::bigint[]' : ''} WHERE id = $1`,
+        [row.id, sealed.body, kept, ...(cipher.encrypting ? [sealed.tokens] : [])],
+      );
       await this.signal(db, tenantId, viewer, row.conversation_id);
       return row.id;
     });
@@ -654,7 +669,8 @@ export class ConnectChat {
         if (viewer.type !== 'staff' || !viewer.recallLate) throw new ConflictException(`Đã quá thời hạn thu hồi. ${recallWindowText(recallWindowMinutes)}.`);
         await store.audit(db, { actorType: 'staff', actorId: viewer.id, action: 'message.recall-late', targetType: 'message', targetId: row.id, detail: { conversationId: row.conversation_id, windowMinutes: recallWindowMinutes } });
       }
-      await db.query(`UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now() WHERE id = $1`, [row.id]);
+      const clearTokens = (await store.messageCipher(db)).encrypting ? ', search_tokens = NULL' : '';
+      await db.query(`UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now()${clearTokens} WHERE id = $1`, [row.id]);
       await db.query(`DELETE FROM connect_schema.pinned_messages WHERE message_id = $1`, [row.id]);
       const files = (await db.query<{ storage_key: string }>(`DELETE FROM connect_schema.attachments WHERE message_id = $1 RETURNING storage_key`, [row.id])).rows;
       await this.signal(db, tenantId, viewer, row.conversation_id);
@@ -721,16 +737,27 @@ export class ConnectChat {
     // Không tìm ra nội dung tin đã tự xoá (hai phía) và tin ngoài mốc lưu lịch sử của khách đang tìm.
     const columns = await this.privacy.columns(tenantId, db);
     const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
-    const rows = (await db.query<store.MessageRow>(
-      `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
-        LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $2 AND p.participant_id = $3
-        WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.kind = 'text' AND m.body ILIKE $4 AND m.seq > coalesce(p.cleared_seq, 0) AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(await this.actionsSchema.ready(tenantId, db), 'm', '$2', '$3')}
-          AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
-        ORDER BY m.seq DESC LIMIT $6`,
-      [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, beforeSeq, CHAT_SEARCH_PAGE_SIZE + 1, cutoff],
-    )).rows;
-    const hasMore = rows.length > CHAT_SEARCH_PAGE_SIZE;
-    return { messages: await this.messageViews(tenantId, viewer, rows.slice(0, CHAT_SEARCH_PAGE_SIZE)), hasMore };
+    const hidden = notHiddenSql(await this.actionsSchema.ready(tenantId, db), 'm', '$2', '$3');
+    // Tin đã mã hoá: ứng viên theo chỉ mục tìm kiếm mù, giải mã rồi lọc lại đúng như ILIKE cũ; tin bản rõ cũ vẫn lọc bằng ILIKE.
+    const cipher = await store.messageCipher(db);
+    const condition = blindSearchCondition({
+      cipher, field: store.CONNECT_FIELDS.body, query: q, accentSensitive: true,
+      tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: 'm.body ILIKE $4', nextParam: 8,
+    });
+    const found = await collectSearchMatches<store.MessageRow>(
+      async (after, size) =>
+        store.openMessageRows(db, (await db.query<store.MessageRow>(
+          `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
+            LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $2 AND p.participant_id = $3
+            WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.kind = 'text' AND ${condition.sql} AND m.seq > coalesce(p.cleared_seq, 0) AND ($5::bigint IS NULL OR m.seq < $5)${hidden}
+              AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
+            ORDER BY m.seq DESC LIMIT $6`,
+          [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, after ? Number(after.seq) : beforeSeq, size, cutoff, ...condition.params],
+        )).rows),
+      (row) => containsInsensitive(row.body, q),
+      CHAT_SEARCH_PAGE_SIZE,
+    );
+    return { messages: await this.messageViews(tenantId, viewer, found.rows), hasMore: found.hasMore };
   }
 
   /**
@@ -743,7 +770,8 @@ export class ConnectChat {
     const db = await this.databases.pool(tenantId);
     const source = await this.ownMessage(tenantId, viewer, messageId, db);
     if (source.deleted_at || source.kind !== 'text') throw new ConflictException('Không chuyển tiếp được tin này.');
-    const files = (await db.query<store.AttachmentRow>(`SELECT id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes::text, storage_key, is_image, completed FROM connect_schema.attachments WHERE message_id = $1 AND completed`, [source.id])).rows;
+    const files = await store.openAttachmentRows(db, (await db.query<store.AttachmentRow>(`SELECT id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes::text, storage_key, is_image, completed FROM connect_schema.attachments WHERE message_id = $1 AND completed`, [source.id])).rows);
+    const encrypting = (await store.messageCipher(db)).encrypting;
     if (files.length > 0 && !this.storage.copyObject) throw new ConflictException('Kho tệp chưa hỗ trợ chuyển tiếp tin có tệp đính kèm.');
     const messages: ConnectMessageView[] = [];
     for (const target of targets) {
@@ -752,7 +780,7 @@ export class ConnectChat {
       const attachmentIds: string[] = [];
       for (const file of files) {
         const copyId = randomUUID();
-        const key = `tenants/${tenantId}/connect/${access.conversation.id}/${copyId}/${file.storage_key.split('/').pop()}`;
+        const key = `tenants/${tenantId}/connect/${access.conversation.id}/${copyId}/${encrypting ? connectStorageName(file.file_name, true) : file.storage_key.split('/').pop()}`;
         await (this.storage.copyObject as NonNullable<typeof this.storage.copyObject>)({ from: file.storage_key, to: key });
         await this.databases.transaction(tenantId, async (tx) => {
           await store.insertAttachment(tx, { id: copyId, conversationId: access.conversation.id, uploadedByType: viewer.type, uploadedBy: viewer.id, fileName: file.file_name, contentType: file.content_type, sizeBytes: Number(file.size_bytes), storageKey: key, isImage: file.is_image });

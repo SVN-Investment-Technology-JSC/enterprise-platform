@@ -1,5 +1,6 @@
 import type { ChatReminderAudience, ChatReminderRepeat } from '@enterprise-platform/contracts-chat';
 import type { ChatDb } from './chat.store.js';
+import { MESSAGE_FIELDS, messageCipher, type MessageCipher } from '../message-crypto.js';
 
 /** Bảng nhắc hẹn (migration core 0025) chưa có: lỗi `undefined_table` của Postgres. */
 export function isMissingReminderTable(error: unknown): boolean {
@@ -40,12 +41,14 @@ const COLUMNS = `r.id, r.conversation_id, r.message_id, r.title, r.remind_at, r.
   COALESCE(NULLIF(btrim(cu.full_name), ''), cu.email, 'Người dùng') AS created_by_name, r.fired_at, r.done_at`;
 const FROM = `chat_schema.reminders r LEFT JOIN core_schema.users cu ON cu.id = r.created_by`;
 
-function row(raw: Raw): ReminderRow {
+const TITLE = MESSAGE_FIELDS.chatReminderTitle;
+
+function row(cipher: MessageCipher, raw: Raw): ReminderRow {
   return {
     id: raw.id,
     conversationId: raw.conversation_id,
     messageId: raw.message_id,
-    title: raw.title,
+    title: cipher.open(TITLE, raw.title),
     remindAt: raw.remind_at,
     anchorAt: raw.anchor_at,
     repeat: raw.repeat,
@@ -69,12 +72,13 @@ export async function listReminders(db: ChatDb, conversationId: string, viewerId
       LIMIT 300`,
     [conversationId, viewerId],
   );
-  return result.rows.map(row);
+  const cipher = await messageCipher(db);
+  return result.rows.map((raw) => row(cipher, raw));
 }
 
 export async function findReminder(db: ChatDb, reminderId: string, lock = false): Promise<ReminderRow | null> {
   const result = await db.query<Raw>(`SELECT ${COLUMNS} FROM ${FROM} WHERE r.id = $1${lock ? ' FOR UPDATE OF r' : ''}`, [reminderId]);
-  return result.rows[0] ? row(result.rows[0]) : null;
+  return result.rows[0] ? row(await messageCipher(db), result.rows[0]) : null;
 }
 
 export async function countOpenReminders(db: ChatDb, conversationId: string): Promise<number> {
@@ -102,7 +106,7 @@ export async function insertReminder(
   await db.query(
     `INSERT INTO chat_schema.reminders (id, conversation_id, message_id, title, anchor_at, remind_at, repeat, audience, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [input.id, input.conversationId, input.messageId, input.title, input.anchorAt, input.remindAt, input.repeat, input.audience, input.createdBy],
+    [input.id, input.conversationId, input.messageId, (await messageCipher(db)).seal(TITLE, input.title), input.anchorAt, input.remindAt, input.repeat, input.audience, input.createdBy],
   );
 }
 
@@ -123,7 +127,7 @@ export async function updateReminder(
     values.push(value);
     sets.push(sql.replace('?', `$${values.length}`));
   };
-  if (patch.title !== undefined) add('title = ?', patch.title);
+  if (patch.title !== undefined) add('title = ?', (await messageCipher(db)).seal(TITLE, patch.title));
   if (patch.audience !== undefined) add('audience = ?', patch.audience);
   if (patch.timing) {
     add('anchor_at = ?', patch.timing.anchorAt);

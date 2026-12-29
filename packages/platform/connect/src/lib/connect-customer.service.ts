@@ -12,7 +12,7 @@ import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import { resolveVapid } from '@enterprise-platform/platform-chat/push-config';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
-import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, connectStorageName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { requireUuid } from './connect-messaging.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
@@ -95,7 +95,7 @@ export class ConnectCustomerService {
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_STORAGE_MB, sizeMb).catch(rethrowLimit);
     const attachmentId = randomUUID();
-    const storageKey = `tenants/${p.tenantId}/connect/${access.conversation.id}/${attachmentId}/${storageSafeName(fileName)}`;
+    const storageKey = `tenants/${p.tenantId}/connect/${access.conversation.id}/${attachmentId}/${connectStorageName(fileName, (await store.messageCipher(await this.databases.pool(p.tenantId))).encrypting)}`;
     const stale = await this.databases.transaction(p.tenantId, async (db) => {
       await store.insertAttachment(db, { id: attachmentId, conversationId: access.conversation.id, uploadedByType: 'customer', uploadedBy: p.accountId, fileName, contentType, sizeBytes, storageKey, isImage: isImageType(contentType) });
       return store.takeStaleAttachments(db, 'customer', p.accountId);

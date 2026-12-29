@@ -35,6 +35,11 @@
       "import": "./src/app-release.ts",
       "default": "./src/app-release.ts"
     },
+    "./message-crypto": {
+      "types": "./src/message-crypto.ts",
+      "import": "./src/message-crypto.ts",
+      "default": "./src/message-crypto.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

@@ -331,7 +331,9 @@ try {
             await db.query(
               `UPDATE chat_schema.attachments
                   SET storage_key = $2, size_bytes = $3, content_type = $4, content_sha256 = $5,
-                      file_name = left(regexp_replace(file_name, '\\.[^./\\\\]{1,5}$', ''), 240) || $6
+                      -- Tên tệp đã mã hoá khi lưu (enc:..., docs/ma-hoa-tin-nhan.md) thì giữ nguyên: sửa chuỗi bản mã làm hỏng tên tệp.
+                      file_name = CASE WHEN file_name LIKE 'enc:%' THEN file_name
+                                       ELSE left(regexp_replace(file_name, '\\.[^./\\\\]{1,5}$', ''), 240) || $6 END
                 WHERE storage_key = $1`,
               [object.storage_key, newKey, output.length, type, sha, transparent ? '.png' : '.jpg'],
             );

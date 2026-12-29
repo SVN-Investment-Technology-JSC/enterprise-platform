@@ -1161,7 +1161,7 @@ export class ConnectAccountService {
     return {
       tenantCode: link.slug, tenantName: link.name, logoUrl: null,
       unread: status === 'active' ? await store.customerUnread(db, link.customer_account_id) : 0,
-      lastMessagePreview: status === 'active' ? (found.last?.preview ?? null) : null,
+      lastMessagePreview: status === 'active' ? (await store.messageCipher(db)).openNullable(store.CONNECT_FIELDS.preview, found.last?.preview ?? null) : null,
       lastMessageAt: status === 'active' && found.last?.at ? (store.iso(found.last.at) as string) : null,
       status,
       portalPermissions: normalizePortalPermissions(account['portal_permissions']),
