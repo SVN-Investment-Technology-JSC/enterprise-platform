@@ -1,6 +1,7 @@
 import {
   CHAT_COMPANY_TITLE,
   chatConversationNoticeTag,
+  chatPushPrivateTitle,
   type ChatPushMessage,
   type CoreChatMessagePayload,
 } from './contracts-chat.js';
@@ -37,6 +38,7 @@ export function parseMessagePayload(value: unknown): CoreChatMessagePayload | nu
     hasImage: record.hasImage === true,
     mentionedUserIds: ids(record.mentionedUserIds),
     recipientUserIds: ids(record.recipientUserIds),
+    ...(record.hidePreview === true ? { hidePreview: true } : {}),
   };
 }
 
@@ -47,6 +49,18 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
       ? ''
       : ` · ${payload.conversationKind === 'company' ? (payload.conversationTitle?.trim() || CHAT_COMPANY_TITLE) : (payload.conversationTitle ?? 'Nhóm')}`;
   const mentioned = payload.mentionedUserIds.includes(recipientId.toLowerCase());
+  // Doanh nghiệp bật ẩn nội dung: chỉ "Tin nhắn mới từ <tên>", không nơi gửi, không đoạn trích.
+  if (payload.hidePreview) {
+    return {
+      type: 'chat.message',
+      tag: chatConversationNoticeTag(payload.conversationId),
+      title: chatPushPrivateTitle(payload.actorName),
+      body: '',
+      conversationId: payload.conversationId,
+      url: `/dashboard#chat/${payload.conversationId}`,
+      icon: '/brand-icon-192.png',
+    };
+  }
   // Tin nhãn dán: body dự phòng cho app cũ là "[Nhãn dán]"; thông báo nói tự nhiên hơn.
   const excerpt = payload.excerpt === CHAT_STICKER_FALLBACK_BODY ? 'Đã gửi một nhãn dán' : payload.excerpt;
   const content =

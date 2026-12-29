@@ -103,6 +103,8 @@ import {
 } from '@enterprise-platform/module-maintenance';
 import {
   ChatPushDispatcher,
+  createPushPrivacy,
+  withHiddenPreview,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_CONVERSATION_READ_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
@@ -272,6 +274,10 @@ const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSend
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
+// "Ẩn nội dung trong thông báo đẩy" theo doanh nghiệp (Super admin, tính năng `feature.push_hide_preview`, mặc định tắt).
+const pushPrivacy = createPushPrivacy(platformPool);
+const pushPayloadOf = async (tenantId: string, payload: unknown): Promise<unknown> =>
+  (await pushPrivacy.hidePreview(tenantId)) ? withHiddenPreview(payload) : payload;
 /** Tin mới của ERP Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
 const CONNECT_MESSAGE_SENT = 'connect.message.sent';
 // Gọi thoại/video giữa khách và nhân viên (ERP Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
@@ -471,8 +477,9 @@ void chatPushConsumer
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            await chatPush.handleWorkspace(pool, event.type, event.payload);
-            await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
+            const payload = await pushPayloadOf(event.tenantId, event.payload);
+            await chatPush.handleWorkspace(pool, event.type, payload);
+            await fcmPush.handleWorkspaceChat(pool, event.type, payload);
             return;
           }
           if (event.type === CONNECT_PARTNER_NOTICE_EVENT) {
@@ -484,7 +491,7 @@ void chatPushConsumer
           }
           if (event.type === CONNECT_MESSAGE_SENT) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            const outcome = await connectStaffPush.handle(pool, event.payload);
+            const outcome = await connectStaffPush.handle(pool, await pushPayloadOf(event.tenantId, event.payload));
             // Chỉ số: số người nhận và số thiết bị theo kênh, không kèm nội dung.
             if (outcome.recipients > 0) console.info(`connect.staff.push tenant=${event.tenantId} recipients=${outcome.recipients} fcm=${outcome.fcm} webpush=${outcome.webpush}`);
             return;
@@ -500,8 +507,9 @@ void chatPushConsumer
             return;
           }
           if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-          await chatPush.handle(pool, event.payload);
-          await fcmPush.handleChatMessage(pool, event.payload);
+          const payload = await pushPayloadOf(event.tenantId, event.payload);
+          await chatPush.handle(pool, payload);
+          await fcmPush.handleChatMessage(pool, payload);
         });
       },
       { mode: 'shared' },
@@ -537,7 +545,7 @@ void connectPushConsumer
             return;
           }
           // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).
-          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
+          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: await pushPayloadOf(event.tenantId, event.payload) });
           // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
           console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
           // Cầu nối tài khoản ERP: khách được báo mà đứng sau là người dùng ERP của công ty khác → báo thêm ở công ty đó (Web Push trình duyệt ERP, trợ lý máy tính).

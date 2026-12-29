@@ -81,6 +81,8 @@ export interface ConnectNoticePayload {
   readonly groupTitle: string | null;
   readonly text: string;
   readonly customerRecipientIds: readonly string[];
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (không có trong outbox). */
+  readonly hidePreview?: boolean;
 }
 export const CONNECT_ACCESS_GRANTED_EVENT = 'connect.access.granted';
 export interface ConnectAccessGrantedPayload {
@@ -157,6 +159,8 @@ export interface ConnectMessageSentPayload {
   readonly deepLink: string;
   /** `call`: thẻ cuộc gọi NHỠ (gọi thoại/video với khách). Thông báo nhân viên dùng tiêu đề "Cuộc gọi nhỡ từ <khách>". Vắng = tin thường. */
   readonly messageKind?: 'call';
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (không có trong outbox). */
+  readonly hidePreview?: boolean;
 }
 
 export interface ConnectAssignedPayload {

@@ -2,6 +2,8 @@ import {
   CONNECT_STAFF_PUSH_MESSAGE_TYPE,
   CONNECT_STAFF_PUSH_MISSED_CALL_TYPE,
   ConnectStaffPushDispatcher,
+  connectNoticeText,
+  connectPushText,
   connectStaffPushText,
   parseConnectMessage,
   type ConnectPushDb,
@@ -104,6 +106,17 @@ describe('thông báo đẩy cho NHÂN VIÊN khi khách nhắn (thay chuông)', 
     expect(c.fcm[0].message.notification.title).toBe('Cuộc gọi nhỡ từ Anh Nam');
     expect(c.fcm[0].message.data.type).toBe(CONNECT_STAFF_PUSH_MISSED_CALL_TYPE);
     expect(mobileStaffInbox(c.fcm[0].message.data)).toBe(CONV);
+  });
+
+  it('doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy": nhân viên và khách chỉ thấy "Tin nhắn mới từ <tên>"', async () => {
+    const c = channels();
+    await c.dispatcher.handle(fakeDb(), payload({ excerpt: '', hidePreview: true }));
+    expect(c.fcm[0].message.notification).toEqual({ title: 'Tin nhắn mới từ Anh Nam', body: '' });
+    const message = parseConnectMessage(payload({ hidePreview: true }))!;
+    expect(connectStaffPushText(message)).toEqual({ title: 'Tin nhắn mới từ Anh Nam', body: '' });
+    const customer = connectPushText({ ...message, conversationKind: 'group', conversationTitle: 'Nhóm dự án' }, { id: 't', code: 'svn', name: 'SVN' }, { unread: 3 });
+    expect(customer).toEqual({ title: 'SVN', body: 'Tin nhắn mới từ Anh Nam (3 tin mới)' });
+    expect(connectNoticeText({ conversationId: CONV, kind: 'reminder', actorName: 'A', groupTitle: null, text: 'Gọi lại báo công nợ', customerRecipientIds: [], hidePreview: true }, { id: 't', code: 'svn', name: 'SVN' }).body).toBe('Bạn có thông báo mới');
   });
 
   it('không báo: tin của nhân viên, tin hệ thống, tin đã thu hồi, tenant chưa bật Connect, không ai nhận', async () => {

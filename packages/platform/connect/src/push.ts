@@ -5,7 +5,7 @@
  * đoạn trích; kèm `tenantCode` + `conversationId` để bấm vào mở đúng hội thoại.
  */
 import { randomUUID } from 'node:crypto';
-import { chatExternalNoticeTag, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
+import { chatExternalNoticeTag, chatPushPrivateTitle, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload, ConnectNoticePayload } from '@enterprise-platform/contracts-connect';
 import type { Pool } from 'pg';
 import { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
@@ -58,7 +58,7 @@ export interface ConnectWebPushMessage {
 export function parseConnectNotice(raw: unknown): ConnectNoticePayload | null {
   const p = (typeof raw === 'object' && raw !== null ? raw : null) as Record<string, unknown> | null;
   if (!p || !text(p.conversationId) || !text(p.text)) return null;
-  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' || p.kind === 'event' || p.kind === 'invite' || p.kind === 'reminder' ? p.kind : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds) };
+  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' || p.kind === 'event' || p.kind === 'invite' || p.kind === 'reminder' ? p.kind : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds), ...(p.hidePreview === true ? { hidePreview: true } : {}) };
 }
 
 /** Thẻ thay thế thông báo cùng hội thoại (tin mới thay tin cũ, đã đọc thì gỡ đúng thông báo đó); gồm mã doanh nghiệp để khách nhiều doanh nghiệp không lẫn. */
@@ -74,17 +74,19 @@ export const connectChatPath = (tenantCode: string, conversationId: string): str
  * tin nhắn mới từ <người gửi>". Nhiều tin chưa đọc cùng hội thoại: thêm "(N tin mới)" (thẻ cùng hội thoại nên thông báo mới thay thông báo cũ, không chồng).
  */
 export function connectPushText(payload: ConnectMessageSentPayload, tenant: ConnectPushTenant, options: { preview?: boolean; unread?: number; mentioned?: boolean } = {}): ConnectPushContent {
+  const more = (options.unread ?? 0) > 1 ? ` (${options.unread} tin mới)` : '';
+  // Doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (Super admin): chỉ "Tin nhắn mới từ <tên>", không nhóm, không đoạn trích.
+  if (payload.hidePreview) return { title: tenant.name, body: chatPushPrivateTitle(payload.senderName).slice(0, MAX_BODY - more.length) + more };
   const preview = options.preview !== false;
   const group = payload.conversationKind === 'group' ? ` (${payload.conversationTitle ?? 'nhóm'})` : '';
   const what = payload.excerpt.trim() || (payload.hasAttachments ? 'Đã gửi tệp đính kèm' : 'Tin nhắn mới');
   const lead = options.mentioned ? `${payload.senderName}${group} đã nhắc bạn` : payload.senderName + group;
   const base = preview ? `${lead}: ${what}` : options.mentioned ? `${lead}` : `Bạn có tin nhắn mới từ ${payload.senderName}${group}`;
-  const more = (options.unread ?? 0) > 1 ? ` (${options.unread} tin mới)` : '';
   return { title: tenant.name, body: `${base}`.slice(0, MAX_BODY - more.length) + more };
 }
 
 export function connectNoticeText(payload: ConnectNoticePayload, tenant: ConnectPushTenant, preview = true): ConnectPushContent {
-  return { title: tenant.name, body: preview ? payload.text.slice(0, MAX_BODY) : 'Bạn có thông báo mới' };
+  return { title: tenant.name, body: preview && !payload.hidePreview ? payload.text.slice(0, MAX_BODY) : 'Bạn có thông báo mới' };
 }
 
 /** Lỗi tạm thời (mạng, 5xx, 429): bộ nhận hàng đợi thử lại theo lịch lùi dần; kênh đã gửi xong không bị gửi lại nhờ nhật ký `push_deliveries`. */

@@ -309,6 +309,16 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
     moduleKey: 'assistant',
     enforced: false,
   },
+  {
+    // Cùng chuỗi với `CHAT_PUSH_HIDE_PREVIEW_FEATURE` (contracts-chat), worker đọc khi gửi thông báo đẩy.
+    key: 'feature.push_hide_preview',
+    label: 'Ẩn nội dung trong thông báo đẩy',
+    description: 'Thông báo đẩy của chat nội bộ, chat công việc và chat khách chỉ ghi "Tin nhắn mới từ <tên>".',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+    defaultEnabled: false,
+  },
 ] as const;
 
 /**

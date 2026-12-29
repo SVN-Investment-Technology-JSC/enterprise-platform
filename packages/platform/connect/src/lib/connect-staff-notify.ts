@@ -2,6 +2,7 @@
  * Phần THUẦN của việc báo nhân viên khi khách nhắn (không kéo `web-push`/`firebase-admin`/NestJS): đọc gói `connect.message.sent`, chữ thông báo,
  * người nhận. Dùng chung cho worker (đẩy điện thoại/trình duyệt, `./push`) và realtime-api (trợ lý máy tính, `./staff-notify`).
  */
+import { chatPushPrivateTitle } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload } from '@enterprise-platform/contracts-connect';
 
 export interface ConnectPushDb {
@@ -21,6 +22,7 @@ export function parseConnectMessage(raw: unknown): ConnectMessageSentPayload | n
     senderType: p.senderType === 'customer' ? 'customer' : p.senderType === 'system' ? 'system' : 'staff', senderId: text(p.senderId) || null, senderName: text(p.senderName) || 'Nhân viên',
     excerpt: text(p.excerpt), hasAttachments: p.hasAttachments === true, customerRecipientIds: list(p.customerRecipientIds), mentionedIds: list(p.mentionedIds), staffRecipientIds: list(p.staffRecipientIds),
     recipientPermissions: list(p.recipientPermissions), deepLink: text(p.deepLink), ...(p.messageKind === 'call' ? { messageKind: 'call' as const } : {}),
+    ...(p.hidePreview === true ? { hidePreview: true } : {}),
   };
 }
 
@@ -53,6 +55,8 @@ export const connectStaffWebLink = (conversationId: string): string => `/custome
  */
 export function connectStaffPushText(payload: ConnectMessageSentPayload): ConnectPushContent {
   const name = payload.senderName.trim() || 'Khách';
+  // Doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy": không đoạn trích, không nơi gửi.
+  if (payload.hidePreview) return { title: payload.messageKind === 'call' ? `Cuộc gọi nhỡ từ ${name}` : chatPushPrivateTitle(name), body: '' };
   if (payload.messageKind === 'call') return { title: `Cuộc gọi nhỡ từ ${name}`, body: (payload.excerpt.trim() || 'Khách đã gọi nhưng chưa ai nghe máy.').slice(0, MAX_BODY) };
   const what = payload.excerpt.trim() || (payload.hasAttachments ? 'Đã gửi tệp đính kèm' : 'Tin nhắn mới');
   const where = payload.conversationKind === 'group' ? payload.conversationTitle?.trim() || 'Nhóm khách' : 'Khách hàng';

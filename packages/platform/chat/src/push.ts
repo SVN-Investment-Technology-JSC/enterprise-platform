@@ -13,3 +13,4 @@ export { CORE_CALL_PUSH_CANCELLED_EVENT, CORE_CALL_PUSH_INCOMING_EVENT } from '@
 export * from './lib/call-message.js';
 export * from './lib/call-message.store.js';
 export { CORE_CALL_ENDED_EVENT } from '@enterprise-platform/contracts-realtime';
+export * from './lib/push-privacy.js';
