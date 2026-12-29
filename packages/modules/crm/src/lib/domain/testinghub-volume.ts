@@ -1,11 +1,13 @@
 import type { QuoteStatus } from '@enterprise-platform/contracts-crm';
+import type { TestinghubProposal } from './quote-volume.js';
 
 /**
  * Báo giá ERP ↔ phiếu khối lượng Testinghub: dựng nội dung gửi sang (`POST /integrations/erp/volume-lists`) từ phiên bản
  * hiện tại của báo giá, và đổi lỗi Testinghub trả về thành câu tiếng Việt ghi lên báo giá.
  *
  * Phiếu có ngay từ lúc lập báo giá: khách, hạng mục, số báo giá, ngày; dịch vụ và tổng tiền nằm ở ghi chú. Nhà máy, thiết
- * bị, chỉ tiêu do bên thí nghiệm nhập trên phiếu, nên mã dịch vụ ERP không cần trùng mã giá Testinghub.
+ * bị, chỉ tiêu do bên thí nghiệm nhập trên phiếu hoặc duyệt từ đề xuất (`quote-volume.ts`), nên mã dịch vụ ERP không cần
+ * trùng mã giá Testinghub.
  */
 
 export interface TestinghubQuoteLine {
@@ -42,6 +44,8 @@ export interface TestinghubVolumeContent {
   readonly scope_name: string;
   readonly received_date: string | null;
   readonly volume_note: string | null;
+  /** Nhà máy, thiết bị, hạng mục đề xuất; rỗng là báo giá không có. Vắng khi Testinghub chưa nhận đề xuất. */
+  readonly proposal?: TestinghubProposal | null;
 }
 
 /** Báo giá đã xoá ở ERP: Testinghub xoá phiếu còn trống, huỷ phiếu đã nhập thiết bị. */

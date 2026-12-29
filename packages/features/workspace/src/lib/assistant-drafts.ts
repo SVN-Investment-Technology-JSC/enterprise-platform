@@ -291,6 +291,11 @@ export function assistantUnavailableReason(
   return undefined;
 }
 
+/** Lý do card "Tạo dự án từ hợp đồng" không mở được (ngoài lý do chung ở trên); `undefined` là mở được. */
+export function projectFromContractUnavailableReason(status: WorkspaceStatus | undefined): string | undefined {
+  return status?.capabilities?.canCreateProjects === false ? 'Bạn không có quyền tạo dự án.' : undefined;
+}
+
 /** Đường dẫn trong ERP mở bản ghi vừa tạo, cùng dạng với link trong thông báo. */
 export const workspaceHref = {
   event: (eventId: string, projectId?: string) =>

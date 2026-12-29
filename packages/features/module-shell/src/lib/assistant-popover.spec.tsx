@@ -3,7 +3,7 @@
  */
 import type { AssistantExtractResponse } from '@enterprise-platform/contracts-assistant';
 import { authFetch } from '@enterprise-platform/shared-ui';
-import { askAssistantFile } from './assistant-popover';
+import { askAssistantFile, askAssistantOutline } from './assistant-popover';
 
 jest.mock('./assistant-launcher', () => ({ loadAssistantEnabled: () => Promise.resolve(true) }));
 jest.mock('@enterprise-platform/shared-ui', () => ({ AppIcon: () => null, authFetch: jest.fn() }));
@@ -151,5 +151,57 @@ describe('askAssistantFile', () => {
     await pass(60_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('askAssistantOutline', () => {
+  const KEY = 'workspace.project.outline';
+  const DOWNLOAD = '/api/crm/v1/documents/11111111-1111-4111-8111-111111111111/download';
+  const input = { params: { ownCompanies: ['Công ty Mình'] }, maxItems: 25 };
+  const DONE = { status: 'ready', key: KEY, ref: REF };
+  const jsonOf = (call: number) => JSON.parse(String(fetchMock.mock.calls[call][1]?.body));
+
+  it('tệp chưa lưu gửi multipart kèm input, đang đọc thì hỏi lại bằng ref', async () => {
+    answer(PENDING, DONE);
+    const onReply = jest.fn();
+    askAssistantOutline(KEY, { file, input }, onReply);
+    await pass(4000);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/assistant/v1/outlines/workspace.project.outline/upload');
+    expect(init?.headers).toBeUndefined();
+    expect(((init?.body as FormData).get('file') as File).name).toBe('hoa-don.pdf');
+    expect(JSON.parse(String((init?.body as FormData).get('input')))).toEqual(input);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/assistant/v1/outlines/workspace.project.outline');
+    expect(jsonOf(1)).toEqual({ ref: REF });
+    expect(onReply).toHaveBeenCalledWith(DONE);
+  });
+
+  it('tệp đã lưu gửi đường vé tải; không có tệp thì chỉ gửi input', async () => {
+    answer(DONE);
+    askAssistantOutline(KEY, { file: DOWNLOAD, input }, jest.fn());
+    askAssistantOutline(KEY, { input: { ...input, text: '- Số hợp đồng: HD-01' } }, jest.fn());
+    await pass(0);
+    expect(jsonOf(0)).toEqual({ file: DOWNLOAD, input });
+    expect(jsonOf(1)).toEqual({ input: { ...input, text: '- Số hợp đồng: HD-01' } });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('/api/assistant/v1/outlines/workspace.project.outline'));
+  });
+
+  it('chờ tới 6 phút; dừng thì huỷ yêu cầu và không báo gì nữa', async () => {
+    answer(PENDING);
+    const onReply = jest.fn();
+    askAssistantOutline(KEY, { input }, onReply);
+    await pass(350_000);
+    expect(onReply).not.toHaveBeenCalled();
+    await pass(12_000);
+    expect(onReply).toHaveBeenCalledWith({ status: 'unavailable' });
+
+    const stopped = jest.fn();
+    fetchMock.mockClear();
+    const stop = askAssistantOutline(KEY, { input }, stopped);
+    stop();
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await pass(400_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(stopped).not.toHaveBeenCalled();
   });
 });

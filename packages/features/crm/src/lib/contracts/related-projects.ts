@@ -1,3 +1,4 @@
+import { loadAssistantEnabled } from '@enterprise-platform/feature-module-shell';
 import { authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -116,3 +117,38 @@ export function usePlacements(kind: CrmLinkKind, objectId: string): { readonly p
 export function useContractPlacements(contractId: string): { readonly placements: ContractPlacements; readonly reload: () => Promise<void> } {
   return usePlacements(CONTRACT_KIND, contractId);
 }
+
+/* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */
+
+let proposalCapability: Promise<boolean> | undefined;
+
+/**
+ * Người xem tạo được dự án từ hợp đồng ở Không gian làm việc: công ty bật Trợ lý (đọc hợp đồng) và có quyền tạo dự án, đọc ở status
+ * của phân hệ đó; lỗi là không. Nhớ trong phiên trang.
+ */
+export function loadProjectFromContractCapability(): Promise<boolean> {
+  proposalCapability ??= loadAssistantEnabled()
+    .then((enabled) => (enabled ? call<{ capabilities?: { canCreateProjects?: boolean } }>('/status') : undefined))
+    .then((status) => status?.capabilities?.canCreateProjects === true)
+    .catch(() => {
+      proposalCapability = undefined;
+      return false;
+    });
+  return proposalCapability;
+}
+
+export function useProjectFromContractCapability(enabled: boolean): boolean {
+  const [capable, setCapable] = useState(false);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    void loadProjectFromContractCapability().then((value) => alive && setCapable(value));
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return enabled && capable;
+}
+
+/** Trang danh sách dự án mở thẳng hộp thoại "Tạo dự án từ hợp đồng" với hợp đồng này. */
+export const projectFromContractHref = (contractId: string) => `/modules/workspace?fromCrmContract=${id(contractId)}#projects`;

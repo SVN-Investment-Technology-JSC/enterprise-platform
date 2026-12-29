@@ -4927,6 +4927,31 @@
   }
 }
 
+/* Mục có biểu tượng (menu cách tạo dự án). */
+.createMenuItem:has(svg) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* "Dự án mới" trong menu "Tạo mới": menu con mở sang trái vì menu cha sát mép phải. */
+.createSubmenuHost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.createMenuItemParent {
+  width: 100%;
+}
+
+.createSubmenu {
+  top: -6px;
+  right: calc(100% + 6px);
+  min-width: 200px;
+}
+
 /* ===========================================================================
    TÀI LIỆU
    =========================================================================== */

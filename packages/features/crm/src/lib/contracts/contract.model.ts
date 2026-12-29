@@ -160,3 +160,13 @@ export function contractChangeText(change: CrmFieldChange, nameOf: (userId: stri
   }
   return `${label}${subject ? ` · ${subject}` : ''}: ${show(change.from)} → ${show(change.to)}`;
 }
+
+/** Nút "Tạo dự án" ở chi tiết hợp đồng: chỉ hợp đồng đang Hiệu lực, người xem không chỉ-xem, và Không gian làm việc cho phép. */
+export function canOfferProjectFromContract(contract: { readonly status: string; readonly readOnly?: boolean }, workspaceCapable: boolean): boolean {
+  return workspaceCapable && contract.status === 'ACTIVE' && contract.readOnly !== true;
+}
+
+/** Số dự án (không tính công việc lẻ) đang gắn hợp đồng, để nhắc trước khi tạo thêm dự án. */
+export function linkedProjectCount(items: ReadonlyArray<{ readonly projectId: string }>): number {
+  return new Set(items.map((item) => item.projectId)).size;
+}

@@ -23,6 +23,14 @@ jest.mock('../workspace-api', () => ({
 // Hộp tạo dự án không thuộc phạm vi các ca này (và kéo theo nhiều API khác).
 jest.mock('./project-form', () => ({ ProjectForm: () => null }));
 
+// Hộp thoại tạo từ hợp đồng có test riêng; ở đây chỉ xem nó được mở với nguồn nào.
+jest.mock('./project-from-contract-dialog', () => ({
+  ProjectFromContractDialog: (props: { open: boolean; crmContractId?: string; initialDraft?: unknown }) => {
+    return props.open ? <div role="dialog" aria-label="Tạo dự án từ hợp đồng" data-crm={props.crmContractId ?? ''} /> : null;
+  },
+  readStoredProposalDraft: jest.fn(() => undefined),
+}));
+
 jest.mock('../project-export-xlsx', () => ({
   downloadProjectsXlsx: jest.fn(),
   downloadProjectReportXlsx: jest.fn(),
@@ -254,5 +262,39 @@ describe('xuất theo nhóm báo cáo', () => {
     });
     await waitFor(() => expect(downloadProjectsXlsx).toHaveBeenCalledTimes(1));
     expect(downloadReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('Tạo dự án từ hợp đồng', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  it('UI-20: nút chỉ hiện khi có capability; bấm mở hộp thoại tải tệp', async () => {
+    const { unmount } = render(<ProjectsListView onOpenProject={jest.fn()} />);
+    await screen.findByText(LONG_NAME);
+    // Không có capability: nút "Tạo dự án" mở thẳng form, không có menu chọn cách tạo.
+    expect(screen.getByRole('button', { name: 'Tạo dự án' }).getAttribute('aria-haspopup')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Tạo từ hợp đồng/ })).toBeNull();
+    unmount();
+    render(<ProjectsListView onOpenProject={jest.fn()} canProposeFromContract />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo dự án' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tạo từ hợp đồng (AI)' }));
+    expect(screen.getByRole('dialog', { name: 'Tạo dự án từ hợp đồng' }).getAttribute('data-crm')).toBe('');
+  });
+
+  it('UI-21: ?fromCrmContract= tự mở hộp thoại nguồn Kinh doanh và xoá tham số', async () => {
+    window.history.replaceState(null, '', '/modules/workspace?fromCrmContract=c-9#projects');
+    render(<ProjectsListView onOpenProject={jest.fn()} canProposeFromContract />);
+    const dialog = await screen.findByRole('dialog', { name: 'Tạo dự án từ hợp đồng' });
+    expect(dialog.getAttribute('data-crm')).toBe('c-9');
+    expect(window.location.search).toBe('');
+    expect(window.location.hash).toBe('#projects');
+  });
+
+  it('UI-22: ?fromProposalDraft=1 mà bản nháp đã hết hạn thì báo và không mở', async () => {
+    window.history.replaceState(null, '', '/modules/workspace?fromProposalDraft=1#projects');
+    render(<ProjectsListView onOpenProject={jest.fn()} canProposeFromContract />);
+    await screen.findByText(LONG_NAME);
+    expect(screen.queryByRole('dialog', { name: 'Tạo dự án từ hợp đồng' })).toBeNull();
+    expect(jest.requireMock('@enterprise-platform/shared-ui').toast.warning).toHaveBeenCalledWith(expect.stringContaining('Bản nháp đã hết hạn'));
   });
 });

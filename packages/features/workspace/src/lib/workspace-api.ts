@@ -58,6 +58,11 @@ import type {
   CloneWorkItemRequest,
   CloneWorkItemResult,
   CreateProjectRequest,
+  CreateProjectFromProposalRequest,
+  ProjectFromProposalResponse,
+  ProjectProposal,
+  ProjectProposalErrorCode,
+  ProjectProposalInput,
   CreateSavedFilterRequest,
   CreateTagRequest,
   UpdateTagRequest,
@@ -147,6 +152,8 @@ import type {
   SaveProjectRoleRequest,
   ProjectGroupList,
   ProjectReportGroupList,
+  ProjectProposalSettings,
+  ProjectProposalSettingsResponse,
   SaveProjectReportGroupsRequest,
   SetProjectReportGroupRequest,
   SaveProjectArchiveSettingsRequest,
@@ -164,7 +171,8 @@ import type {
   RelatedObjectPreview,
   RelatedObjectRecordCreateRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { MY_WORK_SEARCH_MAX_LENGTH } from '@enterprise-platform/contracts-workspace';
+import { MY_WORK_SEARCH_MAX_LENGTH, WORKSPACE_ASSISTANT_OUTLINES } from '@enterprise-platform/contracts-workspace';
+import { askAssistantOutline, type AssistantOutlineReply } from '@enterprise-platform/feature-module-shell';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 const API = '/api/workspace/v1';
@@ -434,6 +442,96 @@ export const getProject = (id: string) =>
 
 export const createProject = (body: CreateProjectRequest) =>
   request<ProjectCreatedResponse>('/projects', { method: 'POST', body: JSON.stringify(body) });
+
+/* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */
+
+const CONTRACT_OUTLINE_KEY = WORKSPACE_ASSISTANT_OUTLINES.project.key;
+const SKIPPED_ERRORS: Readonly<Record<string, ProjectProposalErrorCode>> = {
+  type: 'CONTRACT_FORMAT_UNSUPPORTED',
+  size: 'CONTRACT_TOO_LARGE',
+  long: 'CONTRACT_TOO_LONG',
+  private: 'CONTRACT_PRIVATE',
+  empty: 'CONTRACT_EMPTY',
+};
+
+/**
+ * Nhờ Trợ lý đọc hợp đồng rồi lấy BẢN NHÁP khung dự án (máy chủ không ghi gì). `file` là tệp tải lên, `crmDocumentId` là tệp đính kèm
+ * của hợp đồng Kinh doanh; vắng cả hai thì chỉ đọc dữ liệu hợp đồng Kinh doanh. Có thể mất vài phút; `signal` để người dùng huỷ chờ.
+ */
+export async function proposeProjectFromContract(
+  source: { readonly file?: File; readonly crmContractId?: string; readonly crmDocumentId?: string },
+  signal?: AbortSignal,
+): Promise<ProjectProposal> {
+  const { crmContractId, crmDocumentId } = source;
+  const query = crmContractId ? `?crmContractId=${encodeURIComponent(crmContractId)}` : '';
+  const input = await request<ProjectProposalInput>(`/project-proposals/input${query}`, { cache: 'no-store', signal });
+  const file = source.file ?? (crmDocumentId ? `/api/crm/v1/documents/${encodeURIComponent(crmDocumentId)}/download` : undefined);
+  const reading = await new Promise<AssistantOutlineReply>((resolve, reject) => {
+    const stop = askAssistantOutline(CONTRACT_OUTLINE_KEY, { file, input }, resolve);
+    const cancel = () => {
+      stop();
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
+  });
+  if (reading.status !== 'ready') {
+    throw { code: (reading.status === 'skipped' && SKIPPED_ERRORS[reading.reason]) || 'ASSISTANT_UNAVAILABLE' };
+  }
+  return request<ProjectProposal>('/project-proposals', { method: 'POST', body: JSON.stringify({ reading, crmContractId }), signal });
+}
+
+/** Tạo dự án, cây công việc và gắn hợp đồng từ bản nháp đã sửa. */
+export const createProjectFromProposal = (body: CreateProjectFromProposalRequest) =>
+  request<ProjectFromProposalResponse>('/projects/from-proposal', { method: 'POST', body: JSON.stringify(body) });
+
+/** Hợp đồng Kinh doanh rút gọn cho hộp thoại tạo dự án (đọc bằng phiên của người dùng). */
+export interface CrmContractBrief {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  readonly customerName: string;
+  readonly status: string;
+}
+
+/** Tệp đính kèm của hợp đồng Kinh doanh (phiên bản hiện hành). */
+export interface CrmContractFile {
+  readonly id: string;
+  readonly name: string;
+  readonly fileName: string;
+  readonly sizeBytes: number | null;
+}
+
+async function crmGet<T>(path: string): Promise<T> {
+  const response = await authFetch(`/api/crm/v1${path}`, { cache: 'no-store' });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw body;
+  return body as T;
+}
+
+export async function loadCrmContractBrief(id: string): Promise<CrmContractBrief> {
+  const body = await crmGet<Partial<CrmContractBrief>>(`/contracts/${encodeURIComponent(id)}`);
+  return {
+    id: String(body.id ?? id),
+    code: String(body.code ?? ''),
+    title: String(body.title ?? ''),
+    customerName: String(body.customerName ?? ''),
+    status: String(body.status ?? ''),
+  };
+}
+
+/** Chỉ tệp Word, PDF đã có phiên bản tải lên xong. */
+export async function listCrmContractFiles(contractId: string): Promise<CrmContractFile[]> {
+  const params = new URLSearchParams({ entityType: 'contract', entityId: contractId });
+  const body = await crmGet<unknown>(`/documents?${params.toString()}`);
+  const items = Array.isArray(body) ? body : Array.isArray((body as { items?: unknown })?.items) ? (body as { items: unknown[] }).items : [];
+  return items.flatMap((entry) => {
+    const doc = entry as { id?: unknown; name?: unknown; fileName?: unknown; sizeBytes?: unknown; currentVersionNo?: unknown };
+    if (typeof doc.id !== 'string' || typeof doc.fileName !== 'string' || !doc.currentVersionNo) return [];
+    if (!/\.(docx|doc|pdf)$/i.test(doc.fileName)) return [];
+    return [{ id: doc.id, name: typeof doc.name === 'string' ? doc.name : doc.fileName, fileName: doc.fileName, sizeBytes: typeof doc.sizeBytes === 'number' ? doc.sizeBytes : null }];
+  });
+}
 
 /** Nhân bản dự án (kể cả đã lưu trữ): thông tin chung, cây công việc và thành viên; xem `CloneProjectRequest`. */
 export const cloneProject = (id: string, body: CloneProjectRequest) =>
@@ -1519,6 +1617,14 @@ export const listProjectReportGroups = () =>
 /** Thay cả danh sách nhóm báo cáo (quản trị tenant). */
 export const saveProjectReportGroups = (body: SaveProjectReportGroupsRequest) =>
   request<ProjectReportGroupList>('/project-report-groups', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Cài đặt "Tạo dự án từ hợp đồng" của tenant; chưa lưu thì máy chủ trả mặc định. */
+export const getProjectProposalSettings = () =>
+  request<ProjectProposalSettingsResponse>('/project-proposal-settings', { cache: 'no-store' });
+
+/** Lưu cài đặt "Tạo dự án từ hợp đồng" (người có quyền quản lý). */
+export const saveProjectProposalSettings = (body: ProjectProposalSettings) =>
+  request<ProjectProposalSettingsResponse>('/project-proposal-settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Gán hay bỏ nhóm báo cáo của một dự án; trả dự án sau khi lưu. */
 export const setProjectReportGroup = (projectId: string, body: SetProjectReportGroupRequest) =>

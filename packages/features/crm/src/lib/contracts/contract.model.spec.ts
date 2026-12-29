@@ -1,6 +1,8 @@
 import type { ContractDetail, PaymentTerm } from '@enterprise-platform/contracts-crm';
 import {
   PAYMENT_BY_ISSUE_TEXT,
+  canOfferProjectFromContract,
+  linkedProjectCount,
   contractLineTotals,
   contractValidityText,
   contractValueSummary,
@@ -85,5 +87,21 @@ describe('giá và chiết khấu của dòng', () => {
         { quantity: null, unitPrice: 1_000, vatRate: 10 },
       ]),
     ).toEqual({ goods: 500, vat: 40, total: 540, unpriced: 1 });
+  });
+});
+
+describe('tạo dự án từ hợp đồng', () => {
+  it('chỉ hợp đồng Hiệu lực, không chỉ xem, và Không gian làm việc cho phép', () => {
+    expect(canOfferProjectFromContract({ status: 'ACTIVE' }, true)).toBe(true);
+    expect(canOfferProjectFromContract({ status: 'ACTIVE' }, false)).toBe(false);
+    expect(canOfferProjectFromContract({ status: 'ACTIVE', readOnly: true }, true)).toBe(false);
+    for (const status of ['DRAFT', 'COMPLETED', 'LIQUIDATED', 'CANCELLED']) {
+      expect(canOfferProjectFromContract({ status }, true)).toBe(false);
+    }
+  });
+
+  it('đếm dự án khác nhau đang gắn (gắn vào công việc cùng dự án chỉ tính một)', () => {
+    expect(linkedProjectCount([])).toBe(0);
+    expect(linkedProjectCount([{ projectId: 'a' }, { projectId: 'a' }, { projectId: 'b' }])).toBe(2);
   });
 });

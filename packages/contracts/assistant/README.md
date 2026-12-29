@@ -74,6 +74,22 @@ phần trao đổi người xem đang thấy qua `<AssistantSummary>` của `fea
   `POST /api/assistant/v1/extracts/{key}/upload` nhận tệp chưa lưu (multipart, trường `file`). Phản hồi là
   `AssistantExtractResponse`; `askAssistantFile` của `feature-module-shell` gửi tệp và tự hỏi lại khi đang `pending`.
 
+## Khai báo đọc tài liệu dài
+
+Để Trợ lý đọc một hợp đồng, hồ sơ dài thành dàn ý mà phân hệ biến thành bản nháp. Khai trong `assistant-outlines.ts` bằng
+`defineAssistantOutlines`; spec gọi `assistantOutlineProblems`. Mẫu là `WORKSPACE_ASSISTANT_OUTLINES` (hợp đồng thành khung dự án).
+
+- `fields` là các ô chung, `sections` là các phần, `kinds` là loại mục, `item` là ô của mỗi mục. Quy tắc nghiệp vụ viết vào
+  `describe` của từng thứ, không viết prompt trong phân hệ.
+- `params` là điều màn hình gửi kèm mỗi lần đọc: tên công ty mình, danh mục để chọn, hướng dẫn thêm trong Cài đặt.
+- Trợ lý đọc Word (`.docx`, `.doc`), PDF có chữ, bản scan và ảnh; kiểm câu trích (`found`), không lưu tệp hay kết quả. Không đọc
+  hợp đồng lao động, bảng lương.
+- Danh sách dài (bảng khối lượng, danh mục): khai `partChars` để đọc từng phần. Mỗi lượt gửi `part`, kết quả có `parts`; phân hệ ghép dần
+  và gửi kèm điều phần sau cần biết qua `params`. Khai `verbatim` là ô chép nguyên văn thì không hỏi `quote`, `found` xét theo ô đó.
+  Mẫu là `CRM_ASSISTANT_OUTLINES.quoteVolume` (tệp khối lượng của khách thành đề xuất thiết bị).
+- `askAssistantOutline` của `feature-module-shell` gửi tệp chưa lưu, tệp đã lưu (`downloads`) hoặc chỉ dữ liệu trên hệ thống, rồi tự
+  hỏi lại khi đang `pending`. API phân hệ nhận kết quả, dựng bản nháp; người dùng xem rồi mới lưu.
+
 API của phân hệ trả mọi danh mục ở `GET /api/<phân hệ>/v1/assistant/actions`, qua `assistantActionsController` của
 `platform-module-access`:
 

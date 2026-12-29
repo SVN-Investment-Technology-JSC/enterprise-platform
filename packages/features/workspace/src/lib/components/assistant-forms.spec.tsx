@@ -82,3 +82,43 @@ describe('Trợ lý tạo nhiều công việc', () => {
     ]);
   });
 });
+
+describe('Trợ lý tạo dự án từ hợp đồng', () => {
+  const CRM_ID = '11111111-2222-4333-8444-555555555555';
+
+  it('UI-26: mở card với hợp đồng Kinh doanh, tạo xong báo `saved` kèm link dự án', async () => {
+    mocked.loadCrmContractBrief.mockResolvedValue({ id: CRM_ID, code: 'HD-9', title: 'Tủ', customerName: 'B', status: 'ACTIVE' });
+    mocked.listCrmContractFiles.mockResolvedValue([]);
+    mocked.proposeProjectFromContract.mockResolvedValue({
+      project: { name: 'Dự án tủ', crmCustomerId: 'cc1', customerName: 'B' },
+      contract: { code: 'HD-9' },
+      items: [{ key: 'i1', title: 'Giao hàng', itemType: 'phase', children: [] }],
+      warnings: [],
+      source: { kind: 'crm', crmContractId: CRM_ID },
+    });
+    mocked.createProjectFromProposal.mockResolvedValue({
+      id: 'p9', code: 'DA-9', name: 'Dự án tủ', tasks: { created: 1, failed: 0 }, contract: { status: 'linked' },
+    } as never);
+    render(<WorkspaceAssistantForms currentUserId="toi" />);
+    await act(async () => mockActions.get('workspace.project.create-from-contract')?.({ crmContractId: CRM_ID }, { requestId: 'r9', report }));
+    expect(await screen.findByText('HD-9 · Tủ')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đọc hợp đồng' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo dự án' }));
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith('saved', { id: 'p9', label: 'DA-9 · Dự án tủ', href: '/modules/workspace?project=p9#projects' }),
+    );
+    expect(mocked.proposeProjectFromContract).toHaveBeenCalledWith({ crmContractId: CRM_ID }, expect.any(AbortSignal));
+  });
+
+  it('UI-27: mã hợp đồng không hợp lệ thì mở bước chọn tệp; tắt tính năng thì báo `unavailable`', async () => {
+    const { unmount } = render(<WorkspaceAssistantForms currentUserId="toi" />);
+    await act(async () => mockActions.get('workspace.project.create-from-contract')?.({ crmContractId: 'HD-9' }, { requestId: 'r1', report }));
+    expect(await screen.findByRole('button', { name: /Kéo tệp hợp đồng vào đây/ })).toBeTruthy();
+    expect(mocked.loadCrmContractBrief).not.toHaveBeenCalled();
+    unmount();
+    render(<WorkspaceAssistantForms currentUserId="toi" fromContractUnavailableMessage="Tính năng chưa được bật." />);
+    await act(async () => mockActions.get('workspace.project.create-from-contract')?.({}, { requestId: 'r2', report }));
+    expect(report).toHaveBeenCalledWith('unavailable', { message: 'Tính năng chưa được bật.' });
+  });
+});
+
