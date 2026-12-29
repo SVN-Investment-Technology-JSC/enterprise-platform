@@ -1,7 +1,9 @@
 'use client';
 
 import type { ChatSharedItem } from '@enterprise-platform/contracts-chat';
-import { useCallback, useEffect, useState } from 'react';
+import { showOriginalMenuItem, type ShowOriginalMessage } from '@enterprise-platform/feature-chat';
+import { useContextMenuSection } from '@enterprise-platform/shared-ui/context-menu';
+import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { Attachment } from './attachment';
@@ -9,7 +11,13 @@ import { Attachment } from './attachment';
 const TABS = [{ key: 'media', label: 'Ảnh/Video' }, { key: 'file', label: 'Tệp' }, { key: 'link', label: 'Liên kết' }] as const;
 
 /** "Thông tin hội thoại": ảnh/video, tệp và liên kết đã chia sẻ trong hội thoại (cả khách và nhân viên). */
-export function SharedPanel({ backend, conversationId }: { backend: ConnectBackend; conversationId: string }) {
+export function SharedPanel({ backend, conversationId, onShowMessage }: { backend: ConnectBackend; conversationId: string; onShowMessage?: ShowOriginalMessage }) {
+  const menu = useContextMenuSection('Thao tác với mục đã chia sẻ');
+  const itemMenu = (item: ChatSharedItem) =>
+    onShowMessage
+      ? (event: ReactMouseEvent<Element>) =>
+          menu.onContextMenu(event, () => ({ id: 'connect-shared-item', items: [showOriginalMenuItem(() => onShowMessage(item.messageId, item.attachment?.id))] }))
+      : undefined;
   const [kind, setKind] = useState<'media' | 'file' | 'link'>('media');
   const [items, setItems] = useState<ChatSharedItem[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -37,9 +45,14 @@ export function SharedPanel({ backend, conversationId }: { backend: ConnectBacke
       {items.length === 0 && !error ? <span className={styles.muted}>Chưa có</span> : null}
       <div className={styles.attach}>
         {items.map((item) => item.kind === 'link'
-          ? <a key={item.key} href={item.url ?? '#'} target="_blank" rel="noopener noreferrer" className={styles.tag}>{item.url}</a>
-          : item.attachment ? <Attachment key={item.key} backend={backend} id={item.attachment.id} name={item.attachment.fileName} isImage={item.attachment.isImage} contentType={item.attachment.contentType} /> : null)}
+          ? <a key={item.key} href={item.url ?? '#'} target="_blank" rel="noopener noreferrer" className={styles.tag} onContextMenu={itemMenu(item)}>{item.url}</a>
+          : item.attachment ? (
+            <span key={item.key} style={{ display: 'contents' }} onContextMenu={itemMenu(item)}>
+              <Attachment backend={backend} id={item.attachment.id} name={item.attachment.fileName} isImage={item.attachment.isImage} contentType={item.attachment.contentType} messageId={item.messageId} {...(onShowMessage ? { onShowMessage } : {})} />
+            </span>
+          ) : null)}
       </div>
+      {menu.element}
       {next ? <button type="button" className={styles.btn} onClick={() => void load(next)}>Xem thêm</button> : null}
     </div>
   );

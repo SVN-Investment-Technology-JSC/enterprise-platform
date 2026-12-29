@@ -25,7 +25,15 @@ export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit 
 export { dayLabel as chatDayLabel, deliveryStatus, replyPreviewOf, type DeliveryStatus } from './lib/chat-model';
 export { BoardBar, NotesDialog, PollsDialog, type ChatBoardApi } from './lib/group-board';
 export { ConnectCallButtons } from './lib/call/connect-call-buttons';
-export { ImageLightbox, useChatFilePreview, type ChatFileSource } from './lib/attachments';
+export {
+  ImageLightbox,
+  SHOW_ORIGINAL_LABEL,
+  showOriginalMenuItem,
+  showOriginalPreviewAction,
+  useChatFilePreview,
+  type ChatFileSource,
+  type ShowOriginalMessage,
+} from './lib/attachments';
 export { downloadAttachments } from './lib/download-attachments';
 export { useChatInfoNarrow } from './lib/thread-view';
 export {

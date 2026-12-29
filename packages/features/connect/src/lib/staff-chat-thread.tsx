@@ -32,6 +32,7 @@ import {
   MessageBubble,
   PinnedBar,
   ThreadSearch,
+  showOriginalPreviewAction,
   useChatFilePreview,
   useThreadDrop,
   type ComposerHandle,
@@ -113,7 +114,7 @@ const newClientId = () => (typeof crypto !== 'undefined' && 'randomUUID' in cryp
 
 /** Điều khiển khung chat từ cột thông tin (nơi dùng giữ `controlRef`): tới tin, mở ô tìm, bỏ ghim. */
 export interface StaffThreadControl {
-  readonly jumpTo: (messageId: string) => void;
+  readonly jumpTo: (messageId: string, attachmentId?: string) => void;
   readonly openSearch: () => void;
   readonly unpin: (messageId: string) => void;
 }
@@ -531,7 +532,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     () => ({ resolveUrl: async (file: { id: string }) => (await backend.attachmentUrl(file.id)).url, download: (file: { id: string; fileName: string }) => download(file) }),
     [backend, download],
   );
-  const filePreview = useChatFilePreview(undefined, fileSource);
+  // "Xem tin nhắn gốc" ở khung xem tệp: gọi qua ref vì hàm tới tin được dựng sau (cần `loadOlder`).
+  const showOriginalRef = useRef<(messageId: string, attachmentId?: string) => void>(() => undefined);
+  const fileActions = useMemo(() => [showOriginalPreviewAction((messageId, attachmentId) => showOriginalRef.current(messageId, attachmentId))], []);
+  const filePreview = useChatFilePreview(fileActions, fileSource);
   const openImage = useCallback((attachment: ChatAttachmentView, url: string, messageId: string) => setViewer({ attachment, url, messageId }), []);
   // Thư viện ảnh của cả cuộc (đã tải): cũ đến mới; tới đầu thì nạp lùi tin cũ (như dải tin).
   const gallery = useMemo<ImageGallery>(
@@ -570,6 +574,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   );
   const jumpOrReport = (messageId: string, attachmentId?: string | null) =>
     void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+  showOriginalRef.current = jumpOrReport;
   const search = useCallback(
     async (query: string, before: string | null): Promise<SearchPage> => {
       const result = await backend.search(conversationId, query, before ?? undefined);
@@ -595,7 +600,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   useImperativeHandle(
     controlRef,
     () => ({
-      jumpTo: (messageId: string) => jumpRef.current(messageId),
+      jumpTo: (messageId: string, attachmentId?: string) => jumpRef.current(messageId, attachmentId),
       openSearch: () => setSearching(true),
       unpin: (messageId: string) => void guardRef.current(() => backend.pin(messageId, false)),
     }),
@@ -844,7 +849,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                   {media.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={false} contentType={a.contentType} />)}
                 </div>
               ) : null}
-              <ChatFileChips attachments={files} onOpen={(attachment) => filePreview.open(attachment, files)} />
+              <ChatFileChips attachments={files} onOpen={(attachment) => filePreview.open(attachment, files, pending ? undefined : () => message.id)} />
             </>
           );
         }}
@@ -873,7 +878,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           {headerExtra}
         </header>
       )}
-      {infoOpen && !headNode ? <SharedPanel backend={backend} conversationId={conversationId} /> : null}
+      {infoOpen && !headNode ? <SharedPanel backend={backend} conversationId={conversationId} onShowMessage={jumpOrReport} /> : null}
       {searching ? <ThreadSearch search={search} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
       {isGroup ? <BoardBar notes={notes} polls={polls} onOpenNotes={() => setBoardDialog('notes')} onOpenPolls={() => setBoardDialog('polls')} /> : null}
       <PinnedBar
@@ -968,6 +973,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           {...(viewerMessage && canPost && !dissolved ? { onReply: (attachment: ChatAttachmentView) => startReply(viewerMessage, attachment.id) } : {})}
           {...(viewerMessage ? { onForward: () => setForwarding(viewerMessage) } : {})}
           {...(canSetAvatar ? { onSetGroupAvatar: setGroupAvatar } : {})}
+          onShowMessage={jumpOrReport}
           onClose={() => setViewer(null)}
         />
       ) : null}

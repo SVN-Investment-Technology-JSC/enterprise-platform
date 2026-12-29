@@ -43,6 +43,7 @@ export function CustomerInfoPanel({
   onChanged,
   onLeft,
   onOpenSaved,
+  onJumpToMessage,
 }: {
   readonly backend: ConnectBackend;
   readonly conversation: ConnectConversationView;
@@ -60,6 +61,8 @@ export function CustomerInfoPanel({
   readonly onLeft?: () => void;
   /** Mở màn "Tin nhắn đã lưu"; vắng thì không có nút. */
   readonly onOpenSaved?: () => void;
+  /** "Xem tin nhắn gốc" của ảnh/tệp/link đã chia sẻ: nơi dùng đóng cột ở màn hẹp rồi tới tin. */
+  readonly onJumpToMessage?: (messageId: string, attachmentId?: string) => void;
 }) {
   const [error, setError] = useState<string>();
   const group = conversation.kind === 'group';
@@ -131,7 +134,7 @@ export function CustomerInfoPanel({
           </ChatInfoSection>
         )}
 
-        <SharedSections backend={backend} conversationId={conversation.id} />
+        <SharedSections backend={backend} conversationId={conversation.id} {...(onJumpToMessage ? { onShowMessage: onJumpToMessage } : {})} />
 
         <ChatInfoDangerZone>
           <ChatInfoDangerButton icon={<Eraser aria-hidden="true" />} onClick={() => actions.confirm('clear', conversation)}>

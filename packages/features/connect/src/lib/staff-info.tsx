@@ -127,7 +127,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   readonly onOpenCrmBoard?: (crmCustomerId: string) => void;
   /** Tin đang ghim của hội thoại (mục "Tin đã ghim"); vắng thì không có mục. */
   readonly pins?: readonly ChatPinnedMessageView[];
-  readonly onJumpToMessage?: (messageId: string) => void;
+  /** Tới một tin trong khung (tin ghim; "Xem tin nhắn gốc" của ảnh/tệp/link đã chia sẻ kèm `attachmentId`). */
+  readonly onJumpToMessage?: (messageId: string, attachmentId?: string) => void;
   /** Bỏ ghim (khi được ghim tin); vắng thì không có nút bỏ ghim. */
   readonly onUnpin?: (messageId: string) => void;
   /** "Tìm tin nhắn" ở hàng nút nhanh. */
@@ -455,7 +456,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         </ChatInfoSection>
       ) : null}
 
-      <SharedSections backend={backend} conversationId={conversation.id} />
+      <SharedSections backend={backend} conversationId={conversation.id} {...(onJumpToMessage ? { onShowMessage: onJumpToMessage } : {})} />
 
       {onHidden ? (
         <ChatInfoList>

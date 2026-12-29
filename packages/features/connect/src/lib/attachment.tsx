@@ -1,6 +1,6 @@
 'use client';
 
-import { ImageLightbox } from '@enterprise-platform/feature-chat';
+import { ImageLightbox, type ShowOriginalMessage } from '@enterprise-platform/feature-chat';
 import { Paperclip, Reply } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ConnectBackend } from './connect-api';
@@ -30,7 +30,7 @@ export async function downloadConnectFile(backend: ConnectBackend, id: string, n
  * phát, còn lại là nút mở (URL ký có hạn). `onReply`: trả lời ĐÚNG tệp/ảnh này (nút "Trả lời" của màn xem ảnh; ảnh trong album thêm nút
  * "Trả lời ảnh này" khi rê chuột). Ảnh và tệp mang `data-attachment-id` để menu chuột phải biết trỏ vào tệp nào và trích dẫn nháy đúng ảnh.
  */
-export function Attachment({ backend, id, name, isImage, contentType = '', onReply, inAlbum = false }: {
+export function Attachment({ backend, id, name, isImage, contentType = '', onReply, inAlbum = false, messageId, onShowMessage }: {
   backend: ConnectBackend;
   id: string;
   name: string;
@@ -38,6 +38,9 @@ export function Attachment({ backend, id, name, isImage, contentType = '', onRep
   contentType?: string;
   onReply?: () => void;
   inAlbum?: boolean;
+  /** Tin chứa tệp: có cùng `onShowMessage` thì màn xem ảnh có "Xem tin nhắn gốc". */
+  messageId?: string;
+  onShowMessage?: ShowOriginalMessage;
 }) {
   const [url, setUrl] = useState<string>();
   const [open, setOpen] = useState(false);
@@ -89,6 +92,7 @@ export function Attachment({ backend, id, name, isImage, contentType = '', onRep
             attachment={{ id, fileName: name, contentType: contentType || 'image/*', sizeBytes: 0, isImage: true }}
             download={() => downloadConnectFile(backend, id, name)}
             {...(onReply ? { onReply: () => onReply() } : {})}
+            {...(messageId && onShowMessage ? { messageId, onShowMessage } : {})}
             onClose={() => setOpen(false)}
           />
         ) : null}

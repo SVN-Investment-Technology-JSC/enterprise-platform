@@ -24,6 +24,8 @@ import {
   MessageBubble,
   PinnedBar,
   ThreadSearch,
+  showOriginalPreviewAction,
+  useChatFilePreview,
   type ComposerHandle,
   type ComposerSubmit,
   type ImageGallery,
@@ -521,10 +523,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     },
     [backend],
   );
-  const openFile = useCallback((attachment: ChatAttachmentView) => {
-    void backend.attachmentUrl(attachment.id).then((value) => window.open(value.url, '_blank', 'noopener,noreferrer')).catch(() => setError('Không mở được tệp.'));
-  }, [backend]);
   const download = useCallback((attachment: ChatAttachmentView) => downloadConnectFile(backend, attachment.id, attachment.fileName), [backend]);
+  // Bấm tệp: xem ngay trong trang như phía nhân viên (URL xin tươi mỗi lần mở); "Xem tin nhắn gốc" gọi qua ref vì hàm tới tin dựng sau.
+  const fileSource = useMemo(
+    () => ({ resolveUrl: async (file: { id: string }) => (await backend.attachmentUrl(file.id)).url, download: (file: { id: string; fileName: string }) => downloadConnectFile(backend, file.id, file.fileName) }),
+    [backend],
+  );
+  const showOriginalRef = useRef<(messageId: string, attachmentId?: string) => void>(() => undefined);
+  const fileActions = useMemo(() => [showOriginalPreviewAction((messageId, attachmentId) => showOriginalRef.current(messageId, attachmentId))], []);
+  const filePreview = useChatFilePreview(fileActions, fileSource);
   /** Ảnh thu nhỏ trong trích dẫn và khung "Đang trả lời": đúng đường lấy tệp của Connect (kiểm người xem ở trong hội thoại). */
   const thumbUrl = useCallback((attachment: ChatReplyAttachment) => resolveUrl({ ...attachment, sizeBytes: 0 }), [resolveUrl]);
   const startReply = useCallback((message: ConnectMessageView, attachmentId?: string | null) => {
@@ -547,6 +554,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     },
     [hasMore, loadOlder],
   );
+  const showOriginal = useCallback(
+    (messageId: string, attachmentId?: string) => void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')),
+    [jumpTo],
+  );
+  showOriginalRef.current = showOriginal;
 
   const gallery = useMemo<ImageGallery>(
     () => ({
@@ -748,7 +760,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
         renderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={30} />}
         renderReaderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={16} />}
-        renderAttachments={(message) => {
+        renderAttachments={(message, pending) => {
           const images = message.attachments.filter((a) => a.isImage);
           const media = message.attachments.filter((a) => !a.isImage && (a.contentType.startsWith('audio/') || a.contentType.startsWith('video/')));
           const files = message.attachments.filter((a) => !a.isImage && !media.includes(a));
@@ -765,7 +777,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
                   {media.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={false} contentType={a.contentType} />)}
                 </div>
               ) : null}
-              <ChatFileChips attachments={files} onOpen={openFile} />
+              <ChatFileChips attachments={files} onOpen={(attachment) => filePreview.open(attachment, files, pending ? undefined : () => message.id)} />
             </>
           );
         }}
@@ -1035,6 +1047,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             }}
             onLeft={onLeft}
             onOpenSaved={onOpenSaved}
+            onJumpToMessage={(messageId, attachmentId) => {
+              if (narrow) setInfoOpen(false);
+              showOriginal(messageId, attachmentId);
+            }}
           />
         </>
       ) : null}
@@ -1046,7 +1062,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);
         if (target) startReply(target, attachment.id);
-      }} onClose={() => setViewer(null)} /> : null}
+      }} onShowMessage={showOriginal} onClose={() => setViewer(null)} /> : null}
+      {filePreview.preview}
       {forwarding ? (
         <ForwardDialog
           targets={otherTargets}

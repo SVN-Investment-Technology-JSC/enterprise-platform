@@ -25,7 +25,12 @@ const mockGroupApi = {
 };
 jest.mock('./connect-api', () => ({ staffApi: { editMessage: jest.fn(), forward: jest.fn(), chatList: jest.fn() }, createGroupApi: () => mockGroupApi }));
 // Bong bóng và ô soạn thật là của chat nội bộ (đã có kiểm thử riêng); ở đây kiểm BỘ CHUYỂN: dữ liệu Connect đi vào đúng props và thao tác đi ra đúng backend.
-const mockPreview = { open: jest.fn(), source: undefined as undefined | { resolveUrl: (f: { id: string }) => Promise<string>; download: (f: { id: string; fileName: string }) => Promise<void> } };
+const mockPreview = {
+  open: jest.fn(),
+  source: undefined as undefined | { resolveUrl: (f: { id: string }) => Promise<string>; download: (f: { id: string; fileName: string }) => Promise<void> },
+  actions: undefined as undefined | ReadonlyArray<{ key: string; onSelect: (file: { id: string; messageId?: string }) => void }>,
+};
+const mockFlash = jest.fn<boolean, [unknown, string, (string | null)?]>(() => true);
 jest.mock('@enterprise-platform/feature-chat', () => ({
   ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
   chatDayLabel: (iso: string) => `ngày ${iso.slice(0, 10)}`,
@@ -70,20 +75,35 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       ))}
     </span>
   ),
-  ImageLightbox: (props: { attachment: { id: string }; gallery?: { items: Array<{ attachment: { id: string } }>; hasOlder: boolean }; onReply?: (a: unknown) => void; onForward?: () => void; onSetGroupAvatar?: (a: unknown) => Promise<void>; onClose: () => void }) => (
+  ImageLightbox: (props: { attachment: { id: string }; gallery?: { items: Array<{ attachment: { id: string }; messageId?: string }>; hasOlder: boolean }; onReply?: (a: unknown) => void; onForward?: () => void; onSetGroupAvatar?: (a: unknown) => Promise<void>; onShowMessage?: (messageId: string, attachmentId?: string) => void; onClose: () => void }) => (
     <div role="dialog" aria-label="Xem ảnh" data-gallery={props.gallery?.items.map((i) => i.attachment.id).join(',')} data-has-older={String(props.gallery?.hasOlder)}>
+      {props.onShowMessage ? (
+        <button
+          type="button"
+          onClick={() => {
+            // Như màn xem ảnh thật: tin của ảnh ĐANG xem (lấy từ thư viện), đóng màn xem rồi tới tin.
+            const entry = props.gallery?.items.find((i) => i.attachment.id === props.attachment.id);
+            props.onClose();
+            if (entry?.messageId) props.onShowMessage?.(entry.messageId, props.attachment.id);
+          }}
+        >
+          lightbox-original
+        </button>
+      ) : null}
       {props.onReply ? <button type="button" onClick={() => props.onReply?.(props.attachment)}>lightbox-reply</button> : null}
       {props.onForward ? <button type="button" onClick={props.onForward}>lightbox-forward</button> : null}
       {props.onSetGroupAvatar ? <button type="button" onClick={() => void props.onSetGroupAvatar?.(props.attachment).catch(() => undefined)}>lightbox-avatar</button> : null}
       <button type="button" onClick={props.onClose}>lightbox-close</button>
     </div>
   ),
-  useChatFilePreview: (_actions: unknown, source: typeof mockPreview.source) => {
+  showOriginalPreviewAction: (onShow: (messageId: string, attachmentId?: string) => void) => ({ key: 'show-original', onSelect: (file: { id: string; messageId?: string }) => onShow(file.messageId as string, file.id) }),
+  useChatFilePreview: (actions: typeof mockPreview.actions, source: typeof mockPreview.source) => {
+    mockPreview.actions = actions;
     mockPreview.source = source;
     return { preview: null, open: mockPreview.open };
   },
   deliveryStatus: () => ({ kind: 'sent' }),
-  flashMessage: () => true,
+  flashMessage: (root: unknown, messageId: string, attachmentId?: string | null) => mockFlash(root, messageId, attachmentId),
   useThreadDrop: () => ({ over: false, handlers: {} }),
   PinnedBar: (props: { pins: Array<{ id: string; body: string }>; onUnpin?: (id: string) => void }) => (
     <div data-testid="pinned-bar">
@@ -500,9 +520,37 @@ describe('StaffChatThread: dải tin như chat nội bộ (vạch ngày, cuộn,
     b.page.mockResolvedValue({ ...page, messages: [{ ...msg('m1', 'cus-1', 'customer', '', 1), attachments: [pdf, sheet] }] } as never);
     render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
     fireEvent.click(await screen.findByText('tệp bao-gia.pdf'));
-    expect(mockPreview.open).toHaveBeenCalledWith(expect.objectContaining({ id: 'f1' }), [expect.objectContaining({ id: 'f1' }), expect.objectContaining({ id: 'f2' })]);
+    expect(mockPreview.open).toHaveBeenCalledWith(expect.objectContaining({ id: 'f1' }), [expect.objectContaining({ id: 'f1' }), expect.objectContaining({ id: 'f2' })], expect.any(Function));
     await expect(mockPreview.source?.resolveUrl({ id: 'f1' })).resolves.toBe('https://files.test/bao-gia.pdf');
     expect(b.attachmentUrl).toHaveBeenCalledWith('f1');
+    // Tin chứa tệp đi theo khung xem: "Xem tin nhắn gốc" tới đúng tin và nháy đúng tệp.
+    const messageOf = mockPreview.open.mock.calls[0][2] as (id: string) => string | undefined;
+    expect(messageOf('f2')).toBe('m1');
+    const original = mockPreview.actions?.find((action) => action.key === 'show-original');
+    expect(original).toBeTruthy();
+    mockFlash.mockClear();
+    act(() => original?.onSelect({ id: 'f2', messageId: 'm1' }));
+    await waitFor(() => expect(mockFlash).toHaveBeenCalledWith(expect.anything(), 'm1', 'f2'));
+  });
+
+  it('xem ảnh: "Xem tin nhắn gốc" đóng màn xem rồi tới đúng tin của ảnh đang xem; tin chưa tải thì nạp lùi', async () => {
+    const b = backend({ kind: 'direct' }, { hasMore: true });
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [{ ...msg('m2', 'cus-1', 'customer', '', 2), attachments: [image('a2')] }] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    fireEvent.click(await screen.findByText('ảnh a2.jpg'));
+    mockFlash.mockClear();
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xem ảnh' })).getByText('lightbox-original'));
+    expect(screen.queryByRole('dialog', { name: 'Xem ảnh' })).toBeNull();
+    expect(mockFlash).toHaveBeenCalledWith(expect.anything(), 'm2', 'a2');
+    // Tin không có trên màn hình: tải lùi từng trang rồi thử lại; không tới được thì báo lỗi.
+    mockFlash.mockReturnValue(false);
+    b.page.mockResolvedValueOnce({ ...page, messages: [msg('m0', 'cus-1', 'customer', 'Tin cũ', 0)], hasMore: false } as never).mockResolvedValue({ ...page, messages: [], hasMore: false } as never);
+    fireEvent.click(await screen.findByText('ảnh a2.jpg'));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xem ảnh' })).getByText('lightbox-original'));
+    await waitFor(() => expect(b.page).toHaveBeenCalledWith('c1', 'm2'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    mockFlash.mockReturnValue(true);
   });
 
   it('nhóm: bấm ảnh/tên người gửi gọi nhắn riêng đúng loại người (khách / đồng nghiệp); 1-1 thì không', async () => {

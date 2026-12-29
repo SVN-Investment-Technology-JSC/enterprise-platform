@@ -982,9 +982,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               setActiveId?.(next.id);
             }}
             pins={pins}
-            onJumpToMessage={(messageId) => {
+            onJumpToMessage={(messageId, attachmentId) => {
               if (narrow) closeInfo();
-              void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+              void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
             }}
             onUnpin={(messageId) => {
               const target = pins.find((pin) => pin.message.id === messageId)?.message;

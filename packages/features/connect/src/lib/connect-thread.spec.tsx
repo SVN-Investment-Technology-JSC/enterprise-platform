@@ -373,6 +373,78 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
   });
 });
 
+describe('ConnectThread: "Xem tin nhắn gốc" (khung xem tệp, màn xem ảnh, cột thông tin)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('bấm tệp: xem ngay trong trang (không mở tab mới); "Xem tin nhắn gốc" đóng khung và nháy đúng tin', async () => {
+    const b = backend();
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở bao-gia.pdf' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bao-gia.pdf' });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xem tin nhắn gốc' }));
+    expect(screen.queryByRole('dialog', { name: 'Xem trước bao-gia.pdf' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m4"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+    open.mockRestore();
+  });
+
+  it('màn xem ảnh: nút "Xem tin nhắn gốc" tới tin của ảnh; cột thông tin: chuột phải trên ảnh đã chia sẻ', async () => {
+    const photo = { id: 'p1', fileName: 'anh.jpg', contentType: 'image/jpeg', sizeBytes: 10, isImage: true };
+    const b = backend([msg({ id: 'm1', body: 'Ảnh', attachments: [photo] }), msg({ id: 'm2', senderId: 'cus-1', senderType: 'customer', senderName: 'Anh Nam', body: 'Ok' })]);
+    b.shared.mockImplementation((async (_id: string, kind: string) => ({
+      items: kind === 'media' ? [{ kind: 'media', key: 'm1:0', messageId: 'm1', senderId: 'staff-1', createdAt: '2026-12-16T09:00:00Z', attachment: photo, url: null, isVideo: false }] : [],
+      hasMore: false,
+      nextBefore: null,
+    })) as never);
+    // Ảnh trong tin chỉ xin URL khi cuộn tới: ở ca này mọi ô coi như đang hiện.
+    const original = (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver;
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+      observe = () => this.callback([{ isIntersecting: true }]);
+      disconnect = jest.fn();
+    };
+    view(b);
+    const thumb = (await screen.findAllByRole('button', { name: 'Xem ảnh anh.jpg' }))[0];
+    await waitFor(() => expect(thumb.querySelector('img')).not.toBeNull());
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = original;
+    fireEvent.click(thumb);
+    const lightbox = await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    fireEvent.click(within(lightbox).getByRole('button', { name: 'Xem tin nhắn gốc' }));
+    expect(screen.queryByRole('dialog', { name: 'Xem ảnh' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m1"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+    row.className = row.className.replace(/\S*rowFlash\S*/g, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin hội thoại' });
+    const cell = await within(panel).findByRole('button', { name: 'Xem ảnh anh.jpg' });
+    fireEvent.contextMenu(cell, { clientX: 20, clientY: 20 });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+  });
+
+  it('Kho lưu trữ: chuột phải trên tệp → "Xem tin nhắn gốc" đóng Kho lưu trữ rồi tới tin', async () => {
+    const b = backend();
+    const report = { kind: 'file', key: 'm4:0', messageId: 'm4', senderId: 'staff-1', createdAt: '2026-12-16T09:00:00Z', attachment: { id: 'a2', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false }, url: null, isVideo: false };
+    b.shared.mockImplementation((async (_id: string, kind: string) => ({ items: kind === 'file' ? [report] : [], hasMore: false, nextBefore: null })) as never);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thông tin hội thoại' }));
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin hội thoại' });
+    await within(panel).findByText('bao-gia.pdf');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Xem tất cả' }));
+    const library = await screen.findByRole('dialog', { name: 'Kho lưu trữ' });
+    fireEvent.contextMenu(await within(library).findByText('bao-gia.pdf'), { clientX: 20, clientY: 20 });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    expect(screen.queryByRole('dialog', { name: 'Kho lưu trữ' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m4"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+  });
+});
+
 describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo bề rộng thanh đầu)', () => {
   let spy: jest.SpyInstance | undefined;
   const frameWidth = (width: number) => {

@@ -724,7 +724,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
                 onCleared={() => setThreadVersion((value) => value + 1)}
                 onOpenCrmBoard={(crmCustomerId) => setCrmBoard({ customerId: crmCustomerId, orderId: null })}
                 pins={pins}
-                onJumpToMessage={(messageId) => { if (drawer) setInfo(false); control.current?.jumpTo(messageId); }}
+                onJumpToMessage={(messageId, attachmentId) => { if (drawer) setInfo(false); control.current?.jumpTo(messageId, attachmentId); }}
                 onUnpin={(messageId) => control.current?.unpin(messageId)}
                 onSearch={() => { if (drawer) setInfo(false); control.current?.openSearch(); }}
                 onHidden={() => { onChanged(); onBack(); }}
