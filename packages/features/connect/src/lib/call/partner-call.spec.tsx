@@ -88,6 +88,42 @@ describe('Cuộc gọi phía khách trong ERP (tài khoản ERP là khách của
     expect(off).toHaveBeenCalled();
   });
 
+  it('socket ERP chung nối lại (rớt rồi có lại): báo reconnected đúng một lần mỗi lần nối lại; lần báo "đang nối" đầu tiên không tính; gỡ được', () => {
+    let status: ((connected: boolean) => void) | undefined;
+    const offStatus = jest.fn();
+    const subscribeStatus = jest.fn((fn: (connected: boolean) => void) => ((status = fn), offStatus));
+    const reconnected = jest.fn();
+    const stop = partnerCallEvents(ME_AT_B, (() => () => undefined) as never, subscribeStatus as never)({ incoming: jest.fn(), state: jest.fn(), reconnected });
+    status?.(true);
+    expect(reconnected).not.toHaveBeenCalled();
+    status?.(false);
+    status?.(true);
+    status?.(true);
+    expect(reconnected).toHaveBeenCalledTimes(1);
+    status?.(false);
+    status?.(true);
+    expect(reconnected).toHaveBeenCalledTimes(2);
+    stop();
+    expect(offStatus).toHaveBeenCalled();
+  });
+
+  it('khung đối tác: socket ERP nối lại giữa cuộc gọi thì gửi nhịp tim ngay (resync) qua đường connect-partner', async () => {
+    const { publishRealtimeStatus } = require('@enterprise-platform/shared-ui') as typeof import('@enterprise-platform/shared-ui');
+    const { CustomerCallController } = require('./customer-call-controller') as typeof import('./customer-call-controller');
+    const resync = jest.spyOn(CustomerCallController.prototype, 'resync').mockResolvedValue(undefined);
+    const pickup = jest.spyOn(CustomerCallController.prototype, 'pickup').mockResolvedValue(undefined);
+    const { CustomerCallProvider } = require('./customer-call') as typeof import('./customer-call');
+    const api = { ...partnerCallApi('cty-b'), config: async () => ({ enabled: true, maxParticipants: 2 }), ringing: async () => [], prefs: undefined };
+    render(<CustomerCallProvider me={ME_AT_B} api={api} events={partnerCallEvents(ME_AT_B)} registerSlot={false} />);
+    await waitFor(() => expect(pickup).toHaveBeenCalled());
+    resync.mockClear();
+    act(() => publishRealtimeStatus(false));
+    act(() => publishRealtimeStatus(true));
+    expect(resync).toHaveBeenCalledTimes(1);
+    resync.mockRestore();
+    pickup.mockRestore();
+  });
+
   it('REST: realtime-api connect-partner/<mã-dn>/calls bằng phiên ERP (x-csrf-token); người mời thêm, thiết bị mặc định qua cầu nối api', async () => {
     const calls = mockFetch((url) => (url.endsWith('/ringing') ? { items: [{ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' }] } : url.includes('call-candidates') ? { enabled: true, maxParticipants: 4, staff: [], customers: [] } : { ok: true }));
     const api = partnerCallApi('cty-b');

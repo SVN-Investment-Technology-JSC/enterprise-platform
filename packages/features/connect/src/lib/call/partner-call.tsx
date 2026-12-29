@@ -2,7 +2,7 @@
 
 import { CONNECT_PARTNER_CALL_EVENT, type ConnectPartnerCallSignal, type PartnerTenant } from '@enterprise-platform/contracts-connect';
 import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallMedia, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
-import { subscribeRealtime } from '@enterprise-platform/shared-ui';
+import { subscribeRealtime, subscribeRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CxThemeScope } from '../customer-theme';
 import { partnerApi } from '../partner-api';
@@ -35,14 +35,32 @@ export function readPartnerCallSignal(
   return null;
 }
 
-/** Nguồn sự kiện cuộc gọi của một khách (mã của mình ở một doanh nghiệp) từ socket chung của trang ERP. */
-export function partnerCallEvents(customerId: string, subscribe: typeof subscribeRealtime = subscribeRealtime): CustomerCallEvents {
-  return (handlers) =>
-    subscribe((event) => {
+/**
+ * Nguồn sự kiện cuộc gọi của một khách (mã của mình ở một doanh nghiệp) từ socket chung của trang ERP. Socket chung nối lại (mất mạng, đổi mạng, thẻ hết hạn) thì
+ * báo `reconnected` để bộ điều khiển nhặt chuông đã lỡ và gửi nhịp tim ngay (như socket riêng của cổng khách, như cuộc gọi nội bộ).
+ */
+export function partnerCallEvents(
+  customerId: string,
+  subscribe: typeof subscribeRealtime = subscribeRealtime,
+  subscribeStatus: typeof subscribeRealtimeStatus = subscribeRealtimeStatus,
+): CustomerCallEvents {
+  return (handlers) => {
+    const offEvents = subscribe((event) => {
       const signal = readPartnerCallSignal(event, customerId);
       if (signal?.kind === 'incoming') handlers.incoming(signal.incoming);
       else if (signal?.kind === 'state') handlers.state(signal.call);
     });
+    let connected: boolean | null = null;
+    const offStatus = subscribeStatus((now) => {
+      const wasDown = connected === false;
+      connected = now;
+      if (now && wasDown) handlers.reconnected?.();
+    });
+    return () => {
+      offEvents();
+      offStatus();
+    };
+  };
 }
 
 /* Nút gọi ở khung chat phía khách trong ERP: khung chat (partner-chat) hỏi "doanh nghiệp này gọi được chưa" ở đây. */

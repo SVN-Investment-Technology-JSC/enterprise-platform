@@ -41,7 +41,12 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  * `events`: nguồn sự kiện cuộc gọi THAY cho socket khách (cầu nối tài khoản ERP: socket chung của trang ERP nhận bản bọc `connect.partner.call`, đã lọc đúng khách). Có
  * `events` thì không mở socket khách nào; trả hàm gỡ.
  */
-export type CustomerCallEvents = (handlers: { readonly incoming: (incoming: CallIncoming) => void; readonly state: (call: CallState) => void }) => () => void;
+export type CustomerCallEvents = (handlers: {
+  readonly incoming: (incoming: CallIncoming) => void;
+  readonly state: (call: CallState) => void;
+  /** Nguồn sự kiện vừa nối lại sau khi rớt: nhặt chuông đã lỡ, gửi nhịp tim ngay nếu đang gọi. */
+  readonly reconnected?: () => void;
+}) => () => void;
 
 /** Đo đạc như cuộc gọi nội bộ (`POST .../calls/:id/events` của đúng cổng: khách, cá nhân, cầu nối); cổng không có `events` thì không đo. */
 function customerTelemetry(api: CustomerCallApi): { telemetry?: CallTelemetry } {
@@ -126,6 +131,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
         },
         state: (call) => {
           if (call?.callId) controller.applyState(call);
+        },
+        reconnected: () => {
+          void controller.pickup();
+          void controller.resync();
         },
       });
     } else {
