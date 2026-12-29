@@ -34,7 +34,10 @@ Nhánh `perf/toi-uu-quyen` (từ `dev/release` a34c01b45). Phần C của đợt
    tenant một khoá, không lẫn tenant. Kết quả "đã có" nhớ mãi trong tiến trình; "chưa có" hỏi lại sau 30 giây; lỗi không nhớ;
    lời gọi đồng thời dùng chung một truy vấn. Đọc kết quả theo bí danh cột như nơi gọi cũ (`AS ok` thì đọc cột `ok`; câu
    `SELECT 1 FROM information_schema…` thì có dòng là có). Đối tượng DB giả trong test (không có định danh DB) không bị nhớ.
-   Đã chuyển: Connect (11 hàm), HRM (~40 nơi, gồm `loadOrgFacts`), CRM (14 nơi).
+   Đã chuyển: Connect (11 hàm), HRM (~40 nơi, gồm `loadOrgFacts`), CRM (14 nơi), Workspace (`chatParityReady`, bảng tuỳ
+   chọn kênh khi tắt thông báo, bảng nhắc hẹn, cột `crm_customer_id`, bảng đơn từ/xe/liên kết quy trình; `diagnostics`
+   `schemaStatus` vẫn hỏi thẳng). Integration test Workspace đổi tên bảng giữa suite để giả "chưa migrate" gọi
+   `resetSchemaProbeCache()` (chỉ cho test) sau khi đổi tên và sau khi trả lại; prod không đổi.
 2. **Rào quyền** — `TenantAuthorizationService`: lời gọi ĐỒNG THỜI cùng (tenant, người) dùng chung một truy vấn rào và một
    lượt tính quyền (một lượt nạp màn hình bắn hàng chục request qua `decide` cùng lúc). Không giữ kết quả rào sau khi lượt đó
    xong: request đến sau luôn đọc revision mới. Thêm `currentRevision(tenantId)`.
@@ -49,7 +52,12 @@ Nhánh `perf/toi-uu-quyen` (từ `dev/release` a34c01b45). Phần C của đợt
    tự đóng, đổi `config_version` thì dựng lại); vẫn kiểm tenant/DB còn hoạt động ở DB platform mỗi lần như cũ.
 7. **Tính công gom một truy vấn** — `resolveRuleDaysOnDates`: một truy vấn cho cả kỳ, phòng ban lấy tại chính từng ngày (kết
    quả giống hệt gọi `resolveRuleDays(d, d)` từng ngày; có integration test so sánh, kể cả chuyển phòng ban giữa kỳ).
-8. **Chỉ mục** — migration tenant core `0089-chi-muc-tra-nhan-su-theo-tai-khoan.sql` (đã đăng ký ở `tenant-migrations.ts`):
+8. **HRM một lần `identity.decide` mỗi request** — `HrmContextService.getContext`: lần đầu được phép thì nhớ principal Core
+   theo đối tượng request + token (WeakMap, mất cùng request); các lần kiểm sau trong cùng request (`getRequestContext`,
+   `scoped`, `getProxyRequestContext`, …) kiểm trên principal đó bằng đúng `authorization.allowsModule` mà `decide` dùng.
+   Lần bị từ chối không nhớ; Core không trả principal thì vẫn hỏi `decide` (không dùng quyền trong JWT); principal trả ra là
+   bản sao. Phiên/gói/quyền vào module không phụ thuộc quyền nên lần đầu đã kiểm đúng cho cả request.
+9. **Chỉ mục** — migration tenant core `0089-chi-muc-tra-nhan-su-theo-tai-khoan.sql` (đã đăng ký ở `tenant-migrations.ts`):
    `employees(user_id) WHERE deleted_at IS NULL` và `organization_nodes(parent_id) WHERE deleted_at IS NULL`. Chỉ thêm chỉ mục.
 
 ## Độ trễ hiệu lực (giới hạn đã chốt)
@@ -88,10 +96,17 @@ bản khác, nên giới hạn ở trên đúng với từng bản. Không dùng
   tenant/người/khu vực, dùng chung, quên lỗi, giới hạn kích thước), `connect-scope.spec.ts`, `tenant-authorization.spec.ts`
   (3 test mới: dùng chung rào/tính quyền đồng thời, không dùng chung giữa tenant, `currentRevision`),
   `platform-identity.tenant-pools.spec.ts` (pool giữ lâu, tách tenant, đổi phiên bản, ảnh sơ đồ nội bộ).
+- `hrm-context.request-decision.spec.ts`: 18 bộ quyền (vai trò mẫu HRM + bộ lẻ) × có/không phạm vi nhánh × 38 kịch bản ×
+  GET/POST cho kết quả cho/không cho và mã lỗi đúng như hỏi `decide` mỗi lần (dùng `allowsModule` thật của Identity), không
+  bao giờ hỏi nhiều hơn, lần đầu được phép thì cả request 1 lần; thêm các ca token khác, request khác, sửa principal, Core
+  không trả principal, lần đầu bị từ chối, phiên hết hạn, gọi đồng thời.
 - Integration test mới: `hrm-work-schedule-resolve.integration.spec.ts` (so `resolveRuleDaysOnDates` với tra từng ngày).
 - Đã chạy trên Postgres tạm (127.0.0.1:55499, DB riêng mỗi suite): data-scope 11/11, connect 393/393 (37 suite, gồm
   integration), CRM 1802/1802 (134 suite), HRM 2788/2788 (+4 bỏ qua, 225 suite, gồm integration), identity các suite liên
   quan (tenant-authorization, access-decision, appointment integration 11/11), entitlement 14/14, adapter-database 12/12.
+- Đợt 2 (HRM một lần decide, Workspace nhớ schema): HRM 256/256 (17 suite liên quan: hrm-context*, ma trận quyền, nhắc việc,
+  6 suite integration đi qua `getContext`), Workspace 254/254 (26 suite integration + 5 unit liên quan), adapter-database
+  22/22. Bỏ `resetSchemaProbeCache()` khỏi `postgres-chat-parity` thì test "chưa migrate 0045" hỏng (xác nhận bộ nhớ có tác dụng).
 - Typecheck (tsc, strict) các file đã sửa; `node tools/check-migrations.mjs` OK.
 - Lỗi có sẵn trên `dev/release`, không do nhánh này: integration identity `tenant-authorization.integration`,
   `tenant-authorization.legacy-migration` (mong `moduleKeys` chỉ có `assistant`, code đã thêm `social`),
@@ -103,7 +118,7 @@ bản khác, nên giới hạn ở trên đúng với từng bản. Không dùng
   `lock_timeout`). Số 0087–0088 đang được nhánh ERP Connect khác dùng; nếu khi gộp bị trùng số thì đổi tên file + đăng ký
   trước khi merge (chưa merge thì đổi được).
 - Không thêm biến môi trường, không đổi cấu hình compose/DB.
-- Cần deploy lại: api (platform), hrm-api, crm-api, worker và các tiến trình dùng Connect/HRM/CRM (cùng image theo quy trình
+- Cần deploy lại: api (platform), hrm-api, crm-api, workspace-api, worker và các tiến trình dùng Connect/HRM/CRM (cùng image theo quy trình
   thường lệ).
 - Sau khi khôi phục một DB tenant về bản cũ hơn (thiếu bảng/cột mà tiến trình đã nhớ là có), khởi động lại các API để xoá bộ
   nhớ kiểm tra schema.
@@ -111,12 +126,8 @@ bản khác, nên giới hạn ở trên đúng với từng bản. Không dùng
 
 ## Chưa làm / đề xuất tiếp
 
-- HRM `getRequestContext`/`scoped` gọi `identity.decide` 2 lần/request (mỗi lần 1 truy vấn DB platform + 1 rào DB tenant);
-  có thể kiểm quyền thứ hai trên principal đã giải, cần rà kỹ vì là đường phân quyền.
 - `decide` vẫn hỏi DB platform (phiên + entitlement) ở mỗi request; giữ ngắn theo phiên sẽ làm chậm thu hồi phiên.
 - `procedureProgressSchemaReady`, `absentDayTableReady`, `secondmentProjectsReady` (HRM) nhớ "đã có" chung cho mọi tenant
   (không theo tenant); vô hại khi mọi tenant cùng migrate lúc deploy, nên chuyển sang `schemaReady` khi sửa tới.
-- Workspace chat (`chatParityReady`, kiểm bảng tắt thông báo) chưa chuyển: integration test của Workspace xoá bảng giữa suite
-  để giả lập "chưa migrate"; cần thêm `resetSchemaProbeCache()` vào các test đó trước khi chuyển.
 - Môi trường test cục bộ: `node_modules` gốc trỏ sang worktree khác có `dist` cũ của `contracts-assistant`,
   `adapter-database`, `contracts-workspace`…; chạy jest cần `--moduleNameMapper` trỏ về `src` (CI không bị).

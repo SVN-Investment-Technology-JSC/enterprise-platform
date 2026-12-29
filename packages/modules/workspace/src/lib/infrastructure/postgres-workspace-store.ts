@@ -4,6 +4,8 @@ import {
   PostgresPoolRegistry,
   TenantDatabaseRegistry,
   inTransaction,
+  schemaFlags,
+  schemaReady,
 } from '@enterprise-platform/adapter-database';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import { createFleetTransportStore } from './postgres-fleet-transport.js';
@@ -1200,16 +1202,19 @@ async function decorateMessages(db: Queryable, messages: readonly ChatMessage[])
   );
 }
 
-/** Tenant đã có đủ bảng/cột của migration 0045 chưa (kiểm bằng catalog, không làm hỏng transaction). */
+/**
+ * Tenant đã có đủ bảng/cột của migration 0045 chưa (kiểm bằng catalog, không làm hỏng transaction). Nhớ theo DB
+ * (`schemaFlags`): đủ cả ba thì nhớ mãi, thiếu thì hỏi lại sau ít giây.
+ */
 async function chatParityReady(db: Queryable): Promise<{ readonly reactions: boolean; readonly pins: boolean; readonly quotes: boolean }> {
-  const result = await db.query<Row>(
+  const row = await schemaFlags<Row>(
+    db,
     `SELECT to_regclass('${CHAT_REACTIONS_TABLE}') IS NOT NULL AS reactions,
             to_regclass('${CHAT_PINS_TABLE}') IS NOT NULL AS pins,
             EXISTS (SELECT 1 FROM information_schema.columns
                      WHERE table_schema = 'workspace_schema' AND table_name = 'chat_messages'
                        AND column_name = 'quoted_message_id') AS quotes`,
   );
-  const row = result.rows[0];
   return { reactions: Boolean(row?.reactions), pins: Boolean(row?.pins), quotes: Boolean(row?.quotes) };
 }
 /**
@@ -8152,14 +8157,18 @@ async function writeChatSignal(
   );
 }
 
+/** Bảng tuỳ chọn kênh (migration 0044) đã có chưa; nhớ theo DB (`schemaReady`). */
+function chatPrefsReady(db: Queryable): Promise<boolean> {
+  return schemaReady(db, `SELECT to_regclass('${CHAT_PREFS_TABLE}') IS NOT NULL AS ready`);
+}
+
 /**
  * Những người trong `userIds` đang tắt thông báo kênh này (tắt vô thời hạn hoặc còn hạn). Dùng để không báo chuông/Windows cho họ
  * khi có tin mới hay khi bị nhắc tên. Trả rỗng khi tenant chưa có bảng tuỳ chọn (kiểm bằng `to_regclass`, không làm hỏng transaction).
  */
 async function mutedChatUsers(client: PoolClient, channelId: string, userIds: readonly string[]): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
-  const ready = await client.query<Row>(`SELECT to_regclass('${CHAT_PREFS_TABLE}') IS NOT NULL AS ready`);
-  if (!ready.rows[0]?.ready) return new Set();
+  if (!(await chatPrefsReady(client))) return new Set();
   const muted = await client.query<Row>(
     `SELECT user_id FROM ${CHAT_PREFS_TABLE}
       WHERE channel_id = $1 AND user_id = ANY($2::uuid[]) AND muted AND (muted_until IS NULL OR muted_until > now())`,
@@ -8170,8 +8179,7 @@ async function mutedChatUsers(client: PoolClient, channelId: string, userIds: re
 
 /** Mọi người đang tắt thông báo kênh này (không giới hạn trong danh sách cho trước); tenant chưa có bảng tuỳ chọn thì rỗng. */
 async function allMutedChatUsers(client: PoolClient, channelId: string): Promise<string[]> {
-  const ready = await client.query<Row>(`SELECT to_regclass('${CHAT_PREFS_TABLE}') IS NOT NULL AS ready`);
-  if (!ready.rows[0]?.ready) return [];
+  if (!(await chatPrefsReady(client))) return [];
   const muted = await client.query<Row>(
     `SELECT user_id FROM ${CHAT_PREFS_TABLE}
       WHERE channel_id = $1 AND muted AND (muted_until IS NULL OR muted_until > now())

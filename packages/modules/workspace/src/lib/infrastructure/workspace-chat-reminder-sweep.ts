@@ -6,6 +6,7 @@ import {
   type WorkspaceChatReminderDuePayload,
   type WorkspaceChatReminderRepeat,
 } from '@enterprise-platform/contracts-workspace';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { Pool, PoolClient } from 'pg';
 
@@ -39,9 +40,8 @@ interface DueRow {
 }
 
 /** Bảng nhắc hẹn (migration workspace 0047) đã có chưa. Worker gọi trước khi quét để tenant chưa nâng cấp không báo lỗi mỗi phút. */
-export async function workspaceChatReminderReady(pool: Pick<Pool, 'query'>): Promise<boolean> {
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('workspace_schema.chat_reminders') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+export function workspaceChatReminderReady(pool: Pick<Pool, 'query'>): Promise<boolean> {
+  return schemaReady(pool, `SELECT to_regclass('workspace_schema.chat_reminders') IS NOT NULL AS ready`);
 }
 
 function labelOf(row: DueRow): string {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { inTransaction } from '@enterprise-platform/adapter-database';
+import { inTransaction, schemaReady } from '@enterprise-platform/adapter-database';
 import {
   FLEET_BOOKING_RESULT_EVENTS,
   HRM_FLEET_BOOKING_CONFIRMED,
@@ -64,8 +64,7 @@ async function applyFleetBookingResult(
   if (!WORKSPACE_FLEET_SOURCES.includes(payload?.sourceType)) return;
   if (!/^[0-9a-f-]{36}$/i.test(String(payload.sourceId))) return;
   // Bảng mới do migration 0021 tạo; chưa có thì không có gì để cập nhật.
-  const ready = await client.query(`SELECT to_regclass('workspace_schema.fleet_transports') AS relation`);
-  if (!ready.rows[0]?.relation) return;
+  if (!(await schemaReady(client, `SELECT to_regclass('workspace_schema.fleet_transports') AS relation`))) return;
   const confirmed = event.type === HRM_FLEET_BOOKING_CONFIRMED;
   // Chỉ cập nhật khi người dùng vẫn đang chọn xe công ty; đã đổi sang phương tiện ngoài hay bỏ thì bỏ qua.
   await client.query(
@@ -440,11 +439,8 @@ async function writeReply(
 }
 
 /** Bảng đơn từ đã có chưa (migration đã chạy) — worker hỏi module, không tự đọc schema. */
-export async function projectRequestsReady(pool: Pool): Promise<boolean> {
-  const result = await pool.query<{ relation: string | null }>(
-    `SELECT to_regclass('workspace_schema.project_requests')::text AS relation`,
-  );
-  return Boolean(result.rows[0]?.relation);
+export function projectRequestsReady(pool: Pool): Promise<boolean> {
+  return schemaReady(pool, `SELECT to_regclass('workspace_schema.project_requests')::text AS relation`);
 }
 
 /** Sự kiện thuộc luồng đơn từ (không phải liên kết công việc ↔ quy trình). */
