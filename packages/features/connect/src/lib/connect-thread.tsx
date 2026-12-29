@@ -13,6 +13,7 @@ import {
   ChatPostLocked,
   ChatSystemLine,
   ChatThreadArea,
+  ConversationAvatar,
   ChatThreadEmpty,
   ChatThreadFrame,
   ChatThreadHeader,
@@ -200,7 +201,8 @@ export function ConversationPicture({ conversation, agent, tenantName, size }: {
   const group = conversation.kind === 'group';
   const groupSrc = useGroupAvatar(conversation.id, group && conversation.avatarVersion !== null, conversation.avatarVersion);
   const staffSrc = useStaffAvatar(conversation.id, group ? null : agent?.id);
-  if (group) return <PeerAvatar seed={conversation.id} name={conversation.title ?? 'Nhóm'} src={groupSrc} size={size} />;
+  // Nhóm chưa có ảnh: biểu tượng nhóm như dòng ở danh sách (và chat nội bộ), không phải chữ viết tắt của tên nhóm.
+  if (group) return groupSrc ? <PeerAvatar seed={conversation.id} name={conversation.title ?? 'Nhóm'} src={groupSrc} size={size} /> : <ConversationAvatar conversation={{ id: conversation.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={size} />;
   if (agent) return <PeerAvatar seed={agent.id ?? conversation.id} name={agent.name} src={staffSrc} size={size} />;
   return <PeerAvatar seed={conversation.id} name={tenantName} text={brandInitials(tenantName)} size={size} />;
 }

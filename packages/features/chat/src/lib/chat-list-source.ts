@@ -44,6 +44,8 @@ export interface ChatListItem {
   readonly canAddToGroup?: boolean;
   /** Phiên bản ảnh nhóm (nhóm có ảnh thật); đổi thì nguồn vẽ lại ảnh ở dòng (`ChatListSource.renderAvatar`). */
   readonly avatarVersion?: number | null;
+  /** 1-1: khoá màu ảnh chữ ở dòng (vd. mã khách) để dòng cùng màu với đầu khung chat và bong bóng của người đó; vắng thì theo mã dòng. */
+  readonly avatarSeed?: string | null;
 }
 
 /** Tuỳ chọn riêng của người xem với một mục ngoài: như `UpdateChatConversationRequest` của chat nội bộ, cộng tên gợi nhớ (null là xoá). */

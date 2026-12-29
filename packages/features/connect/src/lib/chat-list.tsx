@@ -3,7 +3,7 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, UserAvatar, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
@@ -107,6 +107,7 @@ export function toChatListItem(c: StaffConversation, meId: string, canManageGrou
     dissolved: Boolean(c.dissolvedAt),
     canAddToGroup: !group && canManageGroups && c.customer?.status === 'active',
     avatarVersion: group ? (c.avatarVersion ?? null) : null,
+    avatarSeed: group ? null : (c.customer?.id ?? null),
   };
 }
 
@@ -640,7 +641,12 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   );
   const nameNode = (
     <>
-      <PresenceBadge view={presence}><Avatar seed={customer?.id ?? id} name={realName ?? title} src={groupSrc} size={34} /></PresenceBadge>
+      {group && !groupSrc ? (
+        // Nhóm chưa có ảnh: biểu tượng nhóm như dòng ở danh sách và chat nội bộ.
+        <ConversationAvatar conversation={{ id, kind: 'group', peerUserId: null, avatarVersion: null }} size={34} />
+      ) : (
+        <PresenceBadge view={presence}><Avatar seed={customer?.id ?? id} name={realName ?? title} src={groupSrc} size={34} /></PresenceBadge>
+      )}
       <span className={ui.who}>
         <b title={realName ? `${title} (${realName})` : title}>{title}</b>
         <span>{sub}</span>
@@ -969,7 +975,8 @@ function DirectRowAvatar({ item, size }: { readonly item: ChatListItem; readonly
   const conversationId = partner?.conversationId ?? item.id;
   const map = useConnectPresence(partner ? 'customer' : 'staff', [conversationId], partner?.tenantCode);
   const view = presenceOf(map.get(conversationId.toLowerCase()));
-  return <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={size} presence={view ? (view.online ? 'online' : 'offline') : undefined} />;
+  // Cùng ảnh chữ, cùng màu (theo mã khách) và cùng chấm trực tuyến như đầu khung chat của hội thoại.
+  return <PresenceBadge view={view}><Avatar seed={item.avatarSeed ?? item.id} name={item.realTitle ?? item.title} size={size} /></PresenceBadge>;
 }
 
 const renderRowAvatar = (item: ChatListItem, size: number): ReactNode =>

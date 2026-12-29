@@ -17,6 +17,7 @@ import {
   ChatInfoQuickRow,
   ChatInfoRow,
   ChatInfoSection,
+  ConversationAvatar,
   ConversationMenu,
   DeleteConversationDialog,
   isMutedNow,
@@ -212,7 +213,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   return (
     <ChatInfoPanel title={group ? 'Thông tin nhóm' : 'Thông tin khách'} className={className ? `${ui.info} ${className}` : ui.info} onClose={onClose}>
       <ChatInfoHero
-        avatar={<Avatar seed={customer?.id ?? conversation.id} name={realName ?? title} src={groupSrc} size={64} />}
+        avatar={group && !groupSrc ? <ConversationAvatar conversation={{ id: conversation.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={64} /> : <Avatar seed={customer?.id ?? conversation.id} name={realName ?? title} src={groupSrc} size={64} />}
         title={<span title={realName ? `${title} (${realName})` : title}>{title}</span>}
         subtitle={direct ? (realName ? `${realName} · ${reachText(conversation)}` : reachText(conversation)) : dissolved ? 'Nhóm khách · Đã giải tán' : `Nhóm khách · ${conversation.memberCount} thành viên`}
       >

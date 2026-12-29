@@ -1,6 +1,8 @@
 export * from './lib/chat-launcher';
 export { openChat, OPEN_CHAT_EVENT, useChatUnreadRenderer, type ChatUnreadProps, type OpenChatDetail } from './lib/chat-context';
 export * from './lib/user-avatar';
+// Ảnh của cuộc trò chuyện (nhóm chưa có ảnh: biểu tượng nhóm) để chat với khách vẽ đầu khung, cột thông tin giống chat nội bộ.
+export { ConversationAvatar } from './lib/conversation-avatar';
 export { ensurePeople, setPersonAvatarVersion, usePeople, usePerson } from './lib/people-directory';
 export { usePresence, lastSeenLabel } from './lib/presence';
 export { chatApi, ChatApiError } from './lib/chat-api';
