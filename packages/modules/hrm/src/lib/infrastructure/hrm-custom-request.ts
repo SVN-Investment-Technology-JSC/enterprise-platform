@@ -22,6 +22,7 @@ import {
 import { resolveRequestReason, type ResolvedRequestReason } from './hrm-request-reason.js';
 import { loadActiveCustomType } from './hrm-request-types.js';
 import { requireDate, requireUuid } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Đơn của loại do quản trị tạo (engine GENERIC): chỉ ghi nhận và duyệt, KHÔNG ảnh hưởng bảng công, phép, lương.
@@ -405,10 +406,7 @@ export async function pendingCustomRequestCount(
   fromDate: string,
   toDate: string,
 ): Promise<number> {
-  const present = await db.query(
-    `SELECT to_regclass('hrm_schema.custom_requests') IS NOT NULL AS present`,
-  );
-  if (present.rows[0]?.present !== true) return 0;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.custom_requests') IS NOT NULL AS present`))) return 0;
   const res = await db.query(
     `SELECT count(*)::int AS n FROM hrm_schema.custom_requests
       WHERE tenant_id = $1 AND status = 'PENDING' AND from_at IS NOT NULL

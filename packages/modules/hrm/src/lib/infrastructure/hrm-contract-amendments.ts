@@ -33,6 +33,7 @@ import { cancelSalaryProfile, startSalaryProfile } from './hrm-salary-profiles.j
 import { applySalaryTableAllowances } from './hrm-salary-table.js';
 import { isoDate, lockEmployee } from './hrm-time.js';
 import { requireDate, requireText } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Row = Record<string, any>;
 export interface AmendmentActor {
@@ -374,8 +375,7 @@ export async function updateAmendmentDraft(
 
 /** Phụ cấp riêng (chính sách cá nhân) đang mở của nhân viên: mức theo khoản. Rỗng khi chưa có. */
 async function personalAllowanceAmounts(db: PoolClient, tenantId: string, employeeId: string, date: string) {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`);
-  if (ready.rows[0]?.ready !== true) throw bad('Công ty chưa dùng danh mục khoản lương nên chưa đổi được phụ cấp.');
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`))) throw bad('Công ty chưa dùng danh mục khoản lương nên chưa đổi được phụ cấp.');
   const found = await db.query(
     `SELECT v.lines FROM hrm_schema.pay_policy_assignments a
        JOIN hrm_schema.pay_policies p ON p.id = a.policy_id AND p.tenant_id = a.tenant_id

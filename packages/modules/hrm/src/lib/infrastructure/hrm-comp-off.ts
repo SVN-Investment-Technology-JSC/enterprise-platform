@@ -46,6 +46,7 @@ import {
   type EmployeeOvertimeFigures,
 } from './hrm-overtime-month.js';
 import { isoDate, lockEmployee } from './hrm-time.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -74,10 +75,7 @@ export async function loadLedgerRows(db: Db, tenant: string, employeeId: string)
 }
 
 export async function loadLedgerByEmployee(db: Db, tenant: string): Promise<Map<string, LedgerRow[]>> {
-  const ready = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`,
-  );
-  if (!ready.rows[0]?.ok) return new Map();
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`))) return new Map();
   const res = await db.query(
     `SELECT employee_id,kind,days,lot_id,expires_on,occurred_on,request_id FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1 ORDER BY created_at,id`,
     [tenant],
@@ -247,10 +245,7 @@ export async function syncCompOffYearlyBalance(
   employeeId: string,
   year: number,
 ): Promise<void> {
-  const ready = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
-  );
-  if (!ready.rows[0]?.ok) return;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`))) return;
   await db.query(
     `WITH req_nets AS (
        SELECT request_id, -sum(days) AS held, bool_or(kind = 'USAGE') AS is_used
@@ -300,10 +295,7 @@ export async function listCompOffBalances(
 ): Promise<HrmCompOffBalanceRow[]> {
   const byEmployee = await loadLedgerByEmployee(db, tenant);
   const yearlyMap = new Map<string, any>();
-  const balancesReady = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
-  );
-  if (balancesReady.rows[0]?.ok) {
+  if (await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`)) {
     const yearly = await db.query(
       `SELECT * FROM hrm_schema.comp_off_balances WHERE tenant_id = $1 AND year = $2`,
       [tenant, year],
@@ -865,10 +857,7 @@ export async function reverseCompOffAdjustment(
  * Trả số lô đã hết hạn. Chưa gắn lịch chạy tự động: gọi qua API của HR hoặc tác vụ nền.
  */
 export async function expireCompOffLots(db: PoolClient, tenant: string, actor: string | null, asOf: string = today()): Promise<number> {
-  const ready = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`,
-  );
-  if (!ready.rows[0]?.ok) return 0;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`))) return 0;
 
   const due = await db.query(
     `SELECT employee_id,lot_id,sum(days)::numeric AS remaining
@@ -892,10 +881,7 @@ export async function expireCompOffLots(db: PoolClient, tenant: string, actor: s
     }
   }
 
-  const balancesReady = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
-  );
-  if (balancesReady.rows[0]?.ok) {
+  if (await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`)) {
     await db.query(
       `UPDATE hrm_schema.comp_off_balances
           SET expired = expired + carryover_remaining,

@@ -366,10 +366,10 @@ export class HrmContextService {
    * `null` khi người gọi không có phạm vi nhánh nào cho loại dữ liệu này. Phạm vi chỉ mở quyền đọc.
    */
   async branchScope(
-    context: { pool: Pool; tenantId: string; principal: { userId: string } },
+    context: { pool: Pool; tenantId: string; principal: { userId: string; authorizationRevision?: string } },
     area: DataScopeArea,
   ): Promise<string[] | null> {
-    return branchEmployeeIds(context.pool, context.tenantId, context.principal.userId, area);
+    return branchEmployeeIds(context.pool, context.tenantId, context.principal.userId, area, context.principal.authorizationRevision);
   }
 
   /**

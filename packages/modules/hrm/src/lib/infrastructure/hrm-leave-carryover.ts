@@ -6,6 +6,7 @@ import { requireDate } from './hrm-validation.js';
 import { applyLeaveDelta, ensureLeaveBalance } from './hrm-leave-balance.js';
 import { loadOvertimeCompPolicy } from './hrm-overtime-blocks.js';
 import { expireCompOffLots, syncCompOffYearlyBalance } from './hrm-comp-off.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 export async function reserveCarryover(
   db: PoolClient,
@@ -333,10 +334,7 @@ async function closeCompOffYear(
   targetYear: number,
   employees: readonly { employee_id: string; employment_status: string }[],
 ): Promise<{ count: number; reset: number }> {
-  const ready = await db.query(
-    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
-  );
-  if (!ready.rows[0]?.ok) return { count: 0, reset: 0 };
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`))) return { count: 0, reset: 0 };
   const balances = await db.query(
     `SELECT * FROM hrm_schema.comp_off_balances WHERE tenant_id=$1 AND year=$2`,
     [tenant, sourceYear],

@@ -11,6 +11,7 @@ import {
   readOvertimeCompSnapshot,
   type EmployeeOvertimeFigures,
 } from './hrm-overtime-month.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -87,8 +88,7 @@ async function compOffLeaveDays(db: Db, tenant: string, from: string, to: string
 /** Các ngày nghỉ sau ca đêm của tháng theo từng nhân viên (bảng chỉ có khi tenant đã có schema làm thêm). */
 async function nightRestDates(db: Db, tenant: string, from: string, to: string) {
   const by = new Map<string, { date: string; fraction: number }[]>();
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.night_rest_days') IS NOT NULL AS ok`);
-  if (ready.rows[0]?.ok !== true) return by;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.night_rest_days') IS NOT NULL AS ok`))) return by;
   const res = await db.query(
     `SELECT employee_id, to_char(rest_date,'YYYY-MM-DD') AS d, fraction::float AS fraction
        FROM hrm_schema.night_rest_days WHERE tenant_id=$1 AND rest_date BETWEEN $2::date AND $3::date ORDER BY rest_date`,
@@ -125,7 +125,7 @@ export async function compOffMonthReport(
 ): Promise<HrmCompOffMonthReport> {
   const { from, to } = monthBounds(month);
   const ot = await overtimeFigures(db, tenant, actor, month);
-  const ledgerReady = (await db.query(`SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+  const ledgerReady = await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`);
   const ledger = ledgerReady ? await loadLedgerByEmployee(db, tenant) : new Map();
   const accrued = ledgerReady ? await accruedForMonth(db, tenant, month) : new Map<string, number>();
   const leaves = await compOffLeaveDays(db, tenant, from, to);
