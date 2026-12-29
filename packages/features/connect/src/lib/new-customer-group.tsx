@@ -1,7 +1,7 @@
 'use client';
 
-import type { ConnectConversationView, CustomerGroupOptions } from '@enterprise-platform/contracts-connect';
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ConnectConversationView, ConnectDirectoryPerson, CustomerGroupOptions } from '@enterprise-platform/contracts-connect';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { customerW3Api } from './w3-api';
 import { errorText, W3Avatar, W3Check, W3Sheet } from './w3-parts';
 import w3 from './w3.module.css';
@@ -37,8 +37,8 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
       .then((value) => {
         if (!live) return;
         setOptions(value);
-        // Như mẫu: nhân viên đang trao đổi cùng được chọn sẵn.
-        setStaff(new Set(value.staff.map((s) => s.id)));
+        // Như mẫu: nhân viên đang trao đổi cùng (và người phụ trách, nếu công ty cho hiện) được chọn sẵn.
+        setStaff(new Set([...value.staff.map((s) => s.id), ...(value.owner ? [value.owner.id] : [])]));
       })
       .catch((cause: unknown) => live && setError(errorText(cause, 'Không mở được màn tạo nhóm.')));
     return () => {
@@ -52,15 +52,21 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
     else next.delete(id);
     return next;
   };
+  const [query, setQuery] = useState('');
+  // "Phía <DN>" (đợt 3): người đang trao đổi, người phụ trách, danh bạ công ty cho khách thấy (tìm theo tên/chức danh/phòng ban).
+  const people = useMemo(() => staffPeople(options), [options]);
+  const needle = fold(query.trim());
+  const shown = people.filter((p) => !needle || staff.has(p.id) || fold([p.displayName, p.jobTitle, p.unitName].filter(Boolean).join(' ')).includes(needle));
   const total = 1 + staff.size + colleagues.size;
   const tooMany = options ? total > options.maxMembers : false;
-  const submit = async () => {
+  const submit = async (askOwner = false) => {
     if (busy || !title.trim() || !options?.allowed || tooMany) return;
     setBusy(true);
     setError(undefined);
     try {
       const created = await customerW3Api.createGroup({
         title: title.trim(), staffIds: [...staff], colleagueIds: [...colleagues], crmOrderId: order?.id ?? null, hideHistoryForNew: hideHistory, archiveOnOrderClose: Boolean(order) && archive,
+        ...(askOwner ? { askOwner: true } : {}),
       });
       onCreated(created);
       onClose();
@@ -76,7 +82,7 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
       label="Nhóm mới"
       title="Nhóm mới"
       onClose={onClose}
-      action={<button type="button" disabled={busy || !title.trim() || !options?.allowed || tooMany} onClick={() => void submit()}>{busy ? 'Đang tạo…' : 'Tạo'}</button>}
+      action={<button type="button" disabled={busy || !title.trim() || !options?.allowed || tooMany} onClick={() => void submit(false)}>{busy ? 'Đang tạo…' : 'Tạo'}</button>}
     >
       {!options && !error ? <p className={w3.mut}>Đang tải…</p> : null}
       {options && !options.allowed ? <p className={w3.notice} role="status">{options.reason}</p> : null}
@@ -88,14 +94,21 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
             {renderOrderPicker ? renderOrderPicker({ value: order?.id ?? null, onChange: (id, code) => setOrder(id ? { id, code: code ?? null } : null) }) : <b>{order?.code ? `Đơn ${order.code}` : 'Đơn'} ▾</b>}
           </div>
           <b>Thành viên phía {options.tenantName}</b>
-          {options.staff.length === 0 ? <span className={w3.mut}>Chưa có nhân viên nào trao đổi với bạn.</span> : null}
-          {options.staff.map((s) => (
+          {people.length > 6 ? <input className={w3.input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm nhân viên" aria-label="Tìm nhân viên" /> : null}
+          {people.length === 0 ? <span className={w3.mut}>Chưa có nhân viên nào trao đổi với bạn.</span> : null}
+          {shown.map((s) => (
             <div key={s.id} className={w3.row}>
               <W3Check checked={staff.has(s.id)} onChange={(on) => setStaff((current) => flip(current, s.id, on))} label={`Chọn ${s.displayName}`} />
               <W3Avatar seed={s.id} name={s.displayName} />
-              <span className={w3.rowMain}>{s.displayName}</span>
+              <span className={w3.rowMain}>
+                {s.displayName}
+                {s.sub ? <span className={w3.mut}> · {s.sub}</span> : null}
+              </span>
             </div>
           ))}
+          {options.canAskOwner ? (
+            <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={busy || !title.trim() || tooMany} onClick={() => void submit(true)}>Nhờ {options.tenantName} thêm người</button>
+          ) : null}
           <b>Phía {options.companyName ?? 'công ty bạn'}</b>
           <div className={w3.row}>
             <W3Check checked label="Bạn" />
@@ -127,4 +140,16 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
       {error ? <p className={w3.err} role="alert">{error}</p> : null}
     </W3Sheet>
   );
+}
+
+const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
+/** Người phía doanh nghiệp khách chọn được: đang trao đổi, người phụ trách ("Người phụ trách"), danh bạ (chức danh · phòng ban); không trùng. */
+export function staffPeople(options: CustomerGroupOptions | undefined): Array<ConnectDirectoryPerson & { readonly sub: string | null }> {
+  if (!options) return [];
+  const out = new Map<string, ConnectDirectoryPerson & { readonly sub: string | null }>();
+  for (const s of options.staff) out.set(s.id, { id: s.id, displayName: s.displayName, jobTitle: null, unitName: null, sub: null });
+  if (options.owner) out.set(options.owner.id, { ...options.owner, sub: 'Người phụ trách' });
+  for (const p of options.directory ?? []) if (!out.has(p.id)) out.set(p.id, { ...p, sub: [p.jobTitle, p.unitName].filter(Boolean).join(' · ') || null });
+  return [...out.values()];
 }
