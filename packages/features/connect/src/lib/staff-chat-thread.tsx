@@ -67,7 +67,7 @@ import { ErpRefButton, ErpRefZone } from './erp-ref-picker';
 import { Avatar, Dialog } from './ui-parts';
 import { retainViewing } from './viewing';
 import { bumpCustomerListItem, sentPreview } from './list-bump';
-import { useStickToBottom } from './stick-to-bottom';
+import { useStickToBottom } from '@enterprise-platform/feature-chat/stick-to-bottom';
 import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';

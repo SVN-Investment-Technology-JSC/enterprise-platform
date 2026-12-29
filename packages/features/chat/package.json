@@ -19,6 +19,11 @@
       "import": "./src/lib/call/call-room.ts",
       "default": "./src/lib/call/call-room.ts"
     },
+    "./stick-to-bottom": {
+      "types": "./src/lib/stick-to-bottom.ts",
+      "import": "./src/lib/stick-to-bottom.ts",
+      "default": "./src/lib/stick-to-bottom.ts"
+    },
     "./user-avatar": {
       "types": "./src/lib/user-avatar.tsx",
       "import": "./src/lib/user-avatar.tsx",

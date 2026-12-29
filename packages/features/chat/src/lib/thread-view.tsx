@@ -39,6 +39,7 @@ import { useGroupBoard } from './use-group-info';
 import { ForwardDialog } from './forward-dialog';
 import { liveLocation } from './location/live-location';
 import { flashMessage } from './jump-to-message';
+import { useStickToBottom } from './stick-to-bottom';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
@@ -187,6 +188,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const composer = useRef<ComposerHandle>(null);
   const threadDrop = useThreadDrop(composer);
   const atBottom = useRef(true);
+  // Đang ở cuối: ảnh tải xong, thanh "Trả lời", ô soạn nhiều dòng, dòng "đang nhập"... đều kéo lại xuống cuối để tin mới nhất không bị khung soạn che.
+  const stick = useStickToBottom(scroller, atBottom);
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const lastMarked = useRef<string | null>(null);
   const sequence = useRef(0);
@@ -449,6 +452,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
    */
   const jumpTo = useCallback(
     async (messageId: string, attachmentId?: string | null) => {
+      // Đang nhảy tới tin cũ: tạm ngừng bám đáy để không bị kéo giật về cuối.
+      stick.hold();
       if (flashMessage(scroller.current, messageId, attachmentId)) return;
       const element = scroller.current;
       let found = false;
@@ -471,7 +476,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         throw new Error('Không mở được tin nhắn này (tin đã thu hồi, quá cũ hoặc trước lúc bạn xoá lịch sử).');
       }
     },
-    [id],
+    [id, stick],
   );
 
   const searchMessages = useCallback(

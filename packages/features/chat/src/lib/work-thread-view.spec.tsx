@@ -221,3 +221,35 @@ describe('WorkThreadView: không có nút chi tiết trên đầu khung chat', (
   });
 });
 
+
+describe('WorkThreadView: tin mới nhất luôn hiện (bám đáy như chat với khách)', () => {
+  const sized = (element: HTMLElement, size: { scrollHeight: number; clientHeight: number }) => {
+    let top = 0;
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    return { top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+  };
+
+  it('đang ở cuối: ảnh tải xong hoặc ô soạn cao lên (khung tin thấp đi) thì kéo lại xuống cuối; đang đọc tin cũ thì đứng yên', async () => {
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    expect(await screen.findByText('Ai gửi chứng từ chưa?')).toBeTruthy();
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    const img = document.createElement('img');
+    list.appendChild(img);
+    size.scrollHeight = 1300;
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    box.scrollTo(900);
+    size.clientHeight = 340;
+    fireEvent(window, new Event('resize'));
+    expect(box.top()).toBe(1300);
+    box.scrollTo(100);
+    size.scrollHeight = 1600;
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+});

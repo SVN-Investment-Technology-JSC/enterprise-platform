@@ -39,7 +39,7 @@ import {
 } from '@enterprise-platform/feature-chat';
 import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, MoreHorizontal, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
 import { sentPreview } from './list-bump';
-import { useStickToBottom } from './stick-to-bottom';
+import { useStickToBottom } from '@enterprise-platform/feature-chat/stick-to-bottom';
 import { ConnectIcon } from './connect-icon';
 import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';

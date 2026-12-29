@@ -11,7 +11,7 @@ export interface StickToBottom {
 }
 
 /**
- * Giữ dải tin bám đáy như chat nội bộ: đang ở cuối (`atBottom`) thì mọi lần nội dung cao thêm (ảnh/video tải xong, ảnh đổi tỉ lệ khi biết cỡ thật, thẻ link/vị trí
+ * Giữ dải tin bám đáy (dùng chung: chat nội bộ, chat công việc, chat với khách hai phía; gói khác nhập qua `@enterprise-platform/feature-chat/stick-to-bottom`): đang ở cuối (`atBottom`) thì mọi lần nội dung cao thêm (ảnh/video tải xong, ảnh đổi tỉ lệ khi biết cỡ thật, thẻ link/vị trí
  * dựng xong) hoặc khung tin thấp đi (khung soạn cao lên khi trả lời/nhiều dòng, dòng "đang nhập", lỗi, khung chat nhúng của trợ lý đổi cỡ) đều kéo lại xuống cuối,
  * để tin mới nhất không bị khuất dưới khung soạn. Đang đọc tin cũ (đã cuộn lên) thì không đụng tới.
  *
