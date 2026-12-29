@@ -62,6 +62,8 @@ import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm
 import { ConnectErpLinks } from './connect-erp-links.js';
 import { configurePartnerRouter, ConnectPartnerController, ConnectPartnerInternalController } from './connect-partner.controller.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
+import { ConnectIdentityMergeController } from './connect-identity-merge.controller.js';
+import { ConnectIdentityMerge, PgIdentityMergeRepo } from './connect-identity-merge.js';
 
 const logger = new Logger('SvnConnect');
 
@@ -92,6 +94,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     ConnectModerationController,
     // Nhân viên ERP là khách của doanh nghiệp khác bằng chính tài khoản ERP (docs/connect-tai-khoan-erp.md).
     ConnectPartnerController, ConnectPartnerInternalController,
+    // Gộp tài khoản khách bằng SĐT vào tài khoản ERP.
+    ConnectIdentityMergeController,
   ],
   providers: [
     // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
@@ -372,6 +376,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         access: TenantCoreAccess, staffLimits: ConnectLimits, links: ConnectErpLinks, platform: ConnectPlatformStore, auth: ConnectAuthService, accounts: ConnectAccountService,
         accountStore: ConnectAccountStore, databases: ConnectDatabases, otp: ConnectOtpService, customers: ConnectCustomerService,
       ) => new ConnectPartnerBridge(access, staffLimits, links, platform, auth, accounts, accountStore, databases, otp, customers),
+    },
+    {
+      provide: ConnectIdentityMerge,
+      inject: [ConnectAccountService, 'CONNECT_PLATFORM_POOL', 'CONNECT_DATABASES', ConnectOtpService],
+      useFactory: (accounts: ConnectAccountService, pool: Pool, databases: ConnectDatabases, otp: ConnectOtpService) =>
+        new ConnectIdentityMerge(accounts, new PgIdentityMergeRepo(pool, databases), otp, (message) => logger.warn(message)),
     },
   ],
 })

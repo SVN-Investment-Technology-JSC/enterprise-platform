@@ -23,7 +23,58 @@ export const CONNECT_PARTNER_ERRORS = {
   personalInvite: 'personal_invite',
   /** DB nền tảng chưa chạy platform 0043. */
   notReady: 'partner_not_ready',
+  /** Gộp tài khoản SĐT: cả hai tài khoản đều đã là khách của cùng một doanh nghiệp (kèm `conflicts`). */
+  mergeConflict: 'merge_conflict',
+  /** Gộp tài khoản SĐT: tài khoản SĐT đã gắn với một tài khoản ERP khác. */
+  mergeLinked: 'merge_linked',
+  /** Gộp tài khoản SĐT: dữ liệu không gộp tự động được (vd. danh tính ERP có vùng Cá nhân). */
+  mergeUnsupported: 'merge_unsupported',
+  /**
+   * Gộp tài khoản SĐT: sai số/mật khẩu, tài khoản bị khoá tạm hay không tồn tại (một lỗi chung). Trả 400 (không phải 401) để client ERP không hiểu nhầm là phiên
+   * NHÂN VIÊN hết hạn (401 làm trình duyệt làm mới phiên rồi gửi lại).
+   */
+  mergeLoginFailed: 'merge_login_failed',
 } as const;
+
+/**
+ * GỘP TÀI KHOẢN KHÁCH BẰNG SĐT vào tài khoản ERP (`POST partner/merge-preview`, `POST partner/merge`): người dùng ERP chứng minh mình là chủ tài khoản SĐT bằng số +
+ * mật khẩu (cùng giới hạn, khoá tạm như đăng nhập; sai thì lỗi chung 400 `merge_login_failed`; không cấp phiên khách nào), máy chủ nối tài khoản SĐT vào liên kết ERP của mình. Doanh nghiệp và hội thoại cũ
+ * của hai bên giữ nguyên; tài khoản SĐT vẫn đăng nhập bằng SĐT như cũ.
+ */
+export interface PartnerMergeBody {
+  readonly phone: string;
+  readonly password: string;
+}
+
+/** Một doanh nghiệp của tài khoản SĐT. `ownCompany`: công ty của chính mình (không hiện trong ERP, vẫn vào bằng SĐT). */
+export interface PartnerMergeCompany {
+  readonly tenantCode: string;
+  readonly tenantName: string;
+  readonly ownCompany: boolean;
+}
+
+/**
+ * `ready`: gộp được; `already`: đã gộp (gọi `merge` lại không đổi gì); `conflict`: cả hai đều là khách của doanh nghiệp trong `conflicts`;
+ * `linked`: tài khoản SĐT đã gắn với tài khoản ERP khác; `unsupported`: không gộp tự động được.
+ */
+export type PartnerMergeStatus = 'ready' | 'already' | 'conflict' | 'linked' | 'unsupported';
+
+/** POST `partner/merge-preview` → xem trước (chỉ trả khi đúng số + mật khẩu). */
+export interface PartnerMergePreview {
+  readonly status: PartnerMergeStatus;
+  readonly phoneMasked: string;
+  readonly displayName: string;
+  /** Doanh nghiệp đang hoạt động của tài khoản SĐT (sau khi gộp mở được bằng ERP, trừ `ownCompany`). */
+  readonly companies: readonly PartnerMergeCompany[];
+  readonly conflicts: readonly PartnerMergeCompany[];
+}
+
+/** POST `partner/merge` → đã gộp. `movedTenants`: số doanh nghiệp của tài khoản ERP chuyển sang tài khoản gộp. */
+export interface PartnerMergeResponse {
+  readonly already: boolean;
+  readonly movedTenants: number;
+  readonly companies: readonly PartnerMergeCompany[];
+}
 
 /** POST `partner/join`. `tenantCode` có thể bỏ trống khi `invitationCode` là mã gõ tay (ABC-7K2Q): máy chủ tự tra doanh nghiệp. */
 export interface PartnerJoinBody {

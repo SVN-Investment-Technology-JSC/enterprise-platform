@@ -238,6 +238,18 @@ export class ConnectAccountService {
   }
 
   /**
+   * Người dùng ERP chứng minh là chủ tài khoản SĐT (gộp vào liên kết ERP, `ConnectIdentityMerge`): đúng các kiểm tra của đăng nhập (giới hạn theo IP và số, khoá
+   * tạm sau nhiều lần sai, 401 chung) nhưng KHÔNG cấp phiên nào. Trang ERP đã đăng nhập nên không cần Turnstile; người gọi tự giới hạn theo người dùng ERP.
+   */
+  async verifyOwnership(phone: unknown, password: unknown, context: OtpRequestContext): Promise<AccountRow> {
+    await this.requireReady();
+    await this.otp.throttle(`acct:login:ip:${this.otp.hashIp(context.ip)}`, CONNECT_ACCOUNT_LOGIN_LIMITS.perIp, WINDOW_SECONDS);
+    const row = await this.checkPassword(phone, password, context);
+    await this.platform.audit(row.id, 'account.login-erp-merge', {}, clientIp(context.ip)).catch(() => undefined);
+    return row;
+  }
+
+  /**
    * POST `account/login`: ô đăng nhập CHUNG (trang ERP, cổng khách, app). `handoff` (trang ERP, khác tên miền): KHÔNG cấp phiên ở đây, chỉ cấp mã chuyển một lần
    * (~60 giây) để cổng khách tự vào; còn lại cấp phiên tài khoản (web: cookie; app/`x-connect-client: mobile`: thẻ trong thân).
    */

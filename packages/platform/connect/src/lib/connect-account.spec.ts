@@ -227,3 +227,19 @@ describe('ConnectAccountService.login', () => {
     expect(sessions).toHaveLength(0);
   });
 });
+
+describe('ConnectAccountService.verifyOwnership (gộp tài khoản SĐT vào tài khoản ERP)', () => {
+  it('cùng kiểm tra như đăng nhập (401 chung, khoá sau nhiều lần sai, giới hạn theo IP), đúng thì trả tài khoản và KHÔNG cấp phiên nào', async () => {
+    const { service, row, sessions, handoffs } = harness();
+    expect(await status(service.verifyOwnership('0901234567', 'sai', ctx()))).toBe(401);
+    expect(await status(service.verifyOwnership('0912000000', 'mat-khau-dung', ctx()))).toBe(401);
+    expect((await service.verifyOwnership('0901 234 567', 'mat-khau-dung', ctx())).id).toBe(row.id);
+    expect(sessions).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+    Object.assign(row, { locked_until: new Date(Date.now() + 60_000) });
+    expect(await status(service.verifyOwnership(PHONE, 'mat-khau-dung', ctx()))).toBe(401);
+    const other = harness();
+    for (let i = 0; i < CONNECT_ACCOUNT_LOGIN_LIMITS.perIp; i += 1) await status(other.service.verifyOwnership(`09120000${String(i).padStart(2, '0')}`, 'x', ctx('198.51.100.8')));
+    expect(await status(other.service.verifyOwnership(PHONE, 'mat-khau-dung', ctx('198.51.100.8')))).toBe(429);
+  });
+});
