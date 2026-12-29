@@ -38,7 +38,7 @@ export interface PartnerStaff {
 
 /** Phiên khách do cầu nối tạo ở DB của doanh nghiệp B: không có thẻ nào được cấp ra ngoài (refresh là chuỗi ngẫu nhiên bỏ đi), không hết hạn theo thời gian thực tế. */
 const BRIDGE_SESSION_DAYS = 3650;
-const bridgeUserAgent = (tenantSlug: string): string => `SVN ERP (${tenantSlug})`.slice(0, 300);
+export const bridgeUserAgent = (tenantSlug: string): string => `SVN ERP (${tenantSlug})`.slice(0, 300);
 
 const partnerError = (status: HttpStatus, code: string, message: string) => new HttpException({ statusCode: status, code, message }, status);
 const notMember = () => new NotFoundException('Bạn chưa là khách của doanh nghiệp này.');

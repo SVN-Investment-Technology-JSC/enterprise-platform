@@ -16,3 +16,4 @@ export * from './lib/connect-compliance.js';
 export * from './lib/connect-partner.js';
 export * from './lib/connect-partner-calls.js';
 export * from './lib/connect-presence.js';
+export * from './lib/connect-erp-link-admin.js';

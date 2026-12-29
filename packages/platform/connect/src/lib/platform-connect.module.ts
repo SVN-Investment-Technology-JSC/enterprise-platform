@@ -62,6 +62,7 @@ import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm
 import { ConnectErpLinks } from './connect-erp-links.js';
 import { configurePartnerRouter, ConnectPartnerController, ConnectPartnerInternalController } from './connect-partner.controller.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
+import { ConnectErpLinksAdmin, ConnectErpLinksAdminController } from './connect-erp-links-admin.js';
 import { ConnectPresence, ConnectPresenceCustomerController, ConnectPresenceInternalController, ConnectPresenceStaffController, presenceSourceFromEnv } from './connect-presence.js';
 import { ConnectIdentityMergeController } from './connect-identity-merge.controller.js';
 import { ConnectIdentityMerge, PgIdentityMergeRepo } from './connect-identity-merge.js';
@@ -97,6 +98,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     ConnectPartnerController, ConnectPartnerInternalController,
     // Trạng thái trực tuyến trong chat với khách (theo cài đặt riêng tư của khách).
     ConnectPresenceStaffController, ConnectPresenceCustomerController, ConnectPresenceInternalController,
+    // Quản trị công ty xem/thu hồi liên kết tài khoản ERP làm khách của doanh nghiệp khác.
+    ConnectErpLinksAdminController,
     // Gộp tài khoản khách bằng SĐT vào tài khoản ERP.
     ConnectIdentityMergeController,
   ],
@@ -379,6 +382,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         access: TenantCoreAccess, staffLimits: ConnectLimits, links: ConnectErpLinks, platform: ConnectPlatformStore, auth: ConnectAuthService, accounts: ConnectAccountService,
         accountStore: ConnectAccountStore, databases: ConnectDatabases, otp: ConnectOtpService, customers: ConnectCustomerService,
       ) => new ConnectPartnerBridge(access, staffLimits, links, platform, auth, accounts, accountStore, databases, otp, customers),
+    },
+    {
+      provide: ConnectErpLinksAdmin,
+      inject: ['CONNECT_PLATFORM_POOL', 'CONNECT_DATABASES', ConnectPartnerBridge, ConnectPlatformStore],
+      useFactory: (pool: Pool, databases: ConnectDatabases, bridge: ConnectPartnerBridge, platform: ConnectPlatformStore) =>
+        new ConnectErpLinksAdmin(pool, databases, bridge, (identityId, action, detail) => platform.audit(identityId, action, detail)),
     },
     /* ---- Trạng thái trực tuyến (realtime-api ghi vào Valkey, ở đây chỉ đọc) ---- */
     {
