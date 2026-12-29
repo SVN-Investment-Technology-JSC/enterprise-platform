@@ -10,7 +10,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import { notificationDeepLink, type NotificationRecord } from '@enterprise-platform/contracts-realtime';
-import { CONNECT_MESSAGE_SENT_EVENT } from '@enterprise-platform/contracts-connect';
+import { CONNECT_MESSAGE_SENT_EVENT, CONNECT_PARTNER_NOTICE_EVENT, parsePartnerNotice, partnerNoticeLink } from '@enterprise-platform/contracts-connect';
 import { connectStaffPushText, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
@@ -90,7 +90,7 @@ export function assistantDeviceRoom(tenantId: string, deviceId: string): string 
 }
 
 /** Loại sự kiện (hàng đợi của realtime phải đăng ký) mà trợ lý cần ngoài `notification.delivery.v1`. */
-export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED] as const;
+export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED, CONNECT_PARTNER_NOTICE_EVENT] as const;
 
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (`workspace.chat.message.created`, `workspace.mention.created`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
@@ -241,6 +241,29 @@ export function draftsFromConnect(event: IntegrationEventEnvelope, recipients: r
   }));
 }
 
+/**
+ * Cầu nối tài khoản ERP (`connect.partner.notice`, tenant = công ty của người nhận): tin / thông báo ở hội thoại mình là KHÁCH của doanh nghiệp khác → thông báo trợ lý loại
+ * `chat` (chữ do doanh nghiệp kia dựng, đúng cài đặt ẩn xem trước). Bấm mở `/dashboard#chat/khach/p~<mã>~<id>`: trang chat của trợ lý mở đúng mục ngoài (không đổi app).
+ * Một mục cho mỗi (sự kiện gốc, người nhận).
+ */
+export function draftsFromPartnerNotice(event: IntegrationEventEnvelope): DraftFor[] {
+  const notice = parsePartnerNotice(event.payload);
+  if (!notice) return [];
+  return [
+    {
+      userId: notice.userId,
+      notice: {
+        id: `xp:${notice.sourceEventId}`,
+        category: 'chat' as const,
+        title: clip(notice.title, TITLE_MAX),
+        body: clip(notice.body, BODY_MAX),
+        link: safeLink(partnerNoticeLink(notice.tenantCode, notice.conversationId)) ?? FALLBACK_LINK,
+        occurredAt: event.occurredAt,
+      },
+    },
+  ];
+}
+
 /** Tin chat công việc / dự án và nhắc tên (`workspace.chat.message.created`, `workspace.mention.created`). */
 export async function draftsFromWorkChat(
   event: IntegrationEventEnvelope,
@@ -370,6 +393,7 @@ export class RealtimeAssistantDelivery {
   private async drafts(event: IntegrationEventEnvelope): Promise<DraftFor[]> {
     if (event.type === 'notification.delivery.v1') return draftsFromBell(event);
     if (event.type === CORE_CHAT_MESSAGE_EVENT) return draftsFromChat(event);
+    if (event.type === CONNECT_PARTNER_NOTICE_EVENT) return draftsFromPartnerNotice(event);
     if (event.type === CONNECT_MESSAGE_EVENT) {
       // Chỉ tin của KHÁCH; hỏi người nhận (truy vấn DB) sau khi đã lọc để tin nhân viên không tốn gì.
       const parsed = parseConnectMessage(event.payload);

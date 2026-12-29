@@ -9,6 +9,7 @@ import {
   draftsFromBell,
   draftsFromChat,
   draftsFromConnect,
+  draftsFromPartnerNotice,
   draftsFromWorkChat,
   removalsFromBell,
   safeLink,
@@ -318,6 +319,38 @@ describe('tin khách (ERP Connect) → trợ lý', () => {
     const silent = new RealtimeAssistantDelivery({ ...deps, connectRecipients: undefined });
     await silent.handle(event('connect.message.sent', connectPayload({ messageId: '66666666-6666-4666-8666-666666666666' })));
     expect(emitted).toHaveLength(1);
+  });
+});
+
+describe('tài khoản ERP là khách của doanh nghiệp khác (connect.partner.notice) → trợ lý', () => {
+  const PCONV = '55555555-5555-4555-8555-555555555555';
+  const SRC = '77777777-7777-4777-8777-777777777777';
+  const partnerPayload = (over: Record<string, unknown> = {}) => ({ userId: U1, tenantCode: 'cty-b', tenantName: 'Công ty B', conversationId: PCONV, sourceEventId: SRC, kind: 'message', title: 'Công ty B', body: 'Lan: Gửi anh báo giá', ...over });
+
+  it('loại chat, chữ do doanh nghiệp kia dựng, bấm mở đúng mục p~<mã>~<id> ở tab Khách hàng (trợ lý mở trong trang chat của nó)', () => {
+    expect(draftsFromPartnerNotice(event('connect.partner.notice', partnerPayload()))).toEqual([
+      { userId: U1, notice: { id: `xp:${SRC}`, category: 'chat', title: 'Công ty B', body: 'Lan: Gửi anh báo giá', link: `/dashboard#chat/khach/p~cty-b~${PCONV}`, occurredAt: '2026-12-03T10:00:00.000Z' } },
+    ]);
+    expect(draftsFromPartnerNotice(event('connect.partner.notice', partnerPayload({ userId: 'khong-phai-uuid' })))).toEqual([]);
+    expect(ASSISTANT_SOURCE_EVENTS).toContain('connect.partner.notice');
+    expect(RealtimeAssistantDelivery.handles('connect.partner.notice')).toBe(true);
+  });
+
+  it('giao: chỉ người có máy liên kết, không lặp khi sự kiện giao lại', async () => {
+    const emitted: Array<{ userId: string; notice: AssistantNotice }> = [];
+    const stored = new Set<string>();
+    const delivery = new RealtimeAssistantDelivery({
+      deviceUsers: async () => new Set([U1]),
+      inbox: { add: async (_t: string, userId: string, notice: DraftNotice) => (stored.has(`${userId}:${notice.id}`) ? false : (stored.add(`${userId}:${notice.id}`), true)) },
+      webLooking: async () => false,
+      emit: async (_t: string, userId: string, notice: AssistantNotice) => void emitted.push({ userId, notice }),
+      actorName: async () => 'x',
+    });
+    await delivery.handle(event('connect.partner.notice', partnerPayload()));
+    await delivery.handle(event('connect.partner.notice', partnerPayload()));
+    await delivery.handle(event('connect.partner.notice', partnerPayload({ userId: U2, sourceEventId: '88888888-8888-4888-8888-888888888888' })));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({ userId: U1, notice: { category: 'chat', title: 'Công ty B', alert: true } });
   });
 });
 

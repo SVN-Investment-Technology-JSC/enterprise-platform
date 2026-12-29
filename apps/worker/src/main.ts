@@ -130,7 +130,11 @@ import {
   ConnectStaffPushDispatcher,
   createZaloCustomerNotifier,
   parseConnectCallEnded,
+  partnerNoticeEvents,
+  partnerPushRecipients,
   recordConnectCallMessage,
+  sendPartnerWebPush,
+  CONNECT_PARTNER_NOTICE_EVENT,
 } from '@enterprise-platform/platform-connect/push';
 import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIncidentChange } from '@enterprise-platform/platform-connect/worker';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
@@ -304,7 +308,8 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
   // Tin khách nhắn ở ERP Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT],
+  // Cầu nối tài khoản ERP (`connect.partner.notice`, tenant = công ty của người dùng ERP): tin/thông báo ở hội thoại mình là khách của doanh nghiệp khác → Web Push trình duyệt.
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT, CONNECT_PARTNER_NOTICE_EVENT],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
@@ -460,6 +465,13 @@ void chatPushConsumer
             await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
             return;
           }
+          if (event.type === CONNECT_PARTNER_NOTICE_EVENT) {
+            if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
+            // Chỉ Web Push (app điện thoại đã nhận FCM của doanh nghiệp kia qua thiết bị đăng ký bằng cầu nối). Cố gắng tốt nhất.
+            const sent = await sendPartnerWebPush(chatPush, pool, event.payload).catch(() => 0);
+            if (sent > 0) console.info(`connect.partner.push tenant=${event.tenantId} webpush=${sent}`);
+            return;
+          }
           if (event.type === CONNECT_MESSAGE_SENT) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
             const outcome = await connectStaffPush.handle(pool, event.payload);
@@ -518,6 +530,14 @@ void connectPushConsumer
           const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
           // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
           console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
+          // Cầu nối tài khoản ERP: khách được báo mà đứng sau là người dùng ERP của công ty khác → báo thêm ở công ty đó (Web Push trình duyệt ERP, trợ lý máy tính).
+          // Mã sự kiện ổn định theo (sự kiện gốc, người nhận): thử lại không báo hai lần. Lỗi phát thì ném để hàng đợi thử lại (kênh của khách đã gửi không gửi lại).
+          if (outcome.notified?.length && outcome.conversationId) {
+            const recipients = await partnerPushRecipients(platformPool, event.tenantId, outcome.notified.map((n) => n.accountId));
+            const partnerEvents = partnerNoticeEvents({ source: { id: event.id, type: event.type, tenantId: event.tenantId }, tenant: ref, conversationId: outcome.conversationId, notified: outcome.notified, recipients });
+            for (const partnerEvent of partnerEvents) await publisher.publish(partnerEvent);
+            if (partnerEvents.length > 0) console.info(`connect.partner.notice tenant=${event.tenantId} recipients=${partnerEvents.length}`);
+          }
         });
       },
       { mode: 'shared' },

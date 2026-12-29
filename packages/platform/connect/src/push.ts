@@ -32,6 +32,13 @@ export interface ConnectPushOutcome {
   readonly fcm: number;
   readonly zalo: number;
   readonly skipped: number;
+  /** Hội thoại của sự kiện (khi có người được báo). */
+  readonly conversationId?: string;
+  /**
+   * Khách ĐƯỢC BÁO (đúng luật: thành viên, không tắt tiếng hoặc được @nhắc, không đang xem) kèm chữ đã dựng theo cài đặt xem trước. Worker dùng để báo thêm người dùng
+   * ERP đứng sau tài khoản khách (cầu nối tài khoản ERP, `connect-partner-push`), kể cả khi khách đó không có thiết bị nào ở doanh nghiệp này.
+   */
+  readonly notified?: readonly { readonly accountId: string; readonly title: string; readonly body: string }[];
 }
 
 const TTL_SECONDS = 24 * 60 * 60;
@@ -180,6 +187,7 @@ export class ConnectPushDispatcher {
     const tag = connectNoticeTag(tenant.code, conversationId);
     const url = connectChatPath(tenant.code, conversationId);
     const out = { webpush: 0, fcm: 0, zalo: 0, skipped: 0 };
+    const notified: { accountId: string; title: string; body: string }[] = [];
     const dead: string[] = [];
     let transient = 0;
     const vapid = this.web && devices.rows.some((d) => d.kind === 'webpush') ? await this.vapidOf(db) : null;
@@ -194,6 +202,7 @@ export class ConnectPushDispatcher {
       const preview = settings.customer_push_preview && prefs.preview !== false;
       const mentioned = Boolean(message?.mentionedIds?.includes(account.id));
       const content = message ? connectPushText(message, tenant, { preview, unread: account.unread, mentioned }) : connectNoticeText(notice as ConnectNoticePayload, tenant, preview);
+      notified.push({ accountId: account.id, title: content.title, body: content.body });
       const type = message ? 'connect.message' : 'connect.notice';
       const webMessage: ConnectWebPushMessage = { type: 'connect.message', tag, title: content.title, body: content.body, tenantCode: tenant.code, conversationId, url, icon: '/brand-icon-192.png' };
       const mine = devices.rows.filter((d) => d.account_id === account.id);
@@ -280,7 +289,7 @@ export class ConnectPushDispatcher {
     }
     if (dead.length > 0) await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE id = ANY($1::uuid[])`, [dead]);
     if (transient > 0) throw new ConnectPushTransientError(transient);
-    return out;
+    return { ...out, conversationId, notified };
   }
 
   /**
@@ -396,6 +405,8 @@ export function createZaloCustomerNotifier(platformPool: Pick<Pool, 'query'>, en
   };
 }
 
+// Cầu nối tài khoản ERP: báo người dùng ERP đứng sau tài khoản khách (Web Push trình duyệt ERP của công ty họ; trợ lý máy tính do realtime-api báo).
+export * from './lib/connect-partner-push.js';
 // Gọi thoại/video giữa khách và nhân viên (worker): đổ chuông thiết bị khách và ghi thẻ cuộc gọi vào hội thoại Connect.
 export * from './lib/connect-call-push.js';
 export * from './lib/connect-call-message.js';
