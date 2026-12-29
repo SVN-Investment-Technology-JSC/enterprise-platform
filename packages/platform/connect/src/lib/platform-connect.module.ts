@@ -62,6 +62,7 @@ import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm
 import { ConnectErpLinks } from './connect-erp-links.js';
 import { configurePartnerRouter, ConnectPartnerController, ConnectPartnerInternalController } from './connect-partner.controller.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
+import { ConnectPresence, ConnectPresenceCustomerController, ConnectPresenceInternalController, ConnectPresenceStaffController, presenceSourceFromEnv } from './connect-presence.js';
 import { ConnectIdentityMergeController } from './connect-identity-merge.controller.js';
 import { ConnectIdentityMerge, PgIdentityMergeRepo } from './connect-identity-merge.js';
 
@@ -94,6 +95,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     ConnectModerationController,
     // Nhân viên ERP là khách của doanh nghiệp khác bằng chính tài khoản ERP (docs/connect-tai-khoan-erp.md).
     ConnectPartnerController, ConnectPartnerInternalController,
+    // Trạng thái trực tuyến trong chat với khách (theo cài đặt riêng tư của khách).
+    ConnectPresenceStaffController, ConnectPresenceCustomerController, ConnectPresenceInternalController,
     // Gộp tài khoản khách bằng SĐT vào tài khoản ERP.
     ConnectIdentityMergeController,
   ],
@@ -376,6 +379,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         access: TenantCoreAccess, staffLimits: ConnectLimits, links: ConnectErpLinks, platform: ConnectPlatformStore, auth: ConnectAuthService, accounts: ConnectAccountService,
         accountStore: ConnectAccountStore, databases: ConnectDatabases, otp: ConnectOtpService, customers: ConnectCustomerService,
       ) => new ConnectPartnerBridge(access, staffLimits, links, platform, auth, accounts, accountStore, databases, otp, customers),
+    },
+    /* ---- Trạng thái trực tuyến (realtime-api ghi vào Valkey, ở đây chỉ đọc) ---- */
+    {
+      provide: ConnectPresence,
+      inject: ['CONNECT_DATABASES', ConnectChat],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat) => new ConnectPresence(databases, chat, presenceSourceFromEnv()),
     },
     {
       provide: ConnectIdentityMerge,

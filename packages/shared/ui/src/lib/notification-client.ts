@@ -111,6 +111,8 @@ const NOTIFICATION_EVENTS = [
   'connect.customer.changed',
   // Cầu nối tài khoản ERP: sự kiện cuộc gọi phía khách của chính mình ở doanh nghiệp khác (tên bọc, màn cuộc gọi nội bộ không nghe).
   'connect.partner.call',
+  // ERP Connect: khách của mình vừa vào/rời mạng (theo cài đặt riêng tư của khách), khung chat khách và danh sách Khách hàng nghe qua `realtime-bus`.
+  'connect.presence.changed',
 ] as const;
 
 /**

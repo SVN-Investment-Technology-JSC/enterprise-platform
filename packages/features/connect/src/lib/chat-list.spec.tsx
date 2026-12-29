@@ -33,6 +33,9 @@ jest.mock('./staff-chat-thread', () => ({
   ),
 }));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
+// Trạng thái trực tuyến: giữ hàm thật (chọn người, chữ, chấm), chỉ thay nguồn dữ liệu.
+let mockPresence: ReadonlyMap<string, unknown[]> = new Map();
+jest.mock('./connect-presence', () => ({ ...jest.requireActual('./connect-presence'), useConnectPresence: () => mockPresence }));
 jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
@@ -356,7 +359,33 @@ describe('Connect trong danh sách chat nội bộ', () => {
     const render$ = CONNECT_CHAT_LIST_SOURCE.renderAvatar;
     expect(render$?.(toChatListItem(conv({ id: 'g1', kind: 'group', customer: null, avatarVersion: 2 }) as never, ME), 38)).not.toBeNull();
     expect(render$?.(toChatListItem(conv({ id: 'g1', kind: 'group', customer: null, avatarVersion: null }) as never, ME), 38)).toBeNull();
-    expect(render$?.(toChatListItem(conv() as never, ME), 38)).toBeNull();
+    // 1-1: ảnh người có chấm trực tuyến (khi máy chủ trả trạng thái), như chat nội bộ.
+    expect(render$?.(toChatListItem(conv() as never, ME), 38)).not.toBeNull();
+  });
+
+  it('đầu khung 1-1: khách cho hiện trạng thái thì "Đang trực tuyến" / "Hoạt động … trước" + chấm ở ảnh; không có trạng thái thì dòng cũ; khách bị khoá vẫn "Đã khoá"', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false, verification: 'verified' }) }));
+    mockPresence = new Map([['k1', [{ conversationId: 'k1', participantType: 'customer', participantId: 'cus-1', online: true, lastSeenAt: null }]]]);
+    const view = render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByText('Đang trực tuyến')).toBeTruthy();
+    expect(thread.querySelector('[data-presence="online"]')).not.toBeNull();
+    view.unmount();
+
+    mockPresence = new Map();
+    const plain = render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread2 = await screen.findByTestId('thread');
+    expect(await within(thread2).findByText('Khách hàng')).toBeTruthy();
+    expect(thread2.querySelector('[data-presence]')).toBeNull();
+    plain.unmount();
+
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false, status: 'blocked' }) }));
+    mockPresence = new Map([['k1', [{ conversationId: 'k1', participantType: 'customer', participantId: 'cus-1', online: true, lastSeenAt: null }]]]);
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread3 = await screen.findByTestId('thread');
+    expect(await within(thread3).findByText('Đã khoá')).toBeTruthy();
+    expect(within(thread3).queryByText('Đang trực tuyến')).toBeNull();
+    mockPresence = new Map();
   });
 
   it('khung rộng: cột thông tin nằm CẠNH khung chat (không lớp mờ); nhớ trạng thái mở qua đổi cuộc / tải lại như chat nội bộ', async () => {

@@ -45,7 +45,8 @@ import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
 import { readCookie } from './realtime-runtime';
 import { RealtimeMetrics } from './realtime-health';
 import { verifiedSocketGuest, verifiedSocketPrincipal } from './realtime-recovery-security';
-import { RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, partnerCallEnvelope, staffTypingEnvelope, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS, CONNECT_PARTNER_REFRESH_MS, CONNECT_PARTNER_SOCKETS_ROOM, type ConnectPartnerRoomRef } from './realtime-connect';
+import { RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, connectTenantOfSpace, partnerCallEnvelope, partnerPresenceKey, presenceEnvelope, staffTypingEnvelope, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS, CONNECT_PARTNER_REFRESH_MS, CONNECT_PARTNER_SOCKETS_ROOM, type ConnectPartnerRoomRef } from './realtime-connect';
+import { connectPresenceSpace } from '@enterprise-platform/contracts-realtime';
 import { guestAsPrincipal, MEETING_GUEST_TTL_MS, MeetingGuestTokens, type MeetingGuest } from './realtime-meeting-guests';
 
 export const REALTIME_SOCKET_PATH = '/realtime/socket.io';
@@ -213,6 +214,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @Optional() @Inject(RealtimeConnect) private readonly connect?: RealtimeConnect | null,
   ) {
     this.presence?.attach((tenantId, event) => this.emitRoomEvent(tenantRoom(tenantId), event));
+    // Khách ERP Connect vào/rời mạng: chỉ tới nhân viên api trả (người phụ trách, được giao, trong hội thoại 1-1 của khách), theo cài đặt riêng tư của khách.
+    this.connect?.presence?.attach((space, event) => this.announceCustomerPresence(space, event));
+  }
+
+  private async announceCustomerPresence(space: string, event: RealtimeEventEnvelope): Promise<void> {
+    const tenantId = connectTenantOfSpace(space);
+    const directory = this.connect?.directory;
+    if (!tenantId || !directory?.presenceRecipients) return;
+    const signal = event.data as { userId: string; online: boolean; lastSeenAt: string | null };
+    const staff = await directory.presenceRecipients(tenantId, signal.userId);
+    for (const staffUserId of staff) {
+      await this.emitRoomEvent(userRoom(tenantId, staffUserId), presenceEnvelope(tenantId, staffUserId, { participantType: 'customer', participantId: signal.userId, online: signal.online, lastSeenAt: signal.lastSeenAt }, event.occurredAt));
+    }
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -316,6 +330,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     timer.unref?.();
     this.customerSockets.set(client.id, timer);
     this.metrics.socketConnected();
+    // Trạng thái trực tuyến của khách: không gian riêng của doanh nghiệp (không vào danh sách trực tuyến của công ty). Phụ: lỗi không làm hỏng kết nối.
+    void connect.presence?.track(connectPresenceSpace(claims.tenantId), claims.accountId, client.id).catch(() => undefined);
     this.server.local.to(client.id).emit('session.ready', { sessionId: `customer:${claims.sessionId}`, tenantId: claims.tenantId, userId: claims.accountId, customer: true });
   }
 
@@ -335,6 +351,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (!next.has(name)) {
         await client.leave(name);
         await client.leave(connectPartnerCallRoom(room.tenantId, room.customerId));
+        void this.connect?.presence?.disconnected(partnerPresenceKey(client.id, room.tenantId)).catch(() => undefined);
       }
     }
     for (const name of next) await client.join(name);
@@ -343,6 +360,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     if (rooms.length > 0) await client.join(CONNECT_PARTNER_SOCKETS_ROOM);
     else if (previous.length > 0) await client.leave(CONNECT_PARTNER_SOCKETS_ROOM);
     client.data.partnerRooms = rooms;
+    // Nhân viên đang là khách ở doanh nghiệp khác: trực tuyến như khách đó ở doanh nghiệp đó (mỗi doanh nghiệp một khoá). Ghi SAU khi đã lưu danh sách phòng để lúc
+    // ngắt kết nối bỏ được đúng các khoá này.
+    const known = new Set(previous.map((room) => connectCustomerRoom(room.tenantId, room.customerId)));
+    for (const room of rooms) {
+      if (client.connected && !known.has(connectCustomerRoom(room.tenantId, room.customerId))) {
+        void this.connect?.presence?.track(connectPresenceSpace(room.tenantId), room.customerId, partnerPresenceKey(client.id, room.tenantId)).catch(() => undefined);
+      }
+    }
     if (!this.partnerTimers.has(client.id) && client.connected) {
       const timer = setInterval(() => void this.joinPartnerRooms(client, principal).catch(() => undefined), CONNECT_PARTNER_REFRESH_MS);
       timer.unref?.();
@@ -893,6 +918,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const principal = client.data?.principal as TenantUserPrincipal | undefined;
     if (client.data?.desktopCalls === true && principal) this.calls?.desktopLeft(principal.tenantId, principal.userId, this.callEmitter());
     void this.presence?.disconnected(client.id).catch(() => undefined);
+    // Khách ERP Connect, và socket nhân viên đang là khách ở doanh nghiệp khác: hết kết nối thì (sau thời gian chờ ngắn) thành ngoại tuyến.
+    void this.connect?.presence?.disconnected(client.id).catch(() => undefined);
+    for (const room of (client.data?.partnerRooms as readonly ConnectPartnerRoomRef[] | undefined) ?? []) {
+      void this.connect?.presence?.disconnected(partnerPresenceKey(client.id, room.tenantId)).catch(() => undefined);
+    }
     this.revalidator.unwatch(client);
     const partnerTimer = this.partnerTimers.get(client.id);
     if (partnerTimer !== undefined) clearInterval(partnerTimer);

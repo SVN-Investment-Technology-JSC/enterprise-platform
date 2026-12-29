@@ -60,6 +60,7 @@ import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
 import { connectBubbleReceipt } from './message-receipt';
+import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhịp báo "đang xem hội thoại" (máy chủ coi là đang xem trong 30 giây). */
@@ -111,6 +112,8 @@ export function typingText(names: readonly string[], unnamed = 0): string {
   const others = names.length - shown.length + unnamed;
   return `${shown.join(', ')}${others > 0 ? ` và ${others} người khác` : ''} đang nhập…`;
 }
+
+const NO_PRESENCE_IDS: readonly string[] = [];
 
 /** Nhân viên đang chat với khách: người gửi tin nhân viên gần nhất (khách chỉ thấy nhân viên đã nhắn). */
 export interface ThreadAgent {
@@ -499,6 +502,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       : agent && agent.name !== tenantName
         ? tenantName
         : 'Trò chuyện với doanh nghiệp';
+  // Nhân viên đang trao đổi trực tuyến / hoạt động lúc… (chỉ 1-1, chỉ đúng người đang hiện ở đầu khung).
+  const presenceMap = useConnectPresence('customer', !isGroup && backend.kind === 'customer' ? [conversation.id] : NO_PRESENCE_IDS);
+  const agentPresence = !isGroup && agent?.id ? presenceOf(presenceMap.get(conversation.id.toLowerCase())?.filter((item) => item.participantId.toLowerCase() === agent.id?.toLowerCase())) : null;
+  const presenceLine = presenceText(agentPresence);
+  const headerSubtitle = presenceLine ? (subtitle === 'Trò chuyện với doanh nghiệp' ? presenceLine : `${presenceLine} · ${subtitle}`) : subtitle;
 
   const run = useCallback(
     async (work: () => Promise<unknown>, reload = true) => {
@@ -869,12 +877,12 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       ) : null}
     </>
   );
-  const picture = <ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} />;
+  const picture = <PresenceBadge view={agentPresence}><ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} /></PresenceBadge>;
 
   return (
     <ChatThreadArea narrow={infoOpen && narrow}>
       <ChatThreadFrame label={`Hội thoại ${title}`} onDropFiles={(files) => composer.current?.addFiles(files)} dropDisabled={!canPost || Boolean(editing)}>
-        <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={subtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
+        <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={headerSubtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
         {searching ? <ThreadSearch search={search} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
         <PinnedBar
           pins={pins.map((pin) => ({ id: pin.message.id, senderId: pin.message.senderId, body: pin.message.body, hasAttachments: pin.message.attachments.length > 0, pinnedBy: pin.pinnedBy }))}

@@ -3,7 +3,7 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, UserAvatar, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
@@ -21,6 +21,7 @@ import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
 import { openCustomerChat, takeCustomerFocus } from './customer-chat-link';
 import { ConnectIcon } from './connect-icon';
+import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
 import { ConnectLogsDialog } from './moderation';
 import { PromotionComposerDialog } from './promotions';
 import { QuickInviteDialog } from './quick-invite';
@@ -548,7 +549,11 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const realName = detail ? connectRealName(detail, CUSTOMER_TAG) : null;
   const customer = detail?.customer ?? null;
   const group = detail?.kind === 'group';
-  const sub = !detail
+  // Trực tuyến / hoạt động lúc… của khách (chỉ 1-1, chỉ khi khách cho hiện: máy chủ không trả thì không hiện gì).
+  const presenceMap = useConnectPresence('staff', detail?.kind === 'direct' && customer && !customer.pending ? [id] : NO_IDS);
+  const presence = detail?.kind === 'direct' && customer && !customer.pending && customer.status !== 'blocked' ? presenceOf(presenceMap.get(id.toLowerCase()), customer.id) : null;
+  const presenceLine = presenceText(presence);
+  const sub = presenceLine ?? (!detail
     ? ''
     : group
       ? detail.dissolvedAt
@@ -560,7 +565,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
           ? 'Đã khoá'
           : customer?.verification === 'guest'
             ? 'Chưa xác minh SĐT'
-            : 'Khách hàng';
+            : 'Khách hàng');
   const canResend = Boolean(detail && caps && caps.portalOrigin && customerLinkActions(detail, caps, customer?.canShare ?? false).resend);
   const direct = detail?.kind === 'direct' && Boolean(customer);
   const state = detail && direct ? inboxState(detail) : undefined;
@@ -604,7 +609,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   );
   const nameNode = (
     <>
-      <Avatar seed={customer?.id ?? id} name={realName ?? title} src={groupSrc} size={34} />
+      <PresenceBadge view={presence}><Avatar seed={customer?.id ?? id} name={realName ?? title} src={groupSrc} size={34} /></PresenceBadge>
       <span className={ui.who}>
         <b title={realName ? `${title} (${realName})` : title}>{title}</b>
         <span>{sub}</span>
@@ -919,6 +924,23 @@ function GroupRowAvatar({ item, size }: { readonly item: ChatListItem; readonly 
   return <PeerAvatar seed={item.id} name={item.realTitle ?? item.title} src={src} size={size} />;
 }
 
-const renderRowAvatar = (item: ChatListItem, size: number): ReactNode => (item.kind === 'group' && item.avatarVersion && !parsePartnerItemId(item.id) ? <GroupRowAvatar item={item} size={size} /> : null);
+const NO_IDS: readonly string[] = [];
+
+/**
+ * Ảnh dòng 1-1 có chấm trực tuyến như chat nội bộ: hội thoại khách (nhân viên xem khách, theo cài đặt riêng tư của khách) và hội thoại mình là khách ở doanh nghiệp khác
+ * (xem nhân viên đang trao đổi). Máy chủ không trả trạng thái thì không có chấm.
+ */
+function DirectRowAvatar({ item, size }: { readonly item: ChatListItem; readonly size: number }) {
+  const partner = parsePartnerItemId(item.id);
+  const conversationId = partner?.conversationId ?? item.id;
+  const map = useConnectPresence(partner ? 'customer' : 'staff', [conversationId], partner?.tenantCode);
+  const view = presenceOf(map.get(conversationId.toLowerCase()));
+  return <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={size} presence={view ? (view.online ? 'online' : 'offline') : undefined} />;
+}
+
+const renderRowAvatar = (item: ChatListItem, size: number): ReactNode =>
+  item.kind === 'group'
+    ? (item.avatarVersion && !parsePartnerItemId(item.id) ? <GroupRowAvatar item={item} size={size} /> : null)
+    : <DirectRowAvatar item={item} size={size} />;
 
 export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };

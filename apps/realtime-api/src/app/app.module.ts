@@ -154,11 +154,14 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     {
       // Socket của KHÁCH ERP Connect (thẻ cx1, khoá riêng). Không có khoá hoặc INTERNAL_SERVICE_TOKEN thì null: tắt.
       provide: RealtimeConnect,
-      useFactory: () => {
+      inject: [REALTIME_REDIS_CLIENT],
+      useFactory: (redis: ReturnType<typeof createClient>) => {
         const tokens = CustomerTokens.fromEnv(process.env);
         const service = process.env.INTERNAL_SERVICE_TOKEN?.trim();
         if (!tokens || !service) return null;
-        return new RealtimeConnect(tokens, new HttpConnectDirectory(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service));
+        // Trạng thái trực tuyến của KHÁCH: cùng Valkey, không gian riêng `connect:<tenant>` (api đọc để trả cho nhân viên theo cài đặt riêng tư của khách).
+        const presence = new RealtimePresence(new RedisPresenceStore(redis), featureFlag(process.env.REALTIME_PRESENCE_ENABLED, true));
+        return new RealtimeConnect(tokens, new HttpConnectDirectory(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service), Date.now, presence);
       },
     },
     {

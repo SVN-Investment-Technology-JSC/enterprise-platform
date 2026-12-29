@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_PARTNER_CALL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectPartnerCallSignal, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_PARTNER_CALL_EVENT, CONNECT_PRESENCE_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectPartnerCallSignal, type ConnectPresenceSignal, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, ConnectMeetingAccess } from './realtime-call-ports';
+import type { RealtimePresence } from './realtime-presence';
 import { readCookie } from './realtime-runtime';
 
 /**
@@ -273,6 +274,21 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
     return value;
   }
 
+  /**
+   * Nhân viên nhận tín hiệu khi một KHÁCH vào/rời mạng (api trả theo hội thoại 1-1 của khách và cài đặt riêng tư "Hiện trạng thái trực tuyến"). Lỗi: rỗng (không ai nhận,
+   * giao diện vẫn hỏi lại định kỳ).
+   */
+  async presenceRecipients(tenantId: string, customerId: string): Promise<string[]> {
+    try {
+      const response = await this.fetcher(this.url(`presence-recipients/${encodeURIComponent(tenantId)}/${encodeURIComponent(customerId)}`), { headers: { 'x-service-token': this.serviceToken }, signal: AbortSignal.timeout(3_000) });
+      if (!response.ok) return [];
+      const body = (await response.json().catch(() => null)) as { staffUserIds?: unknown } | null;
+      return Array.isArray(body?.staffUserIds) ? body.staffUserIds.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 50).map((id) => id.toLowerCase()) : [];
+    } catch {
+      return [];
+    }
+  }
+
   async typingRecipients(claims: CustomerAccessClaims, conversationId: string): Promise<ConnectTypingRecipients | null> {
     const key = `${claims.tenantId}:${claims.accountId}:${conversationId}`;
     const cached = this.typingCache.get(key);
@@ -299,8 +315,12 @@ export class RealtimeConnect {
 
   constructor(
     readonly tokens: CustomerTokens,
-    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients' | 'partnerRooms'>>,
+    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients' | 'partnerRooms' | 'presenceRecipients'>>,
     private readonly now: () => number = Date.now,
+    /**
+     * Trạng thái trực tuyến của KHÁCH (không gian riêng `connect:<tenant>`, không bao giờ là danh sách trực tuyến của công ty; api đọc cùng Valkey). Vắng = không ghi.
+     */
+    readonly presence: RealtimePresence | null = null,
   ) {}
 
   /** Thẻ khách từ cookie `ep_connect` hoặc `auth.token` (Bearer cho app); thẻ nhân viên/danh tính không bao giờ được nhận ở đây. */
@@ -389,4 +409,18 @@ export function typingEnvelope(tenantId: string, customerId: string, conversatio
 export function staffTypingEnvelope(tenantId: string, conversationId: string, staffId: string | null, name: string): RealtimeEventEnvelope {
   const data: ConnectTypingSignal = { conversationId, actorType: 'staff', actorId: staffId, customerId: null, name: staffId ? name : '', typing: true };
   return { id: randomUUID(), event: CONNECT_TYPING_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffId ?? REALTIME_TENANT_BROADCAST_USER_ID, sequence: 1, occurredAt: new Date().toISOString(), data };
+}
+
+/** Khoá trạng thái trực tuyến của socket NHÂN VIÊN đang là khách ở doanh nghiệp `tenantId` (một socket có thể là khách ở nhiều doanh nghiệp). */
+export const partnerPresenceKey = (socketId: string, tenantId: string): string => `${socketId}|partner:${tenantId}`;
+
+/** Không gian `connect:<tenant>` → id doanh nghiệp; không gian khác (của công ty) → null. */
+export function connectTenantOfSpace(space: string): string | null {
+  const match = /^connect:([0-9a-f-]{36})$/i.exec(space);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Tín hiệu "khách vào/rời mạng" tới MỘT nhân viên (phòng cá nhân). Chỉ mã khách và thời điểm, không tên hay nội dung. */
+export function presenceEnvelope(tenantId: string, staffUserId: string, signal: ConnectPresenceSignal, occurredAt: string): RealtimeEventEnvelope {
+  return { id: randomUUID(), event: CONNECT_PRESENCE_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffUserId, sequence: 1, occurredAt, data: signal };
 }

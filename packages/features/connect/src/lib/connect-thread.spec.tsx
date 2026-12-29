@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread, currentAgent, dayLabel, mentionablePeople, typingText } from './connect-thread';
+import { resetConnectPresenceForTest } from './connect-presence';
 
 /** `typing('cus-2')`: khách cus-2 gõ; `typing({ actorType: 'staff', ... })`: `data` của bao thư `connect.typing` (`ConnectTypingSignal`) như máy chủ gửi. */
 const mockRealtime: { signal: () => void; typing: (signal: string | Record<string, unknown>) => void } = { signal: () => undefined, typing: () => undefined };
@@ -109,6 +110,29 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     expect(screen.getAllByText('Công ty A').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Gọi video' }));
     expect(onCall).toHaveBeenCalledWith('video', 'Nhân viên An');
+  });
+
+  it('đầu khung: nhân viên ĐANG HIỆN trực tuyến thì "Đang trực tuyến · <doanh nghiệp>" + chấm xanh; chỉ nhân viên khác trực tuyến thì không hiện', async () => {
+    const original = globalThis.fetch;
+    let items: unknown[] = [{ conversationId: 'c1', participantType: 'staff', participantId: 'staff-1', online: true, lastSeenAt: null }];
+    const fetchMock = jest.fn(async (url: string) => ({ ok: true, status: 200, json: async () => ({ items: url.includes('/chat/presence') ? items : [] }) }));
+    globalThis.fetch = fetchMock as never;
+    try {
+      const first = view(backend());
+      expect(await screen.findByText('Đang trực tuyến · Công ty A')).toBeTruthy();
+      expect(document.querySelector('[data-presence="online"]')).not.toBeNull();
+      expect(fetchMock.mock.calls.some(([url]) => url.startsWith('/api/connect/v1/chat/presence?conversationIds=c1'))).toBe(true);
+      first.unmount();
+      act(() => resetConnectPresenceForTest());
+      items = [{ conversationId: 'c1', participantType: 'staff', participantId: 'staff-9', online: true, lastSeenAt: null }];
+      view(backend());
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes('/chat/presence')).length).toBe(2));
+      expect(screen.queryByText(/Đang trực tuyến/)).toBeNull();
+      expect(document.querySelector('[data-presence]')).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+      act(() => resetConnectPresenceForTest());
+    }
   });
 
   it('gửi tin từ ô soạn đi đúng backend khách; thả cảm xúc nhanh gọi react', async () => {
