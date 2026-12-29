@@ -217,6 +217,31 @@ describe('Gọi với khách ngang bằng gọi nội bộ (dùng chung code)', 
     expect(t.api.end).not.toHaveBeenCalled();
   });
 
+  it('chọn thiết bị như nội bộ: đổi ngay trong phòng, nhớ trên máy, cuộc sau vào phòng bằng thiết bị đã chọn; "mặc định" thì không gọi phòng', async () => {
+    window.localStorage.clear();
+    const s = setup();
+    await answer(s, [ME_VIEW, staffView({ audioHeard: true })]);
+    await s.controller.switchDevice('audioinput', 'mic-2');
+    expect(s.room.switchDevice).toHaveBeenCalledWith('audioinput', 'mic-2');
+    expect(s.controller.getSnapshot().deviceIds).toEqual({ micId: 'mic-2' });
+    (s.room.switchDevice as jest.Mock).mockClear();
+    await s.controller.switchDevice('audiooutput', '');
+    expect(s.room.switchDevice).not.toHaveBeenCalled();
+    await s.controller.hangup();
+
+    const t = setup();
+    t.controller.onIncoming({ call: call({ callId: 'call-2' }), ringTimeoutMs: 45_000, ringOn: 'all' });
+    expect(t.controller.getSnapshot().deviceIds).toEqual({ micId: 'mic-2' });
+    t.api.accept.mockResolvedValueOnce({ ok: true, call: call({ callId: 'call-2', status: 'active', answeredAt: '2026-12-18T01:00:05.000Z', participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }] }), token: TOKEN });
+    await t.controller.accept();
+    expect(t.room.connect).toHaveBeenCalledWith('wss://lk', 't', { micOn: true, cameraOn: false, micId: 'mic-2' }, { watchAudio: true });
+    // Đổi micro bị lỗi: báo, không ném.
+    (t.room.switchDevice as jest.Mock).mockRejectedValueOnce(new Error('busy'));
+    await t.controller.switchDevice('audioinput', 'mic-3');
+    expect(t.controller.getSnapshot().error).toBe('Không đổi được micro.');
+    window.localStorage.clear();
+  });
+
   it('socket nối lại giữa cuộc (resync): nhịp tim ngay, áp trạng thái đã lỡ (bên kia đã cúp → màn kết thúc)', async () => {
     const s = setup();
     await answer(s, [ME_VIEW, staffView({ audioHeard: true })]);

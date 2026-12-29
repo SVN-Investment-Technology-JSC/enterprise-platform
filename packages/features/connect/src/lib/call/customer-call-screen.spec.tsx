@@ -128,5 +128,11 @@ describe('Màn cuộc gọi của khách theo mẫu màn 13', () => {
     await waitFor(() => expect(sheet.isConnected).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: /Tắt tiếng/ }));
     expect(await screen.findByRole('button', { name: /Bật tiếng/ })).toBeTruthy();
+    // Menu Thiết bị dùng chung với cuộc gọi nội bộ: mở được, bấm ra ngoài thì đóng.
+    fireEvent.click(screen.getByRole('button', { name: 'Thiết bị' }));
+    expect(await screen.findByRole('dialog', { name: 'Thiết bị' })).toBeTruthy();
+    expect(screen.getByText('Micro')).toBeTruthy();
+    fireEvent.pointerDown(screen.getByText('Chị Lan – ABC Logistics'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Thiết bị' })).toBeNull());
   });
 });

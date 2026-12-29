@@ -21,7 +21,8 @@ import {
   type JoinOutcome,
 } from '@enterprise-platform/feature-chat/call-join';
 import { PeerAudioTracker, localMicMark, samePeerAudio, type PeerAudio } from '@enterprise-platform/feature-chat/call-peer-audio';
-import type { CallConnection, CallParticipantView, CallQuality, CallRoom, CallRoomHandlers, CallRoomLeaveReason, JoinMedia } from '@enterprise-platform/feature-chat/call-room';
+import { NO_DEVICES, listDevices, readDevicePrefs, writeDevicePrefs, type DeviceLists } from '@enterprise-platform/feature-chat/call-media';
+import type { CallConnection, CallDeviceKind, CallParticipantView, CallQuality, CallRoom, CallRoomHandlers, CallRoomLeaveReason, JoinMedia } from '@enterprise-platform/feature-chat/call-room';
 import type { CallTelemetry } from '@enterprise-platform/feature-chat/call-telemetry';
 import type { CustomerCallApi } from './customer-call-api';
 
@@ -66,6 +67,10 @@ export interface CustomerCallSnapshot {
   readonly talkStartedAt: number | null;
   /** Lần thử nối phòng hiện tại (1, 2, 3...) khi đang vào phòng; 0 khi không nối. */
   readonly joinAttempt: number;
+  /** Thiết bị của máy (micro, camera, loa) để chọn, như cuộc gọi nội bộ. */
+  readonly devices: DeviceLists;
+  /** Thiết bị đang chọn (nhớ trên máy, dùng chung chỗ nhớ với cuộc gọi nội bộ); vắng = mặc định của hệ thống. */
+  readonly deviceIds: { readonly micId?: string; readonly cameraId?: string; readonly speakerId?: string };
   /** Câu ở màn kết thúc ("Đã kết thúc · 03:12", "Không trả lời"...). */
   readonly endedText: string | null;
   readonly error: string | null;
@@ -81,6 +86,8 @@ export interface CustomerCallDeps {
   readonly setTimer?: (fn: () => void, ms: number) => () => void;
   /** Đo đạc phía máy khách (như cuộc gọi nội bộ); vắng thì không đo. */
   readonly telemetry?: CallTelemetry;
+  /** Liệt kê thiết bị (thử nghiệm thay được); vắng thì hỏi trình duyệt. */
+  readonly listDevices?: () => Promise<DeviceLists>;
 }
 
 const IDLE: CustomerCallSnapshot = {
@@ -100,6 +107,8 @@ const IDLE: CustomerCallSnapshot = {
   peerAudio: null,
   talkStartedAt: null,
   joinAttempt: 0,
+  devices: NO_DEVICES,
+  deviceIds: {},
   endedText: null,
   error: null,
 };
@@ -188,6 +197,21 @@ export function customerEndedText(call: CallState, me: string, now: number): str
   return outgoing ? 'Không trả lời' : 'Cuộc gọi nhỡ';
 }
 
+/** Thiết bị đã nhớ trên máy (cùng chỗ nhớ với cuộc gọi nội bộ). */
+function savedDeviceIds(): CustomerCallSnapshot['deviceIds'] {
+  if (typeof window === 'undefined') return {};
+  try {
+    return pickIds(readDevicePrefs());
+  } catch {
+    return {};
+  }
+}
+
+/** Chỉ các mã thiết bị có giá trị (để `JoinMedia` không mang khoá rỗng). */
+function pickIds(ids: { readonly micId?: string; readonly cameraId?: string; readonly speakerId?: string }): { micId?: string; cameraId?: string; speakerId?: string } {
+  return { ...(ids.micId ? { micId: ids.micId } : {}), ...(ids.cameraId ? { cameraId: ids.cameraId } : {}), ...(ids.speakerId ? { speakerId: ids.speakerId } : {}) };
+}
+
 const statusOf = (call: CallState, userId: string | undefined) => (userId ? call.participants.find((p) => p.userId === userId)?.status : undefined);
 
 export class CustomerCallController {
@@ -252,7 +276,34 @@ export class CustomerCallController {
   }
 
   private fresh(): CustomerCallSnapshot {
-    return { ...IDLE, micOn: this.defaults.micOn, speakerOn: this.defaults.speakerOn };
+    return { ...IDLE, micOn: this.defaults.micOn, speakerOn: this.defaults.speakerOn, devices: this.snapshotValue.devices, deviceIds: savedDeviceIds() };
+  }
+
+  /* ------------------------------------------------------------------ thiết bị (dùng chung chỗ nhớ và menu với cuộc gọi nội bộ) */
+
+  /** Hỏi lại danh sách thiết bị (vào cuộc gọi, mở menu Thiết bị, cắm/rút tai nghe). */
+  async refreshDevices(): Promise<void> {
+    const devices = await (this.deps.listDevices ?? listDevices)().catch(() => NO_DEVICES);
+    this.set({ devices });
+  }
+
+  /** Chọn micro / camera / loa: nhớ trên máy và đổi ngay trong phòng đang gọi. `deviceId` rỗng = mặc định của hệ thống. */
+  async switchDevice(kind: CallDeviceKind, deviceId: string): Promise<void> {
+    const key = kind === 'audioinput' ? 'micId' : kind === 'videoinput' ? 'cameraId' : 'speakerId';
+    const deviceIds = { ...this.snapshotValue.deviceIds, [key]: deviceId || undefined };
+    this.set({ deviceIds });
+    try {
+      writeDevicePrefs({ ...readDevicePrefs(), [key]: deviceId || undefined });
+    } catch {
+      // Không nhớ được: vẫn đổi trong cuộc này.
+    }
+    this.joinMedia = { ...this.joinMedia, ...pickIds(deviceIds) };
+    if (!this.room || !deviceId) return;
+    try {
+      await this.room.switchDevice(kind, deviceId);
+    } catch {
+      this.set({ error: kind === 'videoinput' ? 'Không đổi được camera.' : kind === 'audioinput' ? 'Không đổi được micro.' : 'Không đổi được loa.' });
+    }
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -571,7 +622,8 @@ export class CustomerCallController {
   private async joinRoom(call: CallState, token: CallTokenResponse, media: CallMedia): Promise<void> {
     this.leaveRoom();
     this.resetMedia();
-    this.joinMedia = { micOn: this.snapshotValue.micOn, cameraOn: media === 'video' && this.snapshotValue.cameraOn };
+    this.joinMedia = { micOn: this.snapshotValue.micOn, cameraOn: media === 'video' && this.snapshotValue.cameraOn, ...pickIds(this.snapshotValue.deviceIds) };
+    void this.refreshDevices();
     const outcome = await this.connectRoom(call, token, JOIN_ATTEMPT_TIMEOUTS_MS.length);
     this.set({ joinAttempt: 0 });
     if (outcome.result === 'stale') return;

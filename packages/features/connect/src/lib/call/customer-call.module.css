@@ -42,7 +42,9 @@
 @media (prefers-reduced-motion: reduce) { .waitDots span { animation: none; opacity: 0.7; } }
 .quality { margin: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--k-muted); font-size: 12px; }
 .qualityWeak { color: #fcd34d; }
-.controls { display: flex; justify-content: space-around; width: 100%; max-width: 380px; margin-top: auto; padding-top: 24px; }
+.controls { display: flex; flex-wrap: wrap; justify-content: space-around; row-gap: 12px; width: 100%; max-width: 420px; margin-top: auto; padding-top: 24px; }
+/* Menu Thiết bị (dùng chung với cuộc gọi nội bộ): cố định giữa đáy màn, không tràn ngang ở khung hẹp. */
+div.deviceMenu { position: fixed; left: 12px; right: 12px; bottom: 150px; width: auto; max-width: 360px; margin: 0 auto; transform: none; }
 .answerRow { display: flex; justify-content: center; gap: clamp(36px, 12vw, 72px); margin-top: auto; padding-top: 24px; }
 .control { display: grid; justify-items: center; gap: 6px; min-width: 64px; padding: 4px; border: 0; background: none; color: var(--k-text); font: inherit; font-size: 12px; cursor: pointer; }
 .control:disabled { opacity: 0.5; cursor: not-allowed; }

@@ -1,6 +1,6 @@
 'use client';
 
-import { authFetch, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { authFetch, toast } from '@enterprise-platform/shared-ui';
 import {
   Circle,
   Crown,
@@ -39,7 +39,7 @@ import styles from './call.module.scss';
 import { ChatPanel } from './call-chat';
 import { ParticipantTile } from './call-tile';
 import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
-import { canChooseSpeaker, deviceLabel } from './call-media';
+import { DeviceMenuButton } from './call-device-menu';
 import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from './call-peer-audio';
 
 type Panel = 'people' | 'chat' | null;
@@ -175,28 +175,6 @@ function RecordButton({ snapshot, controller, compact = false }: { snapshot: Cal
 }
 
 const columnsFor = (count: number) => (count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4);
-
-function DeviceMenu({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
-  const { devices, prefs } = snapshot;
-  const withDefault = (items: readonly MediaDeviceInfo[], kind: 'mic' | 'camera' | 'speaker') => [
-    { value: '', label: 'Mặc định của hệ thống' },
-    ...items.map((device, index) => ({ value: device.deviceId, label: deviceLabel(device, index, kind) })),
-  ];
-  return (
-    <div className={styles.menu} role="dialog" aria-label="Thiết bị">
-      <label>Micro</label>
-      <SearchableSelect options={withDefault(devices.mics, 'mic')} value={prefs.micId ?? ''} onChange={(id) => void controller.switchDevice('audioinput', id)} searchInDropdown hideDropdownSearch height={34} />
-      <label>Camera</label>
-      <SearchableSelect options={withDefault(devices.cameras, 'camera')} value={prefs.cameraId ?? ''} onChange={(id) => void controller.switchDevice('videoinput', id)} searchInDropdown hideDropdownSearch height={34} />
-      {canChooseSpeaker() ? (
-        <>
-          <label>Loa</label>
-          <SearchableSelect options={withDefault(devices.speakers, 'speaker')} value={prefs.speakerId ?? ''} onChange={(id) => void controller.switchDevice('audiooutput', id)} searchInDropdown hideDropdownSearch height={34} />
-        </>
-      ) : null}
-    </div>
-  );
-}
 
 function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; controller: CallController; onAdd: () => void }) {
   const call = snapshot.call;
@@ -366,7 +344,6 @@ export function useFullscreen(): { supported: boolean; active: boolean; toggle: 
 /** `standalone`: chạy trong cửa sổ cuộc gọi riêng (không thu nhỏ; đóng cửa sổ là rời cuộc gọi, trình duyệt hỏi xác nhận). */
 export function CallWindow({ snapshot, controller, standalone = false }: { snapshot: CallSnapshot; controller: CallController; standalone?: boolean }) {
   const [panel, setPanel] = useState<Panel>(null);
-  const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const fullscreen = useFullscreen();
@@ -575,12 +552,16 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
             <UserPlus aria-hidden="true" />
           </button>
         ) : null}
-        <div style={{ position: 'relative' }}>
-          <button type="button" className={`${styles.ctl} ${menu ? styles.ctlOn : ''}`} aria-haspopup="dialog" aria-expanded={menu} aria-label="Thiết bị" title="Chọn micro, camera và loa" onClick={() => setMenu((open) => !open)}>
-            <Settings aria-hidden="true" />
-          </button>
-          {menu ? <DeviceMenu snapshot={snapshot} controller={controller} /> : null}
-        </div>
+        <DeviceMenuButton
+          buttonClassName={styles.ctl}
+          openClassName={styles.ctlOn}
+          devices={snapshot.devices}
+          selected={snapshot.prefs}
+          onChoose={(kind, id) => void controller.switchDevice(kind, id)}
+          onOpen={() => void controller.refreshDevices()}
+        >
+          <Settings aria-hidden="true" />
+        </DeviceMenuButton>
         <button type="button" className={`${styles.ctl} ${styles.ctlLeave}`} aria-label={meeting ? 'Rời cuộc họp' : 'Rời cuộc gọi'} title={meeting ? 'Rời cuộc họp (cuộc họp vẫn tiếp tục với người còn lại)' : 'Rời cuộc gọi'} onClick={() => void controller.hangup()}>
           <PhoneOff aria-hidden="true" /> Rời
         </button>

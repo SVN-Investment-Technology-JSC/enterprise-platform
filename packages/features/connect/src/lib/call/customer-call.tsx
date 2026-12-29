@@ -4,9 +4,10 @@ import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallStat
 import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@enterprise-platform/feature-chat/call-room';
 import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from '@enterprise-platform/feature-chat/call-peer-audio';
 import { createCallTelemetry, type CallTelemetry } from '@enterprise-platform/feature-chat/call-telemetry';
+import { DeviceMenuButton } from '@enterprise-platform/feature-chat/call-device-menu';
 import { getDesktopHost } from '@enterprise-platform/shared-ui';
 import type { ConnectCallCandidate, ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
-import { Check, Mic, MicOff, Phone, PhoneOff, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
+import { Check, Mic, MicOff, Phone, PhoneOff, Settings, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { customerCallApi, type CustomerCallApi } from './customer-call-api';
@@ -535,6 +536,19 @@ export function CustomerCallScreen() {
               <span className={`${styles.icon} ${s.cameraOn ? styles.iconOn : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
               Video
             </button>
+            <DeviceMenuButton
+              buttonClassName={styles.control}
+              menuClassName={styles.deviceMenu}
+              devices={s.devices}
+              selected={s.deviceIds}
+              onChoose={(kind, id) => void controller.switchDevice(kind, id)}
+              onOpen={() => void controller.refreshDevices()}
+            >
+              <span className={styles.icon}>
+                <Settings aria-hidden="true" />
+              </span>
+              Thiết bị
+            </DeviceMenuButton>
             {canAdd && controller.canAdd ? (
               <button type="button" className={styles.control} onClick={openAdd}>
                 <span className={styles.icon}>
