@@ -19,6 +19,21 @@
       "import": "./src/lib/call/call-room.ts",
       "default": "./src/lib/call/call-room.ts"
     },
+    "./call-join": {
+      "types": "./src/lib/call/call-join.ts",
+      "import": "./src/lib/call/call-join.ts",
+      "default": "./src/lib/call/call-join.ts"
+    },
+    "./call-peer-audio": {
+      "types": "./src/lib/call/call-peer-audio.ts",
+      "import": "./src/lib/call/call-peer-audio.ts",
+      "default": "./src/lib/call/call-peer-audio.ts"
+    },
+    "./call-telemetry": {
+      "types": "./src/lib/call/call-telemetry.ts",
+      "import": "./src/lib/call/call-telemetry.ts",
+      "default": "./src/lib/call/call-telemetry.ts"
+    },
     "./stick-to-bottom": {
       "types": "./src/lib/stick-to-bottom.ts",
       "import": "./src/lib/stick-to-bottom.ts",

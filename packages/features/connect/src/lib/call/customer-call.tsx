@@ -2,6 +2,9 @@
 
 import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@enterprise-platform/feature-chat/call-room';
+import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from '@enterprise-platform/feature-chat/call-peer-audio';
+import { createCallTelemetry, type CallTelemetry } from '@enterprise-platform/feature-chat/call-telemetry';
+import { getDesktopHost } from '@enterprise-platform/shared-ui';
 import type { ConnectCallCandidate, ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
 import { Check, Mic, MicOff, Phone, PhoneOff, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -40,6 +43,25 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  */
 export type CustomerCallEvents = (handlers: { readonly incoming: (incoming: CallIncoming) => void; readonly state: (call: CallState) => void }) => () => void;
 
+/** Đo đạc như cuộc gọi nội bộ (`POST .../calls/:id/events` của đúng cổng: khách, cá nhân, cầu nối); cổng không có `events` thì không đo. */
+function customerTelemetry(api: CustomerCallApi): { telemetry?: CallTelemetry } {
+  const send = api.events?.bind(api);
+  if (!send) return {};
+  let inAssistant = false;
+  try {
+    inAssistant = Boolean(getDesktopHost());
+  } catch {
+    inAssistant = false;
+  }
+  return {
+    telemetry: createCallTelemetry({
+      send,
+      platform: inAssistant ? 'desktop' : 'web',
+      ...(process.env.NEXT_PUBLIC_BUILD_ID ? { appVersion: `web-${process.env.NEXT_PUBLIC_BUILD_ID}` } : {}),
+    }),
+  };
+}
+
 export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true, events }: {
   readonly me?: string;
   readonly children?: ReactNode;
@@ -48,7 +70,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
   readonly registerSlot?: boolean;
   readonly events?: CustomerCallEvents;
 }) {
-  const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
+  const controller = useMemo(
+    () => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit, ...customerTelemetry(api) }),
+    [me, api],
+  );
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [enabled, setEnabled] = useState(false);
   // Hỏi máy chủ có bật gọi không. Chưa vào doanh nghiệp nào (401) hay doanh nghiệp tắt gọi thì hỏi lại mỗi 30 giây khi trang hiện (khách vừa vào / đổi doanh nghiệp).
@@ -122,14 +147,20 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
           const info = raw as { userId?: unknown; customer?: unknown } | null;
           if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
         });
-        socket.on('connect', () => void controller.pickup());
+        socket.on('connect', () => {
+          void controller.pickup();
+          // Nối lại giữa cuộc gọi: lấy ngay trạng thái đã lỡ (như cuộc gọi nội bộ).
+          void controller.resync();
+        });
       } catch {
         socket = undefined;
       }
     }
     void controller.pickup();
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void controller.pickup();
+      if (document.visibilityState !== 'visible') return;
+      void controller.pickup();
+      void controller.resync();
     };
     const onLeave = () => controller.onUnload();
     document.addEventListener('visibilitychange', onVisible);
@@ -363,7 +394,10 @@ export function CustomerCallScreen() {
   const phase = snapshot?.phase ?? 'idle';
   useTone(phase === 'incoming' ? 'ring' : phase === 'outgoing' ? 'back' : null);
   useSpeaker(snapshot?.speakerOn ?? true, phase, snapshot?.remote);
-  const clock = useClock(phase === 'active' ? (snapshot?.answeredAt ?? null) : null);
+  // Cuộc 1-1: đồng hồ chỉ chạy khi THẬT SỰ có tiếng (dùng chung luật với cuộc gọi nội bộ); cuộc nhóm: từ lúc nhận máy như cũ.
+  const line = snapshot?.peerAudio ? peerAudioLine(snapshot.peerAudio, (id) => callPersonName(snapshot.call, id, snapshot.remote?.name || 'người bên kia')) : null;
+  const clockFrom = phase !== 'active' ? null : snapshot?.peerAudio ? (line?.clockFrom ?? null) : (snapshot?.answeredAt ?? null);
+  const clock = useClock(clockFrom);
   const network = useNetworkType();
   const [adding, setAdding] = useState<ConnectCallCandidates | null>(null);
   const [canAdd, setCanAdd] = useState(false);
@@ -401,8 +435,13 @@ export function CustomerCallScreen() {
         : phase === 'connecting'
           ? 'Đang kết nối…'
           : phase === 'active'
-            ? s.connection === 'reconnecting' ? 'Đang kết nối lại…' : `Đang gọi… ${clock}`
+            ? s.connection === 'reconnecting'
+              ? 'Đang kết nối lại…'
+              : clockFrom !== null
+                ? `Đang gọi… ${clock}`
+                : (line?.text ?? 'Đang kết nối…')
             : (s.endedText ?? 'Đã kết thúc');
+  const waitingDots = status === PEER_AUDIO_WAITING_TEXT;
   const quality = callQualityText([s.local, ...s.remotes], network);
   const remoteVideo = s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined;
   const localVideo = s.cameraOn ? s.local?.cameraTrack : undefined;
@@ -431,7 +470,25 @@ export function CustomerCallScreen() {
       </div>
       <div className={styles.top}>
         <h3 className={styles.name}>{title}</h3>
-        <p className={styles.status} aria-live="polite">{status}</p>
+        <p className={styles.status} aria-live="polite">
+          {waitingDots ? (
+            <>
+              {status.replace(/…$/, '')}
+              <span className={styles.waitDots} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </>
+          ) : (
+            status
+          )}
+        </p>
+        {phase === 'active' && line?.note && s.connection !== 'reconnecting' ? (
+          <p className={styles.statusNote} role="status">
+            {line.note}
+          </p>
+        ) : null}
         {phase !== 'incoming' && phase !== 'ended' ? (
           <p className={`${styles.quality} ${weak ? styles.qualityWeak : ''}`}>
             {weak ? <Wifi size={13} aria-hidden="true" /> : null}

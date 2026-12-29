@@ -33,6 +33,13 @@
 .top { display: grid; gap: 4px; margin-top: 16px; max-width: 34rem; }
 .name { margin: 0; font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
 .status { margin: 0; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.statusNote { margin: 0; max-width: 100%; overflow: hidden; color: #fcd34d; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.waitDots { display: inline-flex; gap: 3px; margin-left: 3px; vertical-align: middle; }
+.waitDots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: waitDot 1.2s ease-in-out infinite; }
+.waitDots span:nth-child(2) { animation-delay: 0.2s; }
+.waitDots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes waitDot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .waitDots span { animation: none; opacity: 0.7; } }
 .quality { margin: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--k-muted); font-size: 12px; }
 .qualityWeak { color: #fcd34d; }
 .controls { display: flex; justify-content: space-around; width: 100%; max-width: 380px; margin-top: auto; padding-top: 24px; }

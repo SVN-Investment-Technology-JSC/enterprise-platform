@@ -42,6 +42,18 @@ import { CALL_ANSWER_POLL_MS, callAnsweredByMedia, callAwaitingAnswer, callState
 import type { CallTelemetry } from './call-telemetry';
 import { PeerAudioTracker, localMicMark, samePeerAudio, type PeerAudio } from './call-peer-audio';
 import {
+  ANSWERED_ELSEWHERE_TEXT,
+  CONNECT_GIVEUP_MS,
+  JOIN_ATTEMPT_TIMEOUTS_MS,
+  REJOIN_DELAYS_MS,
+  REJOIN_WINDOW_MS,
+  isPairCall,
+  joinCallRoom,
+  remoteTalkStart,
+  sleepUntilOnline,
+  type JoinOutcome,
+} from './call-join';
+import {
   RECORDING_IDLE,
   nextRecordingState,
   nextSaveStep,
@@ -233,62 +245,7 @@ const MIN_PICKUP_RING_MS = 2_000;
 const HANDLED_MEMORY_MS = 60_000;
 const CONNECT_RETRY_MS = 400;
 const CONNECT_RETRIES = 30;
-/**
- * Nối phòng LiveKit: thử tối đa chừng này lần, mỗi lần chờ tối đa thời gian tương ứng (thẻ mới từ lần 2), nghỉ ngắn giữa các lần. Lần nối đầu hỏng (vd. sự cố
- * 4ce70054: hỏng rồi 18 giây sau mới nối được) thì thử lại ngay, không bỏ cuộc gọi.
- */
-export const JOIN_ATTEMPT_TIMEOUTS_MS = [10_000, 12_000, 15_000] as const;
-const JOIN_RETRY_BACKOFF_MS = [0, 500, 1_500] as const;
-/** Mất phòng giữa cuộc (mất mạng, đổi mạng): cố vào lại trong chừng này, không cúp sớm (máy chủ cũng chờ 30 giây khi socket rớt). */
-export const REJOIN_WINDOW_MS = 45_000;
-const REJOIN_DELAYS_MS = [1_000, 2_000, 3_000, 5_000, 8_000, 10_000] as const;
-/** Người kia đã vào phòng nhưng KHÔNG phát micro (micro hỏng / bị chặn): sau chừng này vẫn coi là đã kết nối (họ nghe được mình). */
-const NO_MIC_GRACE_MS = 3_000;
-/** Cuộc 1-1 đã nhận máy mà chừng này vẫn chưa có tiếng: báo "Không kết nối được" (kèm Gọi lại) thay vì để im lặng mãi. */
-export const CONNECT_GIVEUP_MS = 30_000;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Chờ `ms`, hoặc sớm hơn nếu trình duyệt báo có mạng lại (`online`). */
-function sleepUntilOnline(ms: number): Promise<void> {
-  if (typeof window === 'undefined') return sleep(ms);
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      window.removeEventListener('online', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    window.addEventListener('online', done);
-  });
-}
-
-function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
-const errorText = (error: unknown) => String((error as { message?: unknown } | null)?.message ?? error ?? '').slice(0, 120);
-
-/** Máy chủ nói cuộc gọi này đang ở thiết bị khác của chính mình (`answered_elsewhere`, HTTP 409): thôi, không vào phòng, KHÔNG gửi `end`. */
-const ANSWERED_ELSEWHERE_TEXT = 'Bạn đã nhận cuộc gọi này ở một thiết bị khác.';
-function answeredElsewhere(error: unknown): boolean {
-  const detail = error as { status?: unknown; code?: unknown } | null;
-  return detail?.code === 'answered_elsewhere' || detail?.status === 409;
-}
+export { CONNECT_GIVEUP_MS, JOIN_ATTEMPT_TIMEOUTS_MS, REJOIN_WINDOW_MS } from './call-join';
 
 export class CallController {
   private snapshotValue: CallSnapshot;
@@ -690,62 +647,27 @@ export class CallController {
    * Nối phòng LiveKit, tối đa `attempts` lần: lần đầu dùng thẻ có sẵn (nhận máy bằng REST trả kèm thẻ), các lần sau xin thẻ mới; mỗi lần chờ tối đa
    * {@link JOIN_ATTEMPT_TIMEOUTS_MS}. Ghi mốc đo đạc từng lần. `stale`: cuộc gọi đã thôi trong lúc nối (máy chủ kết thúc, người dùng cúp).
    */
-  private async connectRoom(
-    call: CallState,
-    media: JoinMedia,
-    ready: CallTokenResponse | undefined,
-    attempts: number,
-    quiet = false,
-  ): Promise<
-    { readonly result: 'connected' } | { readonly result: 'stale' } | { readonly result: 'elsewhere' } | { readonly result: 'failed'; readonly message: string }
-  > {
-    let token = ready;
-    let reason = '';
-    let message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
-    for (let attempt = 1; attempt <= attempts; attempt += 1) {
-      if (this.stale(call)) return { result: 'stale' };
-      if (this.snapshotValue.phase === 'joining') this.set({ joinAttempt: attempt });
-      if (attempt > 1) {
-        this.mark(call.callId, 'connect_retry', `${attempt}/${attempts} ${reason}`.trim());
-        const backoff = JOIN_RETRY_BACKOFF_MS[Math.min(attempt - 1, JOIN_RETRY_BACKOFF_MS.length - 1)] ?? 0;
-        if (backoff > 0) await sleep(backoff);
-        if (this.stale(call)) return { result: 'stale' };
-      }
-      if (!token || attempt > 1) {
-        try {
-          token = await this.deps.api.token(call.callId);
-        } catch (error) {
-          // Cuộc gọi đang ở thiết bị khác của mình: thử lại vô ích, và vào phòng sẽ đá thiết bị kia ra.
-          if (answeredElsewhere(error)) return { result: 'elsewhere' };
-          reason = `token:${errorText(error)}`;
-          message = (error as Error)?.message || 'Không vào được phòng cuộc gọi.';
-          token = undefined;
-          continue;
-        }
-      }
-      if (this.stale(call)) return { result: 'stale' };
-      this.mark(call.callId, 'token_ok');
-      const room = this.createBoundRoom();
-      this.mark(call.callId, 'room_connecting', attempt > 1 ? `lần ${attempt}` : undefined);
-      const timeout = JOIN_ATTEMPT_TIMEOUTS_MS[Math.min(attempt - 1, JOIN_ATTEMPT_TIMEOUTS_MS.length - 1)] ?? JOIN_ATTEMPT_TIMEOUTS_MS[0];
-      try {
-        await withTimeout(room.connect(token.url, token.token, media, { watchAudio: this.oneToOne(call) }), timeout, `quá ${Math.round(timeout / 1000)} giây`);
-      } catch (error) {
-        reason = `room:${errorText(error)}`;
-        message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
-        // Bỏ phòng hỏng (kể cả đang nối dở) để nó không tự nối tiếp ngầm.
+  private async connectRoom(call: CallState, media: JoinMedia, ready: CallTokenResponse | undefined, attempts: number, quiet = false): Promise<JoinOutcome> {
+    return joinCallRoom({
+      callId: call.callId,
+      media,
+      options: { watchAudio: this.oneToOne(call) },
+      ...(ready ? { ready } : {}),
+      attempts,
+      quiet,
+      token: (callId) => this.deps.api.token(callId),
+      createRoom: () => this.createBoundRoom(),
+      isCurrent: (room) => !this.disposed && this.room === room,
+      discard: (room) => {
         if (this.room === room) this.room = null;
         room.disconnect();
-        continue;
-      }
-      if (this.disposed || this.room !== room) return { result: 'stale' };
-      this.mark(call.callId, 'room_connected', attempt > 1 ? `lần ${attempt}` : undefined);
-      return { result: 'connected' };
-    }
-    // Vòng vào lại giữa cuộc (`quiet`) tự ghi mốc khi thật sự bỏ cuộc.
-    if (quiet) this.mark(call.callId, 'connect_retry', reason);
-    else this.mark(call.callId, 'connect_failed', reason);
-    return { result: 'failed', message };
+      },
+      stale: () => this.stale(call),
+      mark: (stage, detail) => this.mark(call.callId, stage, detail),
+      onAttempt: (attempt) => {
+        if (this.snapshotValue.phase === 'joining') this.set({ joinAttempt: attempt });
+      },
+    });
   }
 
   /** Tạo phòng mới làm phòng hiện tại; sự kiện của phòng CŨ (đã bỏ) không còn tác dụng lên cuộc gọi. */
@@ -910,7 +832,7 @@ export class CallController {
 
   /** Cuộc 1-1 (không phải họp, chưa thành phòng nhiều người). */
   private oneToOne(call: CallState): boolean {
-    return !call.meeting && call.mode === 'pair' && call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length <= 2;
+    return isPairCall(call);
   }
 
   /**
@@ -1598,42 +1520,30 @@ export class CallController {
 
   /**
    * Hai bên đã có tiếng chưa, theo phòng của máy này: nhận được luồng micro của người khác (chắc chắn nhất), hoặc người khác ở trong phòng mà KHÔNG phát micro
-   * quá {@link NO_MIC_GRACE_MS} (micro của họ hỏng/bị chặn, nhưng họ vẫn nghe được mình). Phòng không báo thông tin micro (phòng giả cũ) thì có mặt là đủ.
+   * quá `NO_MIC_GRACE_MS` (call-join.ts; micro của họ hỏng/bị chặn, nhưng họ vẫn nghe được mình). Phòng không báo thông tin micro (phòng giả cũ) thì có mặt là đủ.
    */
   private noteRemoteMedia(participants: readonly CallParticipantView[]): void {
     const s = this.snapshotValue;
     const call = s.call;
     if (!call || s.phase !== 'in-call') return;
-    const now = this.now();
-    const remotes = participants.filter((participant) => !participant.isLocal);
-    for (const participant of remotes) if (!this.remoteSeenAt.has(participant.identity)) this.remoteSeenAt.set(participant.identity, now);
-    const heard = remotes.some((participant) => participant.audioReceived === true);
+    const talk = remoteTalkStart(participants, this.remoteSeenAt, this.now());
     // Mốc "nghe được tiếng bên kia" của CHÍNH máy này, kể cả khi đồng hồ đã chạy theo mốc của máy chủ (bên kia báo trước): máy chủ cần mốc của cả hai
     // máy mới biết tiếng có thông hai chiều không.
-    if (heard && this.remoteAudioCallId !== call.callId) {
+    if (talk.heard && this.remoteAudioCallId !== call.callId) {
       this.remoteAudioCallId = call.callId;
       this.mark(call.callId, 'remote_audio', 'heard');
     }
-    if (s.talkStartedAt !== null || remotes.length === 0) return;
-    const legacy = remotes.some((participant) => participant.audioPublished === undefined && participant.audioReceived === undefined);
-    const silentSince = remotes
-      .filter((participant) => participant.audioPublished === false)
-      .map((participant) => this.remoteSeenAt.get(participant.identity) ?? now);
-    const firstSilent = silentSince.length > 0 ? Math.min(...silentSince) : null;
-    if (heard || legacy) {
-      this.set({ talkStartedAt: now });
+    if (s.talkStartedAt !== null) return;
+    if (talk.talkFrom !== null) {
+      this.set({ talkStartedAt: talk.talkFrom });
+      if (talk.noMic) this.mark(call.callId, 'remote_audio', 'no_mic');
       return;
     }
-    if (firstSilent !== null && now - firstSilent >= NO_MIC_GRACE_MS) {
-      this.set({ talkStartedAt: firstSilent });
-      this.mark(call.callId, 'remote_audio', 'no_mic');
-      return;
-    }
-    if (firstSilent !== null && !this.noMicTimer) {
+    if (talk.recheckInMs !== null && !this.noMicTimer) {
       this.noMicTimer = setTimeout(() => {
         this.noMicTimer = undefined;
         this.syncRoom();
-      }, NO_MIC_GRACE_MS - (now - firstSilent) + 50);
+      }, talk.recheckInMs);
     }
   }
 

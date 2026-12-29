@@ -3,6 +3,7 @@ import {
   connectCallRestPath,
   type CallAcceptResponse,
   type CallAck,
+  type CallClientEventsRequest,
   type CallConfig,
   type CallDeclineResponse,
   type CallEndResponse,
@@ -43,6 +44,20 @@ export interface CustomerCallApi {
   candidates?(conversationId: string): Promise<ConnectCallCandidates>;
   /** Thiết bị mặc định của khách (`GET /api/connect/v1/me/call-prefs`); lỗi thì mặc định. */
   prefs?(): Promise<ConnectCustomerCallPrefs>;
+  /**
+   * Mốc đo đạc phía máy khách (`POST .../calls/:id/events`, hợp đồng `CallClientEventsRequest`, như cuộc gọi nội bộ). Không chờ, không ném; `keepalive` khi
+   * trang đang đóng. Vắng thì không đo.
+   */
+  events?(callId: string, body: CallClientEventsRequest, keepalive: boolean): void;
+}
+
+/** Gửi một lượt mốc đo đạc: không chờ, lỗi bỏ qua (đo đạc không bao giờ được làm phiền cuộc gọi). */
+function postEvents(url: string, body: CallClientEventsRequest, keepalive: boolean, init: (url: string, init: RequestInit) => Promise<Response>): void {
+  try {
+    void init(url, { method: 'POST', cache: 'no-store', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => undefined);
+  } catch {
+    // Bỏ qua.
+  }
 }
 
 const UNAVAILABLE = { ok: false as const, error: 'unavailable' as const, message: 'Mạng chập chờn, vui lòng thử lại.' };
@@ -139,6 +154,9 @@ export const customerCallApi: CustomerCallApi = {
       return DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
     }
   },
+  events(callId, body, keepalive) {
+    postEvents(connectCallRestPath(callId, 'events'), body, keepalive, (url, init) => fetch(url, { ...init, credentials: 'same-origin' }));
+  },
   endOnUnload(callId) {
     try {
       const sent = typeof navigator !== 'undefined' && navigator.sendBeacon?.(connectCallRestPath(callId, 'end'), new Blob(['{}'], { type: 'application/json' }));
@@ -211,6 +229,9 @@ export function partnerCallApi(tenantCode: string): CustomerCallApi {
       } catch {
         return DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
       }
+    },
+    events(callId, body, keepalive) {
+      postEvents(path(callId, 'events'), body, keepalive, (url, init) => authFetch(url, init));
     },
     endOnUnload(callId) {
       try {

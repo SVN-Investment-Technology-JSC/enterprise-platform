@@ -109,6 +109,22 @@ export const personalCallApi: CustomerCallApi = {
       return DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
     }
   },
+  events(callId, body, keepalive) {
+    // Mốc đo đạc như cuộc gọi nội bộ: không chờ, lỗi bỏ qua.
+    try {
+      const token = personalBearer();
+      void fetch(connectCallRestPath(callId, 'events'), {
+        method: 'POST',
+        credentials: 'omit',
+        cache: 'no-store',
+        keepalive,
+        headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      }).catch(() => undefined);
+    } catch {
+      // Bỏ qua.
+    }
+  },
   endOnUnload(callId) {
     // sendBeacon không gửi được header Authorization → dùng fetch keepalive kèm Bearer.
     try {
