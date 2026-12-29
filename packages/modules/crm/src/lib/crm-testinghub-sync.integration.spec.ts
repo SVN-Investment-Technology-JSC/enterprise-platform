@@ -64,12 +64,16 @@ const noProcedure: ProcedureClient = {
   listPublished: async () => [],
 };
 
-/** Testinghub giả: nhập phiếu chống lặp theo `external_ref`, từ chối mã giá lạ, danh sách thay đổi đặt trước. */
+/** Testinghub giả: một phiếu mỗi `external_ref`, báo giá xoá thì gỡ phiếu, danh sách thay đổi đặt trước. */
 class FakeTestinghub implements TestinghubClient {
   readonly imports: TestinghubVolumePayload[] = [];
   readonly byRef = new Map<string, string>();
-  readonly priceCodes = new Set(['MBA-01', 'MC-01']);
+  /** Lỗi 400 của lần nhập kế tiếp. */
+  rejectNext: string | null = null;
+  /** Chạy trước khi trả lời lần nhập kế tiếp (báo giá đổi trong lúc đang gửi). */
+  duringNext: (() => Promise<unknown>) | null = null;
   available = true;
+  private nextId = 100;
   changePages: TestinghubChangesPage[] = [];
   readonly cursorsAsked: (string | null)[] = [];
   readonly details = new Map<string, TestinghubVolumeDetail>();
@@ -82,13 +86,26 @@ class FakeTestinghub implements TestinghubClient {
   async importVolumeList(payload: TestinghubVolumePayload): Promise<TestinghubImported> {
     if (!this.available) throw new TestinghubUnavailableError('Không kết nối được Testinghub: ECONNREFUSED');
     this.imports.push(payload);
-    const unknown = payload.devices.flatMap((device) => device.indicators.map((i) => i.price_code)).filter((code) => !this.priceCodes.has(code));
-    if (unknown.length) throw new TestinghubRejectedError(400, `ERR_VOLUME::INVALID_PRICE_CODE [${unknown.join(', ')}]`);
-    const existing = this.byRef.get(payload.external_ref);
+    const during = this.duringNext;
+    this.duringNext = null;
+    await during?.();
+    const reject = this.rejectNext;
+    this.rejectNext = null;
+    if (reject) throw new TestinghubRejectedError(400, reject);
+    const existing = this.byRef.get(payload.external_ref) ?? null;
+    if (payload.quote_state === 'deleted') {
+      this.byRef.delete(payload.external_ref);
+      return { created: false, volumeListId: existing, volumeStatus: 'deleted' };
+    }
     if (existing) return { created: false, volumeListId: existing, volumeStatus: 'draft' };
-    const id = String(100 + this.byRef.size);
+    const id = String(this.nextId++);
     this.byRef.set(payload.external_ref, id);
     return { created: true, volumeListId: id, volumeStatus: 'draft' };
+  }
+
+  /** Các lần gửi của một báo giá. */
+  of(quoteId: string): TestinghubVolumePayload[] {
+    return this.imports.filter((payload) => payload.external_ref === quoteId);
   }
 
   async changes(after: string | null): Promise<TestinghubChangesPage> {
@@ -109,6 +126,8 @@ const change = (overrides: Partial<TestinghubChange>): TestinghubChange => ({
   createdAt: new Date().toISOString(),
   ...overrides,
 });
+
+const IDLE = { sent: 0, updated: 0, removed: 0, rejected: 0, statusChanges: 0, received: 0, receiveFailed: 0, error: null };
 
 integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', () => {
   let handle: CrmTestDatabaseHandle;
@@ -154,28 +173,25 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
       ],
     });
     customerId = (await new CustomerService(customerStore, scopes).create(nv1, { name: 'Công ty Điện lực A', ownerUserId: NV1 })).id;
-    sync = new TestinghubSync(handle.database, testinghub, { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId }, {
-      people: async () => [{ userId: NV1, displayName: 'Nguyễn Văn A' }],
-    });
-    // Lượt đầu ghi mốc bật đồng bộ: báo giá chấp nhận trước mốc này không gửi.
-    expect(await sync.run(tenantId)).toEqual({ sent: 0, rejected: 0, statusChanges: 0, received: 0, receiveFailed: 0, error: null });
+    sync = new TestinghubSync(handle.database, testinghub, { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId });
+    // Lượt đầu ghi mốc bật đồng bộ: báo giá lập trước mốc này không gửi.
+    expect(await sync.run(tenantId)).toEqual(IDLE);
   }, 120_000);
 
   afterAll(async () => {
     await handle?.drop();
   }, 60_000);
 
-  /** Báo giá có 2 dòng MBA T1, 1 dòng máy cắt và 1 dòng phí công tác; khách đã chấp nhận. */
-  async function acceptedQuote(extraLine?: { materialId: string }) {
-    const created = await quotes.create(nv1, { customerId, priceListId, quoteName: 'Thí nghiệm định kỳ 2027' });
-    const device = { plantName: 'NMĐ Tân An', voltageKv: 110, deviceName: 'MBA T1' };
+  const newQuote = (quoteName = 'Thí nghiệm định kỳ 2027') => quotes.create(nv1, { customerId, priceListId, quoteName });
+
+  /** Báo giá hai dòng, khách đã chấp nhận. */
+  async function acceptedQuote() {
+    const created = await newQuote();
     let current = await quotes.addLines(nv1, created.id, 1, {
       revision: created.version.revision,
       lines: [
-        { materialId: MBA, quantity: 2, ...device },
-        { materialId: MC, quantity: 1, plantName: 'NMĐ Tân An', voltageKv: 110, deviceName: 'MC 171' },
+        { materialId: MBA, quantity: 2, plantName: 'NMĐ Tân An', voltageKv: 110, deviceName: 'MBA T1' },
         { materialId: TRAVEL, quantity: 1 },
-        ...(extraLine ? [{ ...extraLine, quantity: 1, ...device }] : []),
       ],
     });
     current = await quotes.submit(nv1, current.id, 1, { revision: current.version.revision });
@@ -220,66 +236,169 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
     expect(detail.version.lines[1]).toMatchObject({ plantName: null, voltageKv: null, deviceName: null });
   });
 
-  it('báo giá khách chấp nhận: gửi một phiếu gồm các dòng gắn thiết bị, ghi id phiếu và lịch sử; lượt sau không gửi lại', async () => {
-    const accepted = await acceptedQuote();
-    expect(accepted.status).toBe('ACCEPTED');
-    const first = await sync.run(tenantId);
-    expect(first).toEqual({ sent: 1, rejected: 0, statusChanges: 0, received: 0, receiveFailed: 0, error: null });
-    const payload = testinghub.imports.at(-1);
-    expect(payload).toMatchObject({
-      external_ref: accepted.code,
-      customer_name: 'Công ty Điện lực A',
-      scope_name: 'Thí nghiệm định kỳ 2027',
-      in_charge_name: 'Nguyễn Văn A',
-      discount_percent: 0,
-    });
-    expect(payload?.devices).toEqual([
+  it('vừa lập báo giá, còn Nháp và chưa có dòng: tạo phiếu ngay, ghi id phiếu và lịch sử; lượt sau không gọi lại', async () => {
+    await sync.run(tenantId);
+    const created = await newQuote('THỌ DEMO');
+    expect(await sync.run(tenantId)).toEqual({ ...IDLE, sent: 1 });
+    expect(testinghub.of(created.id)).toEqual([
       expect.objectContaining({
-        plant_name: 'NMĐ Tân An',
-        voltage_kv: 110,
-        device_name: 'MBA T1',
-        indicators: [{ price_code: 'MBA-01', quantity: 2, unit_price: 1_000_000, price_note: null }],
+        external_ref: created.id,
+        quote_state: 'open',
+        volume_code: created.code,
+        customer_name: 'Công ty Điện lực A',
+        scope_name: 'THỌ DEMO',
+        volume_note: null,
       }),
-      expect.objectContaining({ device_name: 'MC 171', indicators: [expect.objectContaining({ price_code: 'MC-01', unit_price: 2_000_000 })] }),
     ]);
-    expect(await quoteRow(accepted.id)).toMatchObject({ external_system: 'testinghub', external_id: '100', external_origin: 'ERP', external_status: 'draft', external_error: null });
-    const detail = await quotes.get(nv1, accepted.id);
-    expect(detail.external).toMatchObject({ system: 'testinghub', externalId: '100', origin: 'ERP', externalStatus: 'draft', error: null });
+    const row = await quoteRow(created.id);
+    expect(row).toMatchObject({ external_system: 'testinghub', external_id: testinghub.byRef.get(created.id), external_origin: 'ERP', external_status: 'draft', external_error: null });
+    const detail = await quotes.get(nv1, created.id);
+    expect(detail.status).toBe('DRAFT');
+    expect(detail.external).toMatchObject({ system: 'testinghub', externalId: row.external_id, origin: 'ERP', externalStatus: 'draft', error: null });
     expect(detail.history.some((entry) => entry.action === 'testinghub-sent')).toBe(true);
-    const version = await handle.pool.query(`SELECT external_id FROM crm_schema.quote_versions WHERE quote_id = $1 AND version_no = 1`, [accepted.id]);
-    expect(version.rows[0].external_id).toBe('100');
 
+    expect(await sync.run(tenantId)).toEqual(IDLE);
+    expect(testinghub.of(created.id)).toHaveLength(1);
+  });
+
+  it('báo giá đổi thì phiếu ghi lại một lần: dòng dịch vụ mã lạ với Testinghub, đổi tên khách; cùng một phiếu', async () => {
+    const created = await newQuote();
+    await sync.run(tenantId);
+    const externalId = (await quoteRow(created.id)).external_id;
+    await quotes.addLines(nv1, created.id, 1, {
+      revision: created.version.revision,
+      lines: [
+        { materialId: TRAVEL, quantity: 1 },
+        { materialId: MC, quantity: 3, plantName: 'NMĐ Tân An', voltageKv: 110, deviceName: 'MC 171' },
+      ],
+    });
+    expect(await sync.run(tenantId)).toEqual({ ...IDLE, updated: 1 });
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({
+      volume_note: [
+        '1. Phí công tác (CONG-TAC): 1 Chuyến',
+        '2. Đo thời gian máy cắt (MC-01): 3 Lần – NMĐ Tân An · 110 kV · MC 171',
+        'Tổng tiền: 6.500.000 đ',
+      ].join('\n'),
+    });
+    expect(await quoteRow(created.id)).toMatchObject({ external_id: externalId, external_error: null });
+    expect(await sync.run(tenantId)).toEqual(IDLE);
+
+    await handle.pool.query(`UPDATE crm_schema.customers SET name = 'Công ty Điện lực B', updated_at = now() WHERE id = $1`, [customerId]);
+    expect((await sync.run(tenantId))?.updated).toBeGreaterThanOrEqual(1);
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({ customer_name: 'Công ty Điện lực B' });
+    await handle.pool.query(`UPDATE crm_schema.customers SET name = 'Công ty Điện lực A', updated_at = now() WHERE id = $1`, [customerId]);
+    await sync.run(tenantId);
+  });
+
+  it('giao dịch sửa báo giá ghi xong sau lúc job đọc vẫn được gửi ở lượt sau', async () => {
+    const created = await newQuote('Tên cũ');
+    const slow = await handle.pool.connect();
+    try {
+      await slow.query('BEGIN');
+      await slow.query(`UPDATE crm_schema.quote_versions SET quote_name = 'Tên mới', updated_at = now() WHERE quote_id = $1`, [created.id]);
+      // Phiên bản đang bị giao dịch kia giữ khoá nên chỉ ghi được sau khi nó xong: cho nó xong trong lúc đang gửi.
+      testinghub.duringNext = () => slow.query('COMMIT');
+      expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
+    } finally {
+      slow.release();
+    }
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({ scope_name: 'Tên cũ' });
+    expect(await sync.run(tenantId)).toMatchObject({ updated: 1 });
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({ scope_name: 'Tên mới' });
+  });
+
+  it('gửi duyệt, gửi khách, chấp nhận không tạo thêm phiếu; phiên bản mới ghi vào phiếu cũ', async () => {
+    const accepted = await acceptedQuote();
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
+    expect(await sync.run(tenantId)).toEqual(IDLE);
+    expect(testinghub.of(accepted.id)).toHaveLength(1);
+    const linked = await quoteRow(accepted.id);
+
+    const sentQuote = await newQuote('Bản đầu');
+    let current = await quotes.addLines(nv1, sentQuote.id, 1, { revision: sentQuote.version.revision, lines: [{ materialId: TRAVEL, quantity: 1 }] });
+    current = await quotes.submit(nv1, current.id, 1, { revision: current.version.revision });
+    current = await quotes.send(nv1, current.id, 1, { revision: current.version.revision });
+    await sync.run(tenantId);
+    const before = await quoteRow(sentQuote.id);
+    const next = await quotes.addLine(nv1, current.id, 1, { revision: current.version.revision, materialId: MBA, quantity: 1 });
+    expect(next.currentVersion).toBe(2);
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 0, updated: 1 });
+    expect(await quoteRow(sentQuote.id)).toMatchObject({ external_id: before.external_id });
+    expect(before.external_id).not.toBe(linked.external_id);
+  });
+
+  it('khách từ chối: báo Testinghub huỷ phiếu; hoàn tác từ chối: mở lại', async () => {
+    const created = await newQuote();
+    let current = await quotes.addLines(nv1, created.id, 1, { revision: created.version.revision, lines: [{ materialId: TRAVEL, quantity: 1 }] });
+    current = await quotes.submit(nv1, current.id, 1, { revision: current.version.revision });
+    current = await quotes.send(nv1, current.id, 1, { revision: current.version.revision });
+    await sync.run(tenantId);
+    current = await quotes.decline(nv1, current.id, 1, { revision: current.version.revision, reason: 'Giá cao' });
+    expect(await sync.run(tenantId)).toMatchObject({ updated: 1 });
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({ quote_state: 'declined' });
+    await quotes.reopen(nv1, current.id, 1, { revision: current.version.revision, reason: 'Bấm nhầm' });
+    expect(await sync.run(tenantId)).toMatchObject({ updated: 1 });
+    expect(testinghub.of(created.id).at(-1)).toMatchObject({ quote_state: 'open' });
+  });
+
+  it('BE-07: hoàn tác chấp nhận được tới khi phiếu bên Testinghub đã chốt', async () => {
+    const accepted = await acceptedQuote();
+    await sync.run(tenantId);
+    let current = await quotes.reopen(nv1, accepted.id, 1, { revision: accepted.version.revision, reason: 'Bấm nhầm' });
+    current = await quotes.accept(nv1, accepted.id, 1, { revision: current.version.revision });
+    await handle.pool.query(`UPDATE crm_schema.quotes SET external_status = 'confirmed' WHERE id = $1`, [accepted.id]);
+    await expect(quotes.reopen(nv1, accepted.id, 1, { revision: current.version.revision, reason: 'Bấm nhầm' })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'QUOTE_REOPEN_EXTERNAL',
+    });
     const count = testinghub.imports.length;
-    expect(await sync.run(tenantId)).toEqual({ sent: 0, rejected: 0, statusChanges: 0, received: 0, receiveFailed: 0, error: null });
+    await handle.pool.query(`UPDATE crm_schema.quotes SET updated_at = now() WHERE id = $1`, [accepted.id]);
+    await handle.pool.query(`UPDATE crm_schema.quote_versions SET note = 'đổi sau khi chốt', updated_at = now() WHERE quote_id = $1`, [accepted.id]);
+    await sync.run(tenantId);
     expect(testinghub.imports).toHaveLength(count);
   });
 
-  it('Testinghub từ chối mã giá: ghi lý do lên báo giá, không gửi lại trong một giờ, quá giờ thì gửi lại', async () => {
-    testinghub.priceCodes.delete('MC-01');
-    const accepted = await acceptedQuote();
-    expect(await sync.run(tenantId)).toMatchObject({ sent: 0, rejected: 1, error: null });
-    expect(await quoteRow(accepted.id)).toMatchObject({
-      external_id: null,
-      external_error: 'Mã dịch vụ chưa có trong bảng mã giá Testinghub: MC-01',
-    });
-    expect((await quotes.get(nv1, accepted.id)).external).toMatchObject({ externalId: null, error: expect.stringContaining('MC-01') });
-    const count = testinghub.imports.length;
+  it('xoá báo giá: gỡ phiếu một lần; báo giá chưa từng sang thì thôi; xoá đúng lúc đang gửi thì không để phiếu mồ côi', async () => {
+    const admin: CrmActor = { ...nv1, canDeleteQuote: true };
+    const sentQuote = await newQuote('Sẽ xoá');
     await sync.run(tenantId);
-    expect(testinghub.imports).toHaveLength(count);
+    await quotes.remove(admin, sentQuote.id);
+    const neverSent = await newQuote('Xoá trước khi sang');
+    await quotes.remove(admin, neverSent.id);
+    expect(await sync.run(tenantId)).toEqual({ ...IDLE, removed: 1 });
+    expect(testinghub.of(sentQuote.id).at(-1)).toEqual({ external_ref: sentQuote.id, quote_state: 'deleted' });
+    expect(testinghub.of(neverSent.id)).toHaveLength(0);
+    expect(await sync.run(tenantId)).toEqual(IDLE);
 
-    testinghub.priceCodes.add('MC-01');
-    await handle.pool.query(`UPDATE crm_schema.quotes SET external_error_at = now() - interval '2 hours' WHERE id = $1`, [accepted.id]);
+    const raced = await newQuote('Xoá lúc đang gửi');
+    testinghub.duringNext = () => quotes.remove(admin, raced.id);
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 0, error: null });
+    expect(testinghub.byRef.has(raced.id)).toBe(false);
+  });
+
+  it('Testinghub từ chối: ghi lý do lên báo giá, một giờ sau hoặc khi báo giá đổi thì gửi lại', async () => {
+    const created = await newQuote();
+    testinghub.rejectNext = 'customer_name should not be empty';
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 0, rejected: 1, error: null });
+    expect(await quoteRow(created.id)).toMatchObject({ external_id: null, external_error: 'Testinghub từ chối phiếu: customer_name should not be empty.' });
+    expect((await quotes.get(nv1, created.id)).external).toMatchObject({ externalId: null, error: expect.stringContaining('customer_name') });
+    await sync.run(tenantId);
+    expect(testinghub.of(created.id)).toHaveLength(1);
+    await handle.pool.query(`UPDATE crm_schema.quotes SET external_error_at = now() - interval '2 hours' WHERE id = $1`, [created.id]);
+    testinghub.rejectNext = 'lỗi nữa';
+    expect(await sync.run(tenantId)).toMatchObject({ rejected: 1 });
+    await quotes.addLines(nv1, created.id, 1, { revision: created.version.revision, lines: [{ materialId: TRAVEL, quantity: 1 }] });
     expect(await sync.run(tenantId)).toMatchObject({ sent: 1, rejected: 0 });
-    expect(await quoteRow(accepted.id)).toMatchObject({ external_id: expect.any(String), external_error: null, external_error_at: null });
+    expect(await quoteRow(created.id)).toMatchObject({ external_id: expect.any(String), external_error: null, external_error_at: null });
   });
 
   it('không gọi được Testinghub: dừng lượt, ghi lỗi trạng thái job, báo giá không bị đánh lỗi; lượt sau gửi được', async () => {
-    const accepted = await acceptedQuote();
+    const created = await newQuote();
     testinghub.available = false;
     const failed = await sync.run(tenantId);
     expect(failed?.error).toContain('ECONNREFUSED');
-    expect(await quoteRow(accepted.id)).toMatchObject({ external_id: null, external_error: null });
-    const state = await handle.pool.query(`SELECT last_error, last_run_at FROM crm_schema.external_sync_state WHERE system = 'testinghub'`);
+    expect(await quoteRow(created.id)).toMatchObject({ external_id: null, external_error: null });
+    const state = await handle.pool.query(`SELECT last_error FROM crm_schema.external_sync_state WHERE system = 'testinghub'`);
     expect(state.rows[0].last_error).toContain('ECONNREFUSED');
     testinghub.available = true;
     expect(await sync.run(tenantId)).toMatchObject({ sent: 1, error: null });
@@ -287,23 +406,11 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
     expect(recovered.rows[0].last_error).toBeNull();
   });
 
-  it('báo giá chấp nhận trước lúc bật đồng bộ thì không gửi', async () => {
-    await handle.pool.query(`UPDATE crm_schema.external_sync_state SET enabled_at = now() + interval '1 day' WHERE system = 'testinghub'`);
-    const accepted = await acceptedQuote();
-    expect(await sync.run(tenantId)).toMatchObject({ sent: 0 });
-    expect(await quoteRow(accepted.id)).toMatchObject({ external_id: null, external_error: null });
-    await handle.pool.query(`UPDATE crm_schema.external_sync_state SET enabled_at = now() - interval '1 day' WHERE system = 'testinghub'`);
-    expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
-  });
-
-  it('BE-07: hoàn tác chấp nhận trước lượt gửi thì không gửi; chấp nhận lại thì gửi; đã gửi thì không hoàn tác được', async () => {
-    const accepted = await acceptedQuote();
-    const reopened = await quotes.reopen(nv1, accepted.id, 1, { revision: accepted.version.revision, reason: 'Bấm nhầm' });
-    expect(await sync.run(tenantId)).toMatchObject({ sent: 0 });
-    await quotes.accept(nv1, accepted.id, 1, { revision: reopened.version.revision });
-    expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
-    const sent = await quotes.get(nv1, accepted.id);
-    await expect(quotes.reopen(nv1, accepted.id, 1, { revision: sent.version.revision, reason: 'Bấm nhầm' })).rejects.toMatchObject({ statusCode: 409 });
+  it('báo giá lập trước lúc bật đồng bộ thì không gửi, kể cả khi khách chấp nhận sau đó', async () => {
+    const created = await newQuote();
+    await handle.pool.query(`UPDATE crm_schema.quotes SET created_at = now() - interval '400 days' WHERE id = $1`, [created.id]);
+    expect(await sync.run(tenantId)).toEqual(IDLE);
+    expect(await quoteRow(created.id)).toMatchObject({ external_id: null, external_error: null });
   });
 
   it('phiếu gửi từ ERP đổi trạng thái bên Testinghub: ghi lên báo giá và lịch sử một lần; con trỏ được lưu', async () => {
@@ -413,7 +520,6 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
         handle.database,
         hub,
         { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId },
-        { people: async () => [] },
         new TestinghubInbound({
           database: handle.database,
           client: hub,

@@ -25,7 +25,8 @@ export function testinghubConfigFromEnv(env: NodeJS.ProcessEnv = process.env): T
 /** Phiếu Testinghub đã nhập (mới tạo hoặc đã có từ lần gửi trước cùng `external_ref`). */
 export interface TestinghubImported {
   readonly created: boolean;
-  readonly volumeListId: string;
+  /** Chỉ rỗng khi báo cho Testinghub một báo giá đã xoá mà bên đó không còn phiếu. */
+  readonly volumeListId: string | null;
   readonly volumeStatus: string | null;
 }
 
@@ -77,6 +78,8 @@ export class HttpTestinghubClient implements TestinghubClient {
     const body = await this.call('POST', '/integrations/erp/volume-lists', payload);
     const data = (body?.['data'] ?? {}) as Record<string, unknown>;
     const id = data['volume_list_id'];
+    // Báo giá đã xoá mà Testinghub không còn phiếu: không có gì để gỡ.
+    if (payload.quote_state === 'deleted' && id === undefined) return { created: false, volumeListId: null, volumeStatus: 'deleted' };
     if (typeof id !== 'number' && typeof id !== 'string') throw new TestinghubUnavailableError('Testinghub trả phiếu không có id.');
     return {
       created: body?.['created'] === true,
