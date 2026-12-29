@@ -476,6 +476,18 @@ describe('FCM chat: thẻ theo cuộc, thu hồi và đồng bộ đã đọc', 
     expect(await new FcmPushDispatcher(noRead).handleChatRead(db, payload)).toEqual({ sent: 0, removed: 0, failed: 0 });
   });
 
+  it('đã đọc hội thoại NGOÀI chat nội bộ (khách ERP Connect): gói chat.read với thẻ của nguồn tới máy của chính người đọc; chống bão như chat nội bộ', async () => {
+    const sender = senderOf();
+    const dispatcher = new FcmPushDispatcher(sender);
+    const db = dbOf(false) as never;
+    const tag = `ep-chat-x:connect:${CONVERSATION}`;
+    expect(await dispatcher.sendReadToUser(db, RECIPIENT_1, CONVERSATION, tag, 1_000)).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendReadEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], { read: true, conversationId: CONVERSATION, tag });
+    expect(await dispatcher.sendReadToUser(db, RECIPIENT_1, CONVERSATION, tag, 3_000)).toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(sender.sendReadEachForMulticast).toHaveBeenCalledTimes(1);
+    expect(await dispatcher.sendReadToUser(db, '', CONVERSATION, tag)).toEqual({ sent: 0, removed: 0, failed: 0 });
+  });
+
   it('gói chat.read: data-only (không khối notification), Android ưu tiên cao, iOS gói nền content-available, collapse theo cuộc', () => {
     const message = firebaseReadMulticastMessage(['t1'], { read: true, conversationId: CONVERSATION, tag: `ep-chat-c:${CONVERSATION}` });
     expect(message).not.toHaveProperty('notification');

@@ -541,7 +541,9 @@ void connectPushConsumer
         await new IdempotentInbox(pool, CONNECT_PUSH_QUEUE).process(event, async () => {
           const ref = { id: event.tenantId, code: tenant.slug, name: tenant.name };
           if (event.type === 'connect.conversation.changed') {
+            // Đã đọc ở một thiết bị: gỡ thông báo trên điện thoại của chính người đọc (khách: gói của app khách; nhân viên: gói `chat.read` như chat nội bộ).
             await connectPush.handleRead(pool, ref, event.payload);
+            await connectStaffPush.handleRead(pool, event.payload);
             return;
           }
           // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).

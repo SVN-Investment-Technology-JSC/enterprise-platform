@@ -772,6 +772,34 @@ export class FcmPushDispatcher {
     return { sent: sent.length, removed: removed.length, failed: failed.length };
   }
 
+  /**
+   * Gói im lặng "đã đọc" cho một hội thoại NGOÀI chat nội bộ (ERP Connect: nhân viên đọc hội thoại khách ở web/trợ lý/máy khác): gỡ thông báo cùng thẻ `tag` trên các
+   * thiết bị di động của chính người đó. Cùng gói `chat.read` và cùng chống bão với {@link handleChatRead}. Cố gắng tốt nhất, không ném lỗi.
+   */
+  async sendReadToUser(db: ChatDb, userId: string, conversationId: string, tag: string, nowMs: number = Date.now()): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender?.sendReadEachForMulticast || !userId || !conversationId) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      for (const [key, at] of this.recentReads) if (nowMs - at > 10_000) this.recentReads.delete(key);
+      const key = `${userId.toLowerCase()}:${tag}`;
+      if (this.recentReads.has(key)) return none;
+      this.recentReads.set(key, nowMs);
+      const devices = await fcmTokensOf(db, [userId]);
+      if (devices.length === 0) return none;
+      const sent: string[] = [];
+      const removed: string[] = [];
+      const failed: string[] = [];
+      await this.dispatchBatch(devices, { read: true, conversationId, tag }, sent, removed, failed);
+      await markFcmSent(db, sent);
+      await removeFcmTokens(db, removed);
+      await markFcmFailed(db, failed);
+      return { sent: sent.length, removed: removed.length, failed: failed.length };
+    } catch {
+      return none;
+    }
+  }
+
   async handleNotificationDelivery(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     if (!this.sender) return none;

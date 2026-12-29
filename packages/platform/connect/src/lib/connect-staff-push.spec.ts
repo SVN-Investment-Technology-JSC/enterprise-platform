@@ -2,6 +2,7 @@ import {
   CONNECT_STAFF_PUSH_MESSAGE_TYPE,
   CONNECT_STAFF_PUSH_MISSED_CALL_TYPE,
   ConnectStaffPushDispatcher,
+  connectMentions,
   connectNoticeText,
   connectPushText,
   connectStaffPushText,
@@ -18,7 +19,7 @@ const SHARED_2 = '3f2a9c1e-0000-4000-8000-0000000000b2';
 const MUTED = '3f2a9c1e-0000-4000-8000-0000000000d1';
 
 /** DB giả: trả lời theo câu SQL (bảng sẵn sàng, tin còn sống, người giữ quyền, ai tắt thông báo hội thoại). */
-function fakeDb(opts: { ready?: boolean; alive?: boolean; holders?: Record<string, string[]>; muted?: string[] } = {}): ConnectPushDb & { sql: string[] } {
+function fakeDb(opts: { ready?: boolean; alive?: boolean; holders?: Record<string, string[]>; muted?: string[]; members?: string[] } = {}): ConnectPushDb & { sql: string[] } {
   const sql: string[] = [];
   return {
     sql,
@@ -27,6 +28,7 @@ function fakeDb(opts: { ready?: boolean; alive?: boolean; holders?: Record<strin
       let rows: unknown[] = [];
       if (text.includes('to_regclass')) rows = [{ relation: opts.ready === false ? null : 'connect_schema.conversation_prefs' }];
       else if (text.includes('FROM connect_schema.messages')) rows = [{ n: opts.alive === false ? 0 : 1 }];
+      else if (text.includes('FROM connect_schema.participants')) rows = (opts.members ?? []).filter((id) => (values[1] as string[]).includes(id)).map((participant_id) => ({ participant_id }));
       else if (text.includes('core_schema.users')) rows = (opts.holders?.[String(values[0])] ?? []).map((id) => ({ id }));
       else if (text.includes('connect_schema.conversation_prefs')) rows = (opts.muted ?? []).filter((id) => (values[1] as string[]).includes(id)).map((participant_id) => ({ participant_id }));
       return { rows: rows as R[], rowCount: rows.length };
@@ -100,6 +102,47 @@ describe('thông báo đẩy cho NHÂN VIÊN khi khách nhắn (thay chuông)', 
     expect([...d.fcm[0].userIds].sort()).toEqual([AGENT, MUTED].sort());
   });
 
+  it('nhắc tên: đích danh (không phân biệt hoa thường) hoặc @all; không có ai thì không', () => {
+    expect(connectMentions([AGENT.toUpperCase()], AGENT)).toBe(true);
+    expect(connectMentions(['00000000-0000-0000-0000-000000000000'], CUSTOMER)).toBe(true);
+    expect(connectMentions([SHARED_1], AGENT)).toBe(false);
+    expect(connectMentions(undefined, AGENT)).toBe(false);
+  });
+
+  it('@all nhắc cả nhóm: người đã tắt thông báo vẫn nhận (như chat nội bộ)', async () => {
+    const c = channels();
+    await c.dispatcher.handle(fakeDb({ muted: [MUTED], members: [AGENT, MUTED] }), payload({ conversationKind: 'group', conversationTitle: 'Nhóm A', staffRecipientIds: [AGENT, MUTED], mentionedIds: ['00000000-0000-0000-0000-000000000000'] }));
+    expect([...c.fcm[0].userIds].sort()).toEqual([AGENT, MUTED].sort());
+  });
+
+  it('nhóm khách: tin của ĐỒNG NGHIỆP cũng báo các thành viên khác (như nhóm nội bộ), không báo chính người gửi; người không còn trong nhóm (kể cả người phụ trách) không nhận', async () => {
+    const c = channels();
+    const raw = payload({ conversationKind: 'group', conversationTitle: 'Đại lý miền Bắc', senderType: 'staff', senderId: SHARED_1, senderName: 'Chị Hoa', staffRecipientIds: [AGENT, SHARED_2, SHARED_1] });
+    const outcome = await c.dispatcher.handle(fakeDb({ members: [AGENT, SHARED_1] }), raw);
+    expect(outcome.recipients).toBe(1);
+    expect(c.fcm[0].userIds).toEqual([AGENT]);
+    expect(c.fcm[0].message.notification).toEqual({ title: 'Chị Hoa · Đại lý miền Bắc', body: 'Báo giá giúp em' });
+    // Tin của khách trong nhóm: cũng chỉ thành viên đang trong nhóm.
+    const d = channels();
+    await d.dispatcher.handle(fakeDb({ members: [SHARED_2] }), payload({ conversationKind: 'group', conversationTitle: 'Nhóm', staffRecipientIds: [AGENT, SHARED_2] }));
+    expect(d.fcm[0].userIds).toEqual([SHARED_2]);
+  });
+
+  it('nhân viên đọc hội thoại khách ở nơi khác: gói "đã đọc" gỡ thông báo cùng thẻ trên điện thoại của chính người đó; khách đọc / thay đổi khác thì không', async () => {
+    const reads: Array<{ userId: string; conversationId: string; tag: string }> = [];
+    const dispatcher = new ConnectStaffPushDispatcher({
+      fcm: {
+        sendToUsers: async () => ({ sent: 0, removed: 0, failed: 0 }),
+        sendReadToUser: async (_db, userId, conversationId, tag) => (reads.push({ userId, conversationId, tag }), { sent: 1, removed: 0, failed: 0 }),
+      },
+    });
+    expect(await dispatcher.handleRead(fakeDb(), { conversationId: CONV.toUpperCase(), change: 'read', actorType: 'staff', actorId: AGENT })).toBe(1);
+    expect(reads).toEqual([{ userId: AGENT, conversationId: CONV, tag: `ep-chat-x:connect:${CONV}` }]);
+    expect(await dispatcher.handleRead(fakeDb(), { conversationId: CONV, change: 'read', actorType: 'customer', actorId: CUSTOMER })).toBe(0);
+    expect(await dispatcher.handleRead(fakeDb(), { conversationId: CONV, change: 'members', actorType: 'staff', actorId: AGENT })).toBe(0);
+    expect(reads).toHaveLength(1);
+  });
+
   it('khách gọi nhỡ: "Cuộc gọi nhỡ từ <khách>", type riêng cho app', async () => {
     const c = channels();
     await c.dispatcher.handle(fakeDb(), payload({ messageKind: 'call', excerpt: 'Cuộc gọi thoại nhỡ' }));
@@ -119,7 +162,7 @@ describe('thông báo đẩy cho NHÂN VIÊN khi khách nhắn (thay chuông)', 
     expect(connectNoticeText({ conversationId: CONV, kind: 'reminder', actorName: 'A', groupTitle: null, text: 'Gọi lại báo công nợ', customerRecipientIds: [], hidePreview: true }, { id: 't', code: 'svn', name: 'SVN' }).body).toBe('Bạn có thông báo mới');
   });
 
-  it('không báo: tin của nhân viên, tin hệ thống, tin đã thu hồi, tenant chưa bật Connect, không ai nhận', async () => {
+  it('không báo: tin của nhân viên trong hội thoại 1-1, tin hệ thống, tin đã thu hồi, tenant chưa bật Connect, không ai nhận', async () => {
     for (const [db, raw] of [
       [fakeDb(), payload({ senderType: 'staff', senderId: AGENT, staffRecipientIds: [SHARED_1] })],
       [fakeDb(), payload({ senderType: 'system' })],

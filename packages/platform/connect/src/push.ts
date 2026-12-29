@@ -8,11 +8,11 @@ import { randomUUID } from 'node:crypto';
 import { chatExternalNoticeTag, chatPushPrivateTitle, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload, ConnectNoticePayload } from '@enterprise-platform/contracts-connect';
 import type { Pool } from 'pg';
-import { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
+import { connectMentions, connectStaffNotifies, connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ConnectPlatformStore } from './lib/connect-platform-store.js';
 import { ConnectSecrets } from './lib/connect-secrets.js';
 import { schemaReady } from '@enterprise-platform/adapter-database';
-export { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
+export { connectMentions, connectStaffNotifies, connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ZaloOaClient } from './lib/zalo-oa-client.js';
 import { ZaloOaService } from './lib/zalo-oa.service.js';
 import { resolveVapid, type ChatPushDispatcher, type FcmMulticastSender, type FcmPushDispatcher, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
@@ -162,14 +162,15 @@ export class ConnectPushDispatcher {
       if (!alive.rows[0]?.n) return none;
     }
     const settings = (await db.query<{ customer_push_preview: boolean; zalo_notice_daily_max: number }>(`SELECT customer_push_preview, zalo_notice_daily_max FROM connect_schema.settings WHERE id = 1`)).rows[0] ?? { customer_push_preview: true, zalo_notice_daily_max: 200 };
-    // Tắt thông báo có hạn (`muted_until`) hết hạn thì coi như bật lại; được @nhắc tên thì vẫn báo dù đang tắt (như phía nhân viên).
+    // Tắt thông báo có hạn (`muted_until`) hết hạn thì coi như bật lại; được @nhắc tên thì vẫn báo dù đang tắt (như phía nhân viên). Số "(N tin mới)" đếm cùng loại tin với
+    // số chưa đọc của danh sách (`conversationViews`: tin chữ và thẻ ERP).
     const accounts = await db.query<AccountRow>(
       `SELECT a.id, a.notify_prefs, ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified,
               (coalesce(cp.muted, false) AND (cp.muted_until IS NULL OR cp.muted_until > now())) AS muted,
               (a.viewing_conversation_id = $2::uuid AND a.viewing_at > now() - ($3 || ' seconds')::interval) AS viewing,
               (SELECT count(*)::int FROM connect_schema.messages m
                 LEFT JOIN connect_schema.reads r ON r.conversation_id = m.conversation_id AND r.participant_type = 'customer' AND r.participant_id = a.id
-                WHERE m.conversation_id = $2::uuid AND m.deleted_at IS NULL AND m.kind = 'text' AND NOT (m.sender_type = 'customer' AND m.sender_id = a.id) AND m.seq > coalesce(r.last_read_seq, 0)) AS unread
+                WHERE m.conversation_id = $2::uuid AND m.deleted_at IS NULL AND m.kind IN ('text', 'erp_card') AND NOT (m.sender_type = 'customer' AND m.sender_id = a.id) AND m.seq > coalesce(r.last_read_seq, 0)) AS unread
          FROM connect_schema.customer_accounts a
          LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = a.id AND ip.provider = 'phone'
          LEFT JOIN connect_schema.conversation_prefs cp ON cp.conversation_id = $2::uuid AND cp.participant_type = 'customer' AND cp.participant_id = a.id
@@ -178,8 +179,8 @@ export class ConnectPushDispatcher {
     );
     // Chỉ khách thật sự là thành viên hội thoại (phòng dữ liệu lệch): không báo cho người đã rời nhóm.
     const members = new Set((await db.query<{ participant_id: string }>(`SELECT participant_id FROM connect_schema.participants WHERE conversation_id = $1::uuid AND participant_type = 'customer' AND left_at IS NULL`, [conversationId])).rows.map((r) => r.participant_id));
-    const mentionedIds = new Set((message?.mentionedIds ?? []).map((id) => id.toLowerCase()));
-    const targets = accounts.rows.filter((a) => members.has(a.id) && (!a.muted || mentionedIds.has(a.id.toLowerCase())));
+    // `@all` nhắc cả nhóm (như chat nội bộ): vượt qua việc tắt thông báo của mọi người trong nhóm.
+    const targets = accounts.rows.filter((a) => members.has(a.id) && (!a.muted || connectMentions(message?.mentionedIds, a.id)));
     if (targets.length === 0) return none;
     const done = await db.query<{ account_id: string; channel: 'fcm' | 'webpush' | 'zalo' }>(`SELECT account_id, channel FROM connect_schema.push_deliveries WHERE event_id = $1::uuid`, [event.id]);
     const delivered = new Set(done.rows.map((r) => `${r.account_id}:${r.channel}`));
@@ -203,7 +204,7 @@ export class ConnectPushDispatcher {
       }
       const prefs = account.notify_prefs ?? {};
       const preview = settings.customer_push_preview && prefs.preview !== false;
-      const mentioned = Boolean(message?.mentionedIds?.includes(account.id));
+      const mentioned = connectMentions(message?.mentionedIds, account.id);
       const content = message ? connectPushText(message, tenant, { preview, unread: account.unread, mentioned }) : connectNoticeText(notice as ConnectNoticePayload, tenant, preview);
       notified.push({ accountId: account.id, title: content.title, body: content.body });
       const type = message ? 'connect.message' : 'connect.notice';
@@ -323,7 +324,7 @@ const CONNECT_CHAT_SOURCE_KEY = 'connect';
 
 /** Kênh đẩy của hạ tầng chat nội bộ (platform-chat) mà tin khách đi nhờ: FCM điện thoại và Web Push trình duyệt (cùng đăng ký thiết bị với chat nội bộ). */
 export interface ConnectStaffPushChannels {
-  readonly fcm?: Pick<FcmPushDispatcher, 'sendToUsers'> | null;
+  readonly fcm?: (Pick<FcmPushDispatcher, 'sendToUsers'> & Partial<Pick<FcmPushDispatcher, 'sendReadToUser'>>) | null;
   readonly web?: Pick<ChatPushDispatcher, 'sendToUsers'> | null;
 }
 
@@ -334,7 +335,7 @@ export interface ConnectStaffPushOutcome {
 }
 
 /**
- * Báo NHÂN VIÊN khi khách nhắn hoặc khách gọi nhỡ (worker gọi khi nhận `connect.message.sent` trên hàng đợi đẩy của chat nội bộ). Tin khách KHÔNG tạo chuông
+ * Báo NHÂN VIÊN khi khách nhắn hoặc khách gọi nhỡ, và tin của đồng nghiệp trong NHÓM khách (`connectStaffNotifies`) (worker gọi khi nhận `connect.message.sent` trên hàng đợi đẩy của chat nội bộ). Tin khách KHÔNG tạo chuông
  * (như chat nội bộ), nên điện thoại (FCM) và trình duyệt (Web Push) được báo thẳng ở đây, dùng lại đăng ký thiết bị và đường gửi của chat nội bộ; trang web đang
  * mở tự báo bằng toast/thông báo Windows khi số chưa đọc của hội thoại khách tăng. Gói FCM: `type` `connect.inbox.*`, `conversationId`, `deepLink` `/connect/<id>`
  * → ứng dụng mở tab "Khách hàng" đúng hội thoại. Cố gắng tốt nhất: không ném lỗi (hàng đợi không gửi lại cho người đã nhận).
@@ -345,7 +346,7 @@ export class ConnectStaffPushDispatcher {
   async handle(db: ConnectPushDb, raw: unknown): Promise<ConnectStaffPushOutcome> {
     const none: ConnectStaffPushOutcome = { recipients: 0, fcm: 0, webpush: 0 };
     const message = parseConnectMessage(raw);
-    if (!message || message.senderType !== 'customer' || (!this.channels.fcm && !this.channels.web)) return none;
+    if (!message || !connectStaffNotifies(message) || (!this.channels.fcm && !this.channels.web)) return none;
     try {
       // Tenant chưa bật Connect (chưa có bảng) thì không có gì để báo.
       if (!(await schemaReady(db, `SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`))) return none;
@@ -386,6 +387,23 @@ export class ConnectStaffPushDispatcher {
       return { recipients: recipients.length, fcm: fcm?.sent ?? 0, webpush: web?.sent ?? 0 };
     } catch {
       return none;
+    }
+  }
+
+  /**
+   * NHÂN VIÊN đã đọc một hội thoại khách (`connect.conversation.changed` kèm `change: 'read'`, ở web, trợ lý hay điện thoại khác): gói im lặng `chat.read` gỡ thông
+   * báo cùng thẻ (`ep-chat-x:connect:<id>`) trên điện thoại của chính người đó, như chat nội bộ. Web Push tự đóng khi mở trang. Cố gắng tốt nhất, không ném lỗi.
+   */
+  async handleRead(db: ConnectPushDb, raw: unknown): Promise<number> {
+    const p = (typeof raw === 'object' && raw !== null ? raw : null) as Record<string, unknown> | null;
+    const send = this.channels.fcm?.sendReadToUser;
+    if (!send || !p || p.change !== 'read' || p.actorType !== 'staff' || !text(p.actorId) || !text(p.conversationId)) return 0;
+    const conversationId = text(p.conversationId).toLowerCase();
+    try {
+      const outcome = await send.call(this.channels.fcm, db as never, text(p.actorId).toLowerCase(), conversationId, chatExternalNoticeTag(CONNECT_CHAT_SOURCE_KEY, conversationId));
+      return outcome.sent;
+    } catch {
+      return 0;
     }
   }
 }

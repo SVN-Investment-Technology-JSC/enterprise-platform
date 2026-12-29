@@ -2,7 +2,7 @@
  * Phần THUẦN của việc báo nhân viên khi khách nhắn (không kéo `web-push`/`firebase-admin`/NestJS): đọc gói `connect.message.sent`, chữ thông báo,
  * người nhận. Dùng chung cho worker (đẩy điện thoại/trình duyệt, `./push`) và realtime-api (trợ lý máy tính, `./staff-notify`).
  */
-import { chatPushPrivateTitle } from '@enterprise-platform/contracts-chat';
+import { CHAT_MENTION_ALL_ID, chatPushPrivateTitle } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload } from '@enterprise-platform/contracts-connect';
 
 export interface ConnectPushDb {
@@ -64,16 +64,44 @@ export function connectStaffPushText(payload: ConnectMessageSentPayload): Connec
 }
 
 /**
- * Nhân viên nhận thông báo đẩy khi KHÁCH nhắn (cùng người nhận với chuông cũ): nhân viên do bên phát tính sẵn (`staffRecipientIds`: phụ trách, thành viên nhóm,
- * được giao đích danh; thẻ cuộc gọi nhỡ: những người đã đổ chuông) và người giữ các quyền trong `recipientPermissions` (Hộp thư chung khi chưa ai phụ trách). Bỏ người
- * gửi và người đã tắt thông báo hội thoại này (trừ khi được @nhắc tên). Tin của nhân viên hay tin hệ thống: không ai.
+ * Tin này có báo NHÂN VIÊN không (thông báo đẩy, trợ lý máy tính, toast trên web): tin và thẻ cuộc gọi nhỡ của KHÁCH; trong NHÓM khách thì cả tin của đồng nghiệp (như
+ * nhóm chat nội bộ: số chưa đọc của nhóm cũng đếm tin đồng nghiệp, `conversationViews`). Tin nhân viên gửi trong hội thoại 1-1 với khách, tin hệ thống: không.
+ */
+export function connectStaffNotifies(payload: Pick<ConnectMessageSentPayload, 'senderType' | 'conversationKind'>): boolean {
+  return payload.senderType === 'customer' || (payload.senderType === 'staff' && payload.conversationKind === 'group');
+}
+
+/** Tin có @nhắc người này không (đích danh, hoặc `@all` nhắc cả nhóm như chat nội bộ). */
+export function connectMentions(mentionedIds: readonly string[] | undefined, id: string): boolean {
+  const mentioned = (mentionedIds ?? []).map((value) => value.toLowerCase());
+  return mentioned.includes(id.toLowerCase()) || mentioned.includes(CHAT_MENTION_ALL_ID);
+}
+
+/**
+ * Nhân viên nhận thông báo đẩy của một tin (cùng người nhận với chuông cũ): nhân viên do bên phát tính sẵn (`staffRecipientIds`: phụ trách, thành viên nhóm,
+ * được giao đích danh; thẻ cuộc gọi nhỡ: những người đã đổ chuông) và người giữ các quyền trong `recipientPermissions` (Hộp thư chung khi chưa ai phụ trách). Nhóm
+ * khách: CHỈ thành viên nhân viên đang trong nhóm (luật 29/12, người phụ trách không tham gia nhóm cũng không thấy nhóm). Bỏ người gửi và người đã tắt thông báo hội
+ * thoại này (trừ khi được @nhắc tên, kể cả `@all`). Tin không báo nhân viên ({@link connectStaffNotifies}): không ai.
  */
 export async function connectStaffPushRecipients(db: ConnectPushDb, payload: ConnectMessageSentPayload): Promise<string[]> {
-  if (payload.senderType !== 'customer') return [];
+  if (!connectStaffNotifies(payload)) return [];
   const holders = await Promise.all([...new Set(payload.recipientPermissions)].map(async (permission) => (await db.query<{ id: string }>(ACTIVE_HOLDERS_SQL, [permission])).rows.map((r) => r.id)));
   const sender = payload.senderId?.toLowerCase();
-  const candidates = [...new Set([...payload.staffRecipientIds, ...holders.flat()].map((id) => id.toLowerCase()))].filter((id) => id !== sender);
+  let candidates = [...new Set([...payload.staffRecipientIds, ...holders.flat()].map((id) => id.toLowerCase()))].filter((id) => id !== sender);
   if (candidates.length === 0) return [];
+  if (payload.conversationKind === 'group') {
+    const members = new Set(
+      (
+        await db.query<{ participant_id: string }>(
+          `SELECT participant_id::text AS participant_id FROM connect_schema.participants
+            WHERE conversation_id = $1::uuid AND participant_type = 'staff' AND left_at IS NULL AND participant_id = ANY($2::uuid[])`,
+          [payload.conversationId, candidates],
+        )
+      ).rows.map((r) => r.participant_id.toLowerCase()),
+    );
+    candidates = candidates.filter((id) => members.has(id));
+    if (candidates.length === 0) return [];
+  }
   const muted = new Set(
     (
       await db.query<{ participant_id: string }>(
@@ -84,7 +112,5 @@ export async function connectStaffPushRecipients(db: ConnectPushDb, payload: Con
       )
     ).rows.map((r) => r.participant_id.toLowerCase()),
   );
-  const mentioned = new Set((payload.mentionedIds ?? []).map((id) => id.toLowerCase()));
-  return candidates.filter((id) => !muted.has(id) || mentioned.has(id));
+  return candidates.filter((id) => !muted.has(id) || connectMentions(payload.mentionedIds, id));
 }
-
