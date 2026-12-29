@@ -56,6 +56,29 @@ x-app-healthcheck: &app-healthcheck
   start_period: 90s
   start_interval: 2s
 
+# Trần bộ nhớ của service Node: chặn một tiến trình rò bộ nhớ làm cạn RAM của cả VPS dùng chung (đỉnh đo 18 giờ ngày
+# 28–29/12: procedure-api 653 MB, api 367 MB, các service khác dưới 300 MB). Heap V8 đặt rõ bằng NODE_OPTIONS vì khi có
+# trần cgroup, Node tự lấy heap = 1/4 trần (1 GB còn 256 MB, dễ hết heap hơn hiện nay). Heap thấp hơn trần 256–512 MB
+# cho buffer, mã và bộ nhớ ngoài heap. Đổi bằng biến trên Coolify, không cần sửa file (docs/toi-uu-ha-tang.md).
+x-node-env-large: &node-env-large
+  NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_MB_LARGE:-1536}
+x-node-env-api: &node-env-api
+  NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_MB_API:-768}
+x-node-env-web: &node-env-web
+  NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_MB_WEB:-512}
+x-node-limits-large: &node-limits-large
+  resources:
+    limits:
+      memory: ${NODE_MEMORY_LIMIT_LARGE:-2g}
+x-node-limits-api: &node-limits-api
+  resources:
+    limits:
+      memory: ${NODE_MEMORY_LIMIT_API:-1g}
+x-node-limits-web: &node-limits-web
+  resources:
+    limits:
+      memory: ${NODE_MEMORY_LIMIT_WEB:-768m}
+
 services:
   platform-db:
     image: postgres:17-alpine
@@ -280,7 +303,7 @@ services:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *tenant-deletion-environment]
+      <<: [*database-environment, *tenant-deletion-environment, *node-env-large]
       PORT: '3333'
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
       # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá client secret của ứng dụng Google. Trống thì không lưu được mã bí mật. Cùng giá trị với shared-api (docs/google-drive-ca-nhan.md).
@@ -347,13 +370,14 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-large
     restart: unless-stopped
 
   procedure-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:procedure-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-large]
       PORT: '3334'
       INVENTORY_API_URL: http://inventory-api:3336/api/inventory
       # Procedure hỏi HRM trước khi huỷ hiệu lực hồ sơ của đơn HRM (chỉ đọc).
@@ -372,13 +396,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-large
     restart: unless-stopped
 
   maintenance-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:maintenance-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3335'
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
       INVENTORY_API_URL: http://inventory-api:3336/api/inventory
@@ -391,13 +416,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   inventory-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:inventory-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3336'
       # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
@@ -412,13 +438,14 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   finance-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:finance-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3341'
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
       # Hạch toán thu chi cho dự án/công việc: tra cứu dự án, công việc của Workspace (chỉ đọc).
@@ -434,13 +461,14 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   hrm-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:hrm-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-large]
       PORT: '3339'
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
     depends_on:
@@ -454,13 +482,14 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-large
     restart: unless-stopped
 
   workspace-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:workspace-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3337'
       # Workspace hỏi HRM trước khi gửi yêu cầu huỷ hiệu lực đơn từ (chỉ đọc).
       HRM_API_URL: http://hrm-api:3339/api/hrm
@@ -483,13 +512,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   shared-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:shared-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3342'
       # Hạn mức dung lượng tệp của cả tenant (theo gói + gói mua thêm).
       PLATFORM_TENANT_LIMITS_URL: http://api:3333/api/platform/internal/v1/tenant-limits
@@ -512,13 +542,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   social-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:social-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3343'
       # Mạng nội bộ hỏi HRM ngày sinh và ngày vào công ty của nhân sự (chỉ đọc).
       HRM_API_URL: http://hrm-api:3339/api/hrm
@@ -533,13 +564,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   crm-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:crm-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment, *s3-environment]
+      <<: [*database-environment, *platform-access-environment, *s3-environment, *node-env-api]
       PORT: '3344'
       # Báo giá: danh mục, tồn khả dụng, giá vốn từ Kho; phiên duyệt vượt ngưỡng ở Quy trình.
       INVENTORY_API_URL: http://inventory-api:3336/api/inventory
@@ -554,13 +586,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   correspondence-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:correspondence-api-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *platform-access-environment]
+      <<: [*database-environment, *platform-access-environment, *node-env-api]
       PORT: '3345'
       # Tệp của hồ sơ văn thư nằm trong kho tài liệu của Hệ dùng chung (route nội bộ, service token).
       SHARED_API_URL: http://shared-api:3342/api/shared
@@ -571,12 +604,14 @@ services:
         condition: service_completed_successfully
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   realtime-api:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:realtime-api-${IMAGE_TAG:-production}
     environment:
+      <<: *node-env-api
       PLATFORM_DATABASE_URL: postgresql://platform:${PLATFORM_DB_PASSWORD:?}@platform-db:5432/platform
       PLATFORM_INTERNAL_URL: http://api:3333
       # Hạn mức theo gói của cuộc gọi/họp (trần số người, bật/tắt gọi, họp bằng link, ghi âm): hỏi Platform bằng service token; lỗi thì cho qua.
@@ -622,6 +657,7 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   # Máy chủ cuộc gọi (SFU LiveKit). Tín hiệu (HTTP/WebSocket) đi qua gateway ở /livekit/; hình và tiếng đi thẳng tới VPS qua các cổng dưới đây, nên các cổng này
@@ -689,6 +725,7 @@ services:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:notification-worker-${IMAGE_TAG:-production}
     environment:
+      <<: *node-env-web
       PLATFORM_DATABASE_URL: postgresql://platform:${PLATFORM_DB_PASSWORD:?}@platform-db:5432/platform
       RABBITMQ_URL: amqp://platform:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       NOTIFICATION_CONSUMER_ENABLED: ${NOTIFICATION_CONSUMER_ENABLED:-false}
@@ -705,13 +742,14 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   worker:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:worker-${IMAGE_TAG:-production}
     environment:
-      <<: [*database-environment, *tenant-deletion-environment, *s3-environment]
+      <<: [*database-environment, *tenant-deletion-environment, *s3-environment, *node-env-large]
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
       # Worker mở hồ sơ quy trình và đối soát cho HRM và Tài chính qua API nội bộ của Procedure: cần service token.
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
@@ -765,6 +803,7 @@ services:
       procedure-api:
         condition: service_healthy
     init: true
+    deploy: *node-limits-large
     restart: unless-stopped
 
   video-worker:
@@ -804,6 +843,7 @@ services:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:web-${IMAGE_TAG:-production}
     environment:
+      <<: *node-env-api
       API_BASE_URL: http://api:3333
       PROCEDURE_API_BASE_URL: http://procedure-api:3334
       MAINTENANCE_API_BASE_URL: http://maintenance-api:3335
@@ -826,54 +866,64 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-api
     restart: unless-stopped
 
   procedure-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:procedure-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       procedure-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   maintenance-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:maintenance-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       maintenance-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   inventory-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:inventory-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       inventory-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   finance-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:finance-web-${IMAGE_TAG:-production}
     environment:
+      <<: *node-env-web
       FINANCE_API_BASE_URL: http://finance-api:3341
     depends_on:
       finance-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   hrm-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:hrm-web-${IMAGE_TAG:-production}
     environment:
+      <<: *node-env-web
       HRM_API_BASE_URL: http://hrm-api:3339
     depends_on:
       hrm-api:
@@ -882,56 +932,67 @@ services:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   workspace-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:workspace-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       workspace-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   shared-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:shared-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       shared-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   social-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:social-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       social-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   crm-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:crm-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       crm-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   correspondence-web:
     <<: *production-image
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:correspondence-web-${IMAGE_TAG:-production}
+    environment: *node-env-web
     depends_on:
       correspondence-api:
         condition: service_healthy
     init: true
     healthcheck: *app-healthcheck
+    deploy: *node-limits-web
     restart: unless-stopped
 
   gateway:
