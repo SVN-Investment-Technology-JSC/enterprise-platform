@@ -117,6 +117,7 @@ import {
   recordCallMessage,
   FcmPushDispatcher,
   apnsVoipSenderFromEnv,
+  chatUnreadTotals,
   firebaseAdminSender,
   resolveVapid,
   webPushSender,
@@ -140,6 +141,7 @@ import {
   recordConnectCallMessage,
   sendPartnerWebPush,
   CONNECT_PARTNER_NOTICE_EVENT,
+  connectStaffUnreadTotals,
 } from '@enterprise-platform/platform-connect/push';
 import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIncidentChange } from '@enterprise-platform/platform-connect/worker';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
@@ -271,7 +273,20 @@ const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
-const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
+/**
+ * Số trên biểu tượng app của nhân viên: tổng chưa đọc thật của chat nội bộ cộng tin khách (ERP Connect) trong danh sách "Của tôi", cùng luật với chấm đỏ của web.
+ * Phần khách lỗi (tenant chưa bật Connect...) thì chỉ tính nội bộ.
+ */
+async function staffBadgeCounts(db: Pick<Pool, 'query'>, userIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+  const [internal, customers] = await Promise.all([
+    chatUnreadTotals(db as never, userIds),
+    connectStaffUnreadTotals(db as never, userIds).catch(() => new Map<string, number>()),
+  ]);
+  const out = new Map(internal);
+  for (const [userId, count] of customers) out.set(userId, (out.get(userId) ?? 0) + count);
+  return out;
+}
+const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv(), badgeOf: (db, userIds) => staffBadgeCounts(db as never, userIds) });
 // Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
 // "Ẩn nội dung trong thông báo đẩy" theo doanh nghiệp (Super admin, tính năng `feature.push_hide_preview`, mặc định tắt).

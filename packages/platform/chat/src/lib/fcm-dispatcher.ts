@@ -1,7 +1,7 @@
 import {
   CHAT_RECALLED_NOTICE_TITLE,
   chatConversationNoticeTag,
-  chatNoticeTag,
+  chatWorkNoticeTag,
   chatNotificationLink,
   MEETING_NOTIFICATION_CATEGORY,
   parseWorkspaceDeletedPayload,
@@ -89,6 +89,36 @@ export interface FcmMessagePayload {
    * trước. Tin chat nội bộ dùng {@link chatConversationNoticeTag} (một thông báo cho mỗi cuộc: tin mới thay tin cũ, thu hồi/đã đọc gỡ đúng thông báo đó).
    */
   readonly tag?: string;
+  /**
+   * Số trên biểu tượng app (iOS `aps.badge`, Android đọc `data.badge`): tổng chưa đọc thật của người nhận (chat nội bộ + khách). Vắng (chưa tính được) thì iOS
+   * hiện 1 như trước.
+   */
+  readonly badge?: number;
+}
+
+/**
+ * Gói IM LẶNG chỉ đổi số trên biểu tượng app (`chat.badge`): tin tới cuộc người nhận đã tắt thông báo, nên không kêu, không hiện banner nhưng số vẫn tăng
+ * (cùng luật với chấm đỏ của web: cuộc tắt thông báo chỉ tính tin nhắc tên). iOS: gói alert chỉ có `badge`, ưu tiên 5. Android: data-only.
+ */
+export interface FcmBadgeMessagePayload {
+  readonly badgeOnly: true;
+  readonly badge: number;
+  readonly conversationId: string;
+  readonly tag: string;
+}
+
+/** Gói chỉ đổi số (tách ra để kiểm thử được mà không cần Firebase). */
+export function firebaseBadgeMulticastMessage(tokens: readonly string[], message: FcmBadgeMessagePayload) {
+  const badge = Math.max(0, Math.trunc(message.badge));
+  return {
+    tokens: [...tokens],
+    data: { type: 'chat.badge', module: 'chat', badge: String(badge), conversationId: message.conversationId, targetId: message.conversationId, tag: message.tag },
+    android: { priority: 'high' as const, ttl: READ_PUSH_TTL_MS, collapseKey: 'chat-badge' },
+    apns: {
+      headers: { 'apns-push-type': 'alert', 'apns-priority': '5', 'apns-expiration': String(Math.ceil((Date.now() + READ_PUSH_TTL_MS) / 1000)) },
+      payload: { aps: { badge } },
+    },
+  };
 }
 
 /**
@@ -138,7 +168,7 @@ export function firebaseMulticastMessage(tokens: readonly string[], message: Fcm
       title: message.notification.title,
       body: message.notification.body,
     },
-    data: { ...message.data },
+    data: { ...message.data, ...(typeof message.badge === 'number' && Number.isFinite(message.badge) ? { badge: String(Math.max(0, Math.trunc(message.badge))) } : {}) },
     android: {
       priority: 'high' as const,
       notification: {
@@ -164,7 +194,7 @@ export function firebaseMulticastMessage(tokens: readonly string[], message: Fcm
             body: message.notification.body,
           },
           sound: 'default',
-          badge: 1,
+          badge: typeof message.badge === 'number' && Number.isFinite(message.badge) ? Math.max(0, Math.trunc(message.badge)) : 1,
           contentAvailable: true,
           ...(tag ? { threadId: tag } : {}),
         },
@@ -229,6 +259,11 @@ export interface FcmMulticastSender {
     tokens: readonly string[],
     message: FcmCallMessagePayload,
   ): Promise<readonly FcmSendItemResult[]>;
+  /** Gói im lặng chỉ đổi số trên biểu tượng app ({@link FcmBadgeMessagePayload}). Bộ gửi không có hàm này thì không gửi. */
+  sendBadgeEachForMulticast?(
+    tokens: readonly string[],
+    message: FcmBadgeMessagePayload,
+  ): Promise<readonly FcmSendItemResult[]>;
   /** Gói im lặng "đã đọc" gỡ thông báo chat cùng thẻ. Bộ gửi không có hàm này thì không gỡ được. */
   sendReadEachForMulticast?(
     tokens: readonly string[],
@@ -283,6 +318,15 @@ export function firebaseAdminSender(env: NodeJS.ProcessEnv = process.env): FcmMu
       for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
         const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
         const batch = await messaging.sendEachForMulticast(firebaseReadMulticastMessage(chunk, message));
+        collect(batch.responses, results);
+      }
+      return results;
+    },
+    async sendBadgeEachForMulticast(tokens, message) {
+      const results: FcmSendItemResult[] = [];
+      for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
+        const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
+        const batch = await messaging.sendEachForMulticast(firebaseBadgeMulticastMessage(chunk, message));
         collect(batch.responses, results);
       }
       return results;
@@ -367,8 +411,69 @@ export class FcmPushDispatcher {
       readonly voip?: ApnsVoipSender | null;
       /** Ghi một dòng cho mỗi lần gửi VoIP (để dò cuộc gọi iPhone không đổ chuông). Mặc định `console`. */
       readonly logger?: Pick<Console, 'info' | 'warn'>;
+      /**
+       * Tổng chưa đọc thật của từng người (chat nội bộ + khách ERP Connect) cho số trên biểu tượng app. Vắng hoặc lỗi: gói không mang số (iOS hiện 1 như trước),
+       * không gửi gói chỉ đổi số.
+       */
+      readonly badgeOf?: (db: ChatDb, userIds: readonly string[]) => Promise<ReadonlyMap<string, number>>;
     } = {},
   ) {}
+
+  /** Số chưa đọc của các người dùng (không tính được: rỗng). */
+  private async badges(db: ChatDb, userIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    if (!this.options.badgeOf || userIds.length === 0) return new Map();
+    try {
+      return await this.options.badgeOf(db, [...new Set(userIds.map((id) => id.toLowerCase()))]);
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** Gửi một gói hiển thị, mỗi nhóm người cùng số chưa đọc một lượt (mỗi người thấy đúng số của mình trên biểu tượng app). */
+  private async dispatchAlert(db: ChatDb, records: readonly FcmDeviceTokenRecord[], message: FcmMessagePayload, sent: string[], removed: string[], failed: string[]): Promise<void> {
+    if (records.length === 0) return;
+    const counts = await this.badges(db, records.map((record) => record.userId));
+    if (counts.size === 0) {
+      await this.dispatchBatch(records, message, sent, removed, failed);
+      return;
+    }
+    const groups = new Map<string, FcmDeviceTokenRecord[]>();
+    for (const record of records) {
+      const count = counts.get(record.userId.toLowerCase());
+      const key = count === undefined ? '' : String(count);
+      groups.set(key, [...(groups.get(key) ?? []), record]);
+    }
+    for (const [key, group] of groups) await this.dispatchBatch(group, key === '' ? message : { ...message, badge: Number(key) }, sent, removed, failed);
+  }
+
+  /**
+   * Gói im lặng CHỈ đổi số trên biểu tượng app cho những người nhận tin ở cuộc họ đã tắt thông báo (không kêu, không banner, số vẫn đúng). Không tính được số
+   * (chưa nối `badgeOf`) hay bộ gửi không có hàm gửi thì bỏ qua. Không ném lỗi.
+   */
+  async sendBadgeToUsers(db: ChatDb, userIds: readonly string[], conversationId: string, tag: string): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender?.sendBadgeEachForMulticast || userIds.length === 0) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const counts = await this.badges(db, userIds);
+      if (counts.size === 0) return none;
+      const devices = await fcmTokensOf(db, userIds);
+      const groups = new Map<number, FcmDeviceTokenRecord[]>();
+      for (const device of devices) {
+        const count = counts.get(device.userId.toLowerCase());
+        if (count === undefined) continue;
+        groups.set(count, [...(groups.get(count) ?? []), device]);
+      }
+      const sent: string[] = [];
+      const removed: string[] = [];
+      const failed: string[] = [];
+      for (const [badge, group] of groups) await this.dispatchBatch(group, { badgeOnly: true, badge, conversationId, tag }, sent, removed, failed);
+      await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
+      return { sent: sent.length, removed: removed.length, failed: failed.length };
+    } catch {
+      return { sent: 0, removed: 0, failed: userIds.length };
+    }
+  }
 
   /**
    * Có người được mời vào cuộc gọi (`core.call.push.incoming`): đổ chuông MỌI điện thoại đã đăng ký token của người nhận bằng gói data-only
@@ -456,7 +561,7 @@ export class FcmPushDispatcher {
       const sent: string[] = [];
       const removed: string[] = [];
       const failed: string[] = [];
-      await this.dispatchBatch(devices, callMissedMessage(call, { fromName, groupName }), sent, removed, failed);
+      await this.dispatchAlert(db, devices, callMissedMessage(call, { fromName, groupName }), sent, removed, failed);
       await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
       return { sent: sent.length, removed: removed.length, failed: failed.length };
     } catch {
@@ -533,7 +638,16 @@ export class FcmPushDispatcher {
   async handleChatMessage(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     const payload = parseMessagePayload(raw);
-    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
+    if (!this.sender || !payload) return none;
+    const outcome = payload.recipientUserIds.length === 0 ? none : await this.chatMessageAlerts(db, payload);
+    // Người tắt thông báo cuộc này: không kêu, không banner, nhưng số trên biểu tượng app vẫn tăng (như chấm đỏ của web).
+    const silent = (payload.silentUserIds ?? []).filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (silent.length > 0 && !(await messageRecalled(db, payload.messageId))) await this.sendBadgeToUsers(db, silent, payload.conversationId, chatConversationNoticeTag(payload.conversationId));
+    return outcome;
+  }
+
+  private async chatMessageAlerts(db: ChatDb, payload: NonNullable<ReturnType<typeof parseMessagePayload>>): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     if (!(await fcmTableReady(db))) return none;
 
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
@@ -579,7 +693,7 @@ export class FcmPushDispatcher {
     const removed: string[] = [];
     const failed: string[] = [];
     for (const group of groups.values()) {
-      await this.dispatchBatch(group.records, group.message, sent, removed, failed);
+      await this.dispatchAlert(db, group.records, group.message, sent, removed, failed);
     }
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
@@ -620,7 +734,7 @@ export class FcmPushDispatcher {
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
-    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await this.dispatchAlert(db, devices, message, sent, removed, failed);
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
@@ -629,8 +743,8 @@ export class FcmPushDispatcher {
 
   /**
    * Tin mới hoặc nhắc tên ở chat công việc / trao đổi chung dự án (`workspace.chat.message.created`, `workspace.mention.created`): đẩy FCM tới đúng
-   * danh sách người nhận Workspace đã chốt (thành viên dự án trừ người gửi và người tắt kênh; người được nhắc tên luôn có mặt). Thẻ theo TỪNG TIN
-   * ({@link chatNoticeTag}, cùng thẻ với Web Push) để tin bị xoá gỡ đúng thông báo của nó; mở thông báo vào `#chat/work/<id>` (app đọc ra `workChat`).
+   * danh sách người nhận Workspace đã chốt (thành viên dự án trừ người gửi và người tắt kênh; người được nhắc tên luôn có mặt). Thẻ theo LUỒNG
+   * ({@link chatWorkNoticeTag}, cùng thẻ với Web Push): một thông báo cho mỗi luồng, xoá tin mới nhất thay đúng thông báo đó; mở thông báo vào `#chat/work/<id>` (app đọc ra `workChat`).
    */
   async handleWorkspaceChat(db: ChatDb, type: string, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
@@ -645,7 +759,7 @@ export class FcmPushDispatcher {
     if (devices.length === 0) return none;
     const notice = workspacePushMessageFor(payload, await userDisplayName(db, payload.actorUserId));
     const deepLink = notice.url.slice(0, MAX_PUSH_DEEPLINK_LENGTH);
-    const tag = chatNoticeTag(payload.messageId);
+    const tag = chatWorkNoticeTag(payload.threadId);
     const message: FcmMessagePayload = {
       notification: { title: truncatePushText(notice.title, MAX_PUSH_TITLE_LENGTH), body: truncatePushText(notice.body, MAX_PUSH_BODY_LENGTH) },
       data: {
@@ -664,7 +778,7 @@ export class FcmPushDispatcher {
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
-    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await this.dispatchAlert(db, devices, message, sent, removed, failed);
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
@@ -675,7 +789,8 @@ export class FcmPushDispatcher {
   async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     const payload = parseWorkspaceDeletedPayload(raw);
-    if (!this.sender || !payload) return none;
+    // Thẻ theo luồng: xoá tin cũ hơn tin mới nhất thì không thay thông báo (của tin mới hơn) trên máy.
+    if (!this.sender || !payload || payload.latest === false) return none;
     if (!(await fcmTableReady(db))) return none;
     // Cả người thấy mọi dự án (họ cũng được báo tin gốc) để thông báo còn trên điện thoại của họ cũng được thay.
     const audience = [...new Set([...payload.recipientUserIds, ...(await projectAdminUserIds(db))])];
@@ -703,7 +818,7 @@ export class FcmPushDispatcher {
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
-    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await this.dispatchAlert(db, devices, message, sent, removed, failed);
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
@@ -729,7 +844,7 @@ export class FcmPushDispatcher {
       const sent: string[] = [];
       const removed: string[] = [];
       const failed: string[] = [];
-      await this.dispatchBatch(devices, bounded, sent, removed, failed);
+      await this.dispatchAlert(db, devices, bounded, sent, removed, failed);
       await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
       return { sent: sent.length, removed: removed.length, failed: failed.length };
     } catch {
@@ -848,7 +963,7 @@ export class FcmPushDispatcher {
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
-    await this.dispatchBatch(devices, message, sent, removed, failed);
+    await this.dispatchAlert(db, devices, message, sent, removed, failed);
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
@@ -867,7 +982,7 @@ export class FcmPushDispatcher {
 
   private async dispatchBatch(
     records: readonly FcmDeviceTokenRecord[],
-    message: FcmMessagePayload | FcmCallMessagePayload | FcmReadMessagePayload,
+    message: FcmMessagePayload | FcmCallMessagePayload | FcmReadMessagePayload | FcmBadgeMessagePayload,
     sent: string[],
     removed: string[],
     failed: string[],
@@ -876,7 +991,9 @@ export class FcmPushDispatcher {
     try {
       const tokens = records.map((item) => item.token);
       const results =
-        'read' in message
+        'badgeOnly' in message
+          ? await (this.sender.sendBadgeEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
+          : 'read' in message
           ? await (this.sender.sendReadEachForMulticast?.(tokens, message) ?? Promise.resolve([]))
           : 'kind' in message
             ? await (this.sender.sendCallEachForMulticast?.(tokens, message) ?? Promise.resolve([]))

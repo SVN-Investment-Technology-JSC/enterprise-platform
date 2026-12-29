@@ -4884,10 +4884,15 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         // Người nhận thông báo đẩy của tin (thành viên dự án): để worker thay thông báo cũ còn trên máy bằng chữ trung tính.
         const related = await relatedChatUsers(client, message.channelId, actorUserId);
         const channelRow = await client.query<Row>(`SELECT entity_id FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
+        // Thông báo đẩy gom theo luồng: chỉ thay thông báo trên máy khi tin bị xoá là tin mới nhất còn lại của luồng.
+        const newer = await client.query<Row>(
+          `SELECT 1 FROM workspace_schema.chat_messages WHERE channel_id = $1 AND id <> $2 AND NOT is_deleted AND created_at > $3 LIMIT 1`,
+          [message.channelId, message.id, message.createdAt],
+        );
         await writeOutbox(
           client,
           tenantId,
-          chatMessageDeletedEvent(message, actorUserId, related.userIds, str(channelRow.rows[0]?.entity_id)),
+          chatMessageDeletedEvent(message, actorUserId, related.userIds, str(channelRow.rows[0]?.entity_id), newer.rows.length === 0),
         );
         return message;
       });
@@ -8396,6 +8401,8 @@ export function chatMessageDeletedEvent(
   /** Những người có thể đã nhận thông báo đẩy của tin (thành viên dự án trừ người xoá): để worker thay thông báo đẩy còn trên máy. */
   recipientUserIds: readonly string[] = [],
   entityId = '',
+  /** Tin bị xoá là tin mới nhất còn lại của luồng (worker chỉ thay thông báo đẩy theo luồng khi đúng). Vắng: không ghi (coi như có). */
+  latest?: boolean,
 ): OutboxInput {
   return {
     type: WORKSPACE_CHAT_MESSAGE_DELETED_EVENT,
@@ -8407,6 +8414,7 @@ export function chatMessageDeletedEvent(
       actorUserId,
       ...(recipientUserIds.length > 0 ? { recipientUserIds: [...recipientUserIds] } : {}),
       ...(entityId ? { entityId } : {}),
+      ...(latest === undefined ? {} : { latest }),
     },
   };
 }

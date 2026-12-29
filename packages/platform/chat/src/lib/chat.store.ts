@@ -370,6 +370,29 @@ export async function pushRecipients(
 }
 
 /**
+ * Thành viên đang TẮT thông báo cuộc này và không được @nhắc (phần bù của {@link pushRecipients}): không được báo tin, chỉ nhận gói im lặng đổi số trên biểu
+ * tượng app. Tối đa {@link BADGE_USERS_CAP} người.
+ */
+export async function mutedRecipients(
+  db: ChatDb,
+  conversation: { readonly id: string; readonly kind: ChatConversationKind },
+  senderId: string,
+  mentioned: readonly string[],
+): Promise<string[]> {
+  const result = await db.query<{ id: string }>(
+    conversation.kind === 'company'
+      ? `SELECT u.id FROM core_schema.users u
+           JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
+          WHERE ${ACTIVE_USER} AND u.id <> $2 AND ${M_MUTED_NOW} AND NOT (u.id = ANY($3::uuid[])) LIMIT ${BADGE_USERS_CAP}`
+      : `SELECT m.user_id AS id FROM chat_schema.members m
+           JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
+          WHERE m.conversation_id = $1 AND m.left_at IS NULL AND m.user_id <> $2 AND ${M_MUTED_NOW} AND NOT (m.user_id = ANY($3::uuid[])) LIMIT ${BADGE_USERS_CAP}`,
+    [conversation.id, senderId, mentioned],
+  );
+  return result.rows.map((row) => String(row.id).toLowerCase());
+}
+
+/**
  * Người đã được chọn nhận thông báo đẩy của một tin lúc gửi: cùng quy tắc với {@link pushRecipients} nhưng tính tại
  * thời điểm gửi `sentAt` (thành viên lúc đó, kể cả người đã rời nhóm sau; người dùng tạo sau thì không). Dùng khi thu
  * hồi tin để chỉ thay thông báo trên máy của những người có thể đã nhận tin gốc. Trạng thái tắt thông báo lấy theo hiện
@@ -1780,4 +1803,56 @@ export async function writeUserSettings(db: ChatDb, userId: string, settings: { 
      ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, updated_at = now()`,
     [userId, settings.hideReadReceipts],
   );
+}
+
+/** Trần số người tính số chưa đọc trong MỘT lần đẩy (cuộc chung toàn công ty đông người: người ngoài trần không có số, app giữ số cũ). */
+export const BADGE_USERS_CAP = 200;
+
+/**
+ * Tổng chưa đọc của chat nội bộ cho từng người (số trên biểu tượng app iPhone/Android), cùng luật với chấm đỏ của web (`unreadWeight`): cuộc đang tắt thông báo
+ * chỉ tính tin nhắc tên mình (cả `@all`); không có tin chưa đọc mà đã "Đánh dấu chưa đọc" thì tính 1; mỗi cuộc tối đa {@link UNREAD_COUNT_CAP}. Người không
+ * có trong kết quả = 0. Tối đa {@link BADGE_USERS_CAP} người.
+ */
+export async function chatUnreadTotals(db: ChatDb, userIds: readonly string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(userIds.map((id) => id.toLowerCase()))].slice(0, BADGE_USERS_CAP);
+  const out = new Map<string, number>(ids.map((id) => [id, 0]));
+  if (ids.length === 0) return out;
+  const result = await db.query<{ user_id: string; total: string | number }>(
+    `WITH people AS (SELECT u.id AS user_id, u.created_at FROM core_schema.users u WHERE u.id = ANY($1::uuid[])),
+     mine AS (
+       SELECT p.user_id, c.id, ${M_MUTED_NOW} AS muted, ${M_MARKED_UNREAD} AS marked_unread,
+              GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at) AS read_mark
+         FROM people p
+         JOIN chat_schema.members m ON m.user_id = p.user_id AND m.left_at IS NULL
+         JOIN chat_schema.conversations c ON c.id = m.conversation_id AND c.kind <> 'company'
+       UNION ALL
+       SELECT p.user_id, c.id, ${M_MUTED_NOW}, ${M_MARKED_UNREAD},
+              GREATEST(COALESCE(m.last_read_at, p.created_at, c.created_at), m.cleared_at)
+         FROM people p
+         CROSS JOIN chat_schema.conversations c
+         LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = p.user_id
+        WHERE c.kind = 'company'
+     ),
+     counted AS (
+       SELECT mine.user_id, mine.muted, mine.marked_unread,
+              (SELECT count(*) FROM (
+                 SELECT 1 FROM chat_schema.messages x
+                  WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> mine.user_id
+                    AND ${unreadKind('x', 'mine.user_id')} AND NOT x.is_deleted
+                  LIMIT ${UNREAD_COUNT_CAP}) unread) AS unread,
+              (SELECT count(*) FROM (
+                 SELECT 1 FROM chat_schema.messages x
+                  WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> mine.user_id
+                    AND x.kind = 'text' AND NOT x.is_deleted
+                    AND (x.mentions @> ARRAY[mine.user_id]::uuid[] OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
+                  LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS mentions
+         FROM mine
+     )
+     SELECT user_id::text AS user_id,
+            sum(CASE WHEN muted THEN LEAST(mentions, unread) WHEN unread > 0 THEN unread WHEN marked_unread THEN 1 ELSE 0 END) AS total
+       FROM counted GROUP BY user_id`,
+    [ids],
+  );
+  for (const row of result.rows) out.set(row.user_id.toLowerCase(), Number(row.total) || 0);
+  return out;
 }

@@ -1054,6 +1054,8 @@ export class ChatService {
           hasImage: Number(attachments.rows[0]?.images ?? 0) > 0,
           mentionedUserIds: mentionedNow,
           recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, mentionedNow),
+          // Người tắt thông báo: không báo nhưng vẫn tăng số trên biểu tượng app (gói im lặng chỉ đổi số).
+          silentUserIds: await store.mutedRecipients(db, access.conversation, principal.userId, mentionedNow),
         },
         this.newId,
       );

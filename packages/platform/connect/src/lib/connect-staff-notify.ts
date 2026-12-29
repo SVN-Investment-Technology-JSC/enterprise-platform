@@ -84,33 +84,104 @@ export function connectMentions(mentionedIds: readonly string[] | undefined, id:
  * thoại này (trừ khi được @nhắc tên, kể cả `@all`). Tin không báo nhân viên ({@link connectStaffNotifies}): không ai.
  */
 export async function connectStaffPushRecipients(db: ConnectPushDb, payload: ConnectMessageSentPayload): Promise<string[]> {
+  return (await connectStaffPushAudience(db, payload)).notify;
+}
+
+/** Ứng viên trước khi xét tắt thông báo (xem {@link connectStaffPushRecipients}). */
+async function connectStaffPushCandidates(db: ConnectPushDb, payload: ConnectMessageSentPayload): Promise<string[]> {
   if (!connectStaffNotifies(payload)) return [];
   const holders = await Promise.all([...new Set(payload.recipientPermissions)].map(async (permission) => (await db.query<{ id: string }>(ACTIVE_HOLDERS_SQL, [permission])).rows.map((r) => r.id)));
   const sender = payload.senderId?.toLowerCase();
-  let candidates = [...new Set([...payload.staffRecipientIds, ...holders.flat()].map((id) => id.toLowerCase()))].filter((id) => id !== sender);
-  if (candidates.length === 0) return [];
-  if (payload.conversationKind === 'group') {
-    const members = new Set(
-      (
-        await db.query<{ participant_id: string }>(
-          `SELECT participant_id::text AS participant_id FROM connect_schema.participants
-            WHERE conversation_id = $1::uuid AND participant_type = 'staff' AND left_at IS NULL AND participant_id = ANY($2::uuid[])`,
-          [payload.conversationId, candidates],
-        )
-      ).rows.map((r) => r.participant_id.toLowerCase()),
-    );
-    candidates = candidates.filter((id) => members.has(id));
-    if (candidates.length === 0) return [];
-  }
-  const muted = new Set(
+  const candidates = [...new Set([...payload.staffRecipientIds, ...holders.flat()].map((id) => id.toLowerCase()))].filter((id) => id !== sender);
+  if (candidates.length === 0 || payload.conversationKind !== 'group') return candidates;
+  const members = new Set(
+    (
+      await db.query<{ participant_id: string }>(
+        `SELECT participant_id::text AS participant_id FROM connect_schema.participants
+          WHERE conversation_id = $1::uuid AND participant_type = 'staff' AND left_at IS NULL AND participant_id = ANY($2::uuid[])`,
+        [payload.conversationId, candidates],
+      )
+    ).rows.map((r) => r.participant_id.toLowerCase()),
+  );
+  return candidates.filter((id) => members.has(id));
+}
+
+/** Nhân viên (trong `candidates`) đang tắt thông báo hội thoại (vô thời hạn hoặc chưa tới giờ bật lại). */
+async function mutedStaff(db: ConnectPushDb, conversationId: string, candidates: readonly string[]): Promise<Set<string>> {
+  return new Set(
     (
       await db.query<{ participant_id: string }>(
         `SELECT participant_id::text AS participant_id FROM connect_schema.conversation_prefs
           WHERE conversation_id = $1::uuid AND participant_type = 'staff' AND participant_id = ANY($2::uuid[])
             AND coalesce(muted, false) AND (muted_until IS NULL OR muted_until > now())`,
-        [payload.conversationId, candidates],
+        [conversationId, candidates],
       )
     ).rows.map((r) => r.participant_id.toLowerCase()),
   );
-  return candidates.filter((id) => !muted.has(id) || connectMentions(payload.mentionedIds, id));
+}
+
+/** Trần số nhân viên tính số chưa đọc của khách trong một lần đẩy (như `BADGE_USERS_CAP` của chat nội bộ). */
+export const CONNECT_BADGE_USERS_CAP = 200;
+
+/**
+ * Tổng chưa đọc của KHÁCH cho từng nhân viên (cộng vào số trên biểu tượng app cùng chat nội bộ): các hội thoại của danh sách chat "Của tôi" (`chatList`: mình phụ
+ * trách, 1-1 riêng, được thêm làm thành viên, được chia sẻ đích danh; nhóm khách mình là thành viên), cùng luật đếm với `conversationViews` (tin chữ và thẻ ERP; 1-1
+ * chỉ tin của khách, nhóm tính cả đồng nghiệp) và với chấm đỏ của web (`unreadWeight`: đang tắt thông báo chỉ tính tin nhắc mình, kể cả `@all`; đánh dấu chưa đọc
+ * tính 1). Chưa tính chia sẻ theo đơn vị (cần cây tổ chức; app tự sửa số khi mở). Tenant chưa bật Connect: rỗng.
+ */
+export async function connectStaffUnreadTotals(db: ConnectPushDb, userIds: readonly string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(userIds.map((id) => id.toLowerCase()))].slice(0, CONNECT_BADGE_USERS_CAP);
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const ready = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+  if (!ready.rows[0]?.relation) return out;
+  const result = await db.query<{ user_id: string; total: string | number }>(
+    `WITH people AS (SELECT DISTINCT unnest($1::uuid[]) AS user_id),
+     mine AS (
+       SELECT p.user_id, c.id, c.kind
+         FROM people p
+         JOIN connect_schema.conversations c ON
+              (c.kind = 'direct' AND c.dissolved_at IS NULL
+               AND (c.assigned_user_id = p.user_id OR c.peer_staff_id = p.user_id
+                    OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = p.user_id AND mp.left_at IS NULL)
+                    OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
+                          AND (s.expires_at IS NULL OR s.expires_at > now()) AND s.grantee_type = 'user' AND s.grantee_id = p.user_id))))
+           OR (c.kind = 'group' AND EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = p.user_id AND gp.left_at IS NULL))
+         LEFT JOIN connect_schema.customer_accounts ca ON ca.id = c.customer_id
+        WHERE ca.status IS DISTINCT FROM 'deleted'
+     ),
+     counted AS (
+       SELECT mine.user_id,
+              (coalesce(pr.muted, false) AND (pr.muted_until IS NULL OR pr.muted_until > now())) AS muted,
+              coalesce(pr.marked_unread, false) AS marked_unread,
+              count(m.id) AS unread,
+              count(m.id) FILTER (WHERE mine.user_id = ANY(m.mentions) OR '${CHAT_MENTION_ALL_ID}'::uuid = ANY(m.mentions)) AS mentions
+         FROM mine
+         LEFT JOIN connect_schema.reads r ON r.conversation_id = mine.id AND r.participant_type = 'staff' AND r.participant_id = mine.user_id
+         LEFT JOIN connect_schema.conversation_prefs pr ON pr.conversation_id = mine.id AND pr.participant_type = 'staff' AND pr.participant_id = mine.user_id
+         LEFT JOIN connect_schema.messages m ON m.conversation_id = mine.id AND m.deleted_at IS NULL AND m.kind IN ('text', 'erp_card')
+              AND NOT (m.sender_type = 'staff' AND m.sender_id = mine.user_id) AND (mine.kind = 'group' OR m.sender_type = 'customer')
+              AND m.seq > greatest(coalesce(r.last_read_seq, 0), coalesce(pr.cleared_seq, 0))
+        GROUP BY mine.user_id, mine.id, pr.muted, pr.muted_until, pr.marked_unread
+     )
+     SELECT user_id::text AS user_id,
+            sum(CASE WHEN muted THEN LEAST(mentions, unread) WHEN unread > 0 THEN unread WHEN marked_unread THEN 1 ELSE 0 END) AS total
+       FROM counted GROUP BY user_id`,
+    [ids],
+  );
+  for (const row of result.rows) out.set(row.user_id.toLowerCase(), Number(row.total) || 0);
+  return out;
+}
+
+/**
+ * Như {@link connectStaffPushRecipients} nhưng trả cả người KHÔNG được báo vì đã tắt thông báo hội thoại (không được @nhắc): họ chỉ nhận gói im lặng đổi số trên
+ * biểu tượng app (không kêu, số vẫn tăng).
+ */
+export async function connectStaffPushAudience(db: ConnectPushDb, payload: ConnectMessageSentPayload): Promise<{ readonly notify: string[]; readonly silent: string[] }> {
+  const candidates = await connectStaffPushCandidates(db, payload);
+  if (candidates.length === 0) return { notify: [], silent: [] };
+  const muted = await mutedStaff(db, payload.conversationId, candidates);
+  const notify = candidates.filter((id) => !muted.has(id) || connectMentions(payload.mentionedIds, id));
+  const kept = new Set(notify);
+  return { notify, silent: candidates.filter((id) => !kept.has(id)) };
 }

@@ -14,3 +14,5 @@ export * from './lib/call-message.js';
 export * from './lib/call-message.store.js';
 export { CORE_CALL_ENDED_EVENT } from '@enterprise-platform/contracts-realtime';
 export * from './lib/push-privacy.js';
+// Số chưa đọc của chat nội bộ cho số trên biểu tượng app (worker cộng thêm số của khách ERP Connect).
+export { BADGE_USERS_CAP, chatUnreadTotals } from './lib/chat.store.js';

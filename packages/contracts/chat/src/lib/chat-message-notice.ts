@@ -38,6 +38,7 @@ export function parseMessagePayload(value: unknown): CoreChatMessagePayload | nu
     hasImage: record.hasImage === true,
     mentionedUserIds: ids(record.mentionedUserIds),
     recipientUserIds: ids(record.recipientUserIds),
+    ...(Array.isArray(record.silentUserIds) ? { silentUserIds: ids(record.silentUserIds) } : {}),
     ...(record.hidePreview === true ? { hidePreview: true } : {}),
   };
 }

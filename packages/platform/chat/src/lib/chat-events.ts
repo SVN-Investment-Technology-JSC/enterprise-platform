@@ -160,7 +160,7 @@ export async function writeChatSignals(
 
 /**
  * Có tin nhắn mới: worker gửi thông báo đẩy (Web Push) cho người nhận, để báo cả khi họ đã đóng hết tab ERP.
- * Không có ai nhận thì không ghi gì.
+ * Không có ai nhận (kể cả người chỉ nhận gói đổi số `silentUserIds`) thì không ghi gì.
  */
 export async function writeMessageEvent(
   db: ChatDb,
@@ -168,7 +168,7 @@ export async function writeMessageEvent(
   payload: CoreChatMessagePayload,
   newId: () => string = randomUUID,
 ): Promise<void> {
-  if (payload.recipientUserIds.length === 0) return;
+  if (payload.recipientUserIds.length === 0 && (payload.silentUserIds?.length ?? 0) === 0) return;
   await insertOutbox(db, tenantId, CORE_CHAT_MESSAGE_EVENT, payload.conversationId, payload, newId);
 }
 

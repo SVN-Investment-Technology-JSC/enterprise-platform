@@ -8,11 +8,12 @@ import { randomUUID } from 'node:crypto';
 import { chatExternalNoticeTag, chatPushPrivateTitle, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload, ConnectNoticePayload } from '@enterprise-platform/contracts-connect';
 import type { Pool } from 'pg';
-import { connectMentions, connectStaffNotifies, connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
+import { connectMentions, connectStaffNotifies, connectStaffPushAudience, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ConnectPlatformStore } from './lib/connect-platform-store.js';
+import { customerUnread } from './lib/connect-store.js';
 import { ConnectSecrets } from './lib/connect-secrets.js';
 import { schemaReady } from '@enterprise-platform/adapter-database';
-export { connectMentions, connectStaffNotifies, connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
+export { connectMentions, connectStaffNotifies, connectStaffPushAudience, connectStaffPushRecipients, connectStaffPushText, connectStaffUnreadTotals, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ZaloOaClient } from './lib/zalo-oa-client.js';
 import { ZaloOaService } from './lib/zalo-oa.service.js';
 import { resolveVapid, type ChatPushDispatcher, type FcmMulticastSender, type FcmPushDispatcher, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
@@ -239,7 +240,10 @@ export class ConnectPushDispatcher {
       if (this.fcm && appDevices.length > 0 && !delivered.has(`${account.id}:fcm`)) {
         let results: Awaited<ReturnType<FcmMulticastSender['sendEachForMulticast']>> = [];
         try {
+          // Số trên biểu tượng app của khách: tổng chưa đọc của khách ở doanh nghiệp này (không tính được thì app hiện 1 như trước).
+          const badge = await customerUnread(db as never, account.id).catch(() => undefined);
           results = await this.fcm.sendEachForMulticast(appDevices.map((d) => d.token), {
+            ...(badge === undefined ? {} : { badge }),
             notification: { title: content.title, body: content.body },
             data: { type, module: 'connect', tenantCode: tenant.code, conversationId, targetId: conversationId, deepLink: url, ...(account.unread > 0 ? { unread: String(account.unread) } : {}) },
             tag,
@@ -324,7 +328,7 @@ const CONNECT_CHAT_SOURCE_KEY = 'connect';
 
 /** Kênh đẩy của hạ tầng chat nội bộ (platform-chat) mà tin khách đi nhờ: FCM điện thoại và Web Push trình duyệt (cùng đăng ký thiết bị với chat nội bộ). */
 export interface ConnectStaffPushChannels {
-  readonly fcm?: (Pick<FcmPushDispatcher, 'sendToUsers'> & Partial<Pick<FcmPushDispatcher, 'sendReadToUser'>>) | null;
+  readonly fcm?: (Pick<FcmPushDispatcher, 'sendToUsers'> & Partial<Pick<FcmPushDispatcher, 'sendReadToUser' | 'sendBadgeToUsers'>>) | null;
   readonly web?: Pick<ChatPushDispatcher, 'sendToUsers'> | null;
 }
 
@@ -353,10 +357,12 @@ export class ConnectStaffPushDispatcher {
       // Tin đã thu hồi trong lúc chờ thì không đẩy nội dung.
       const alive = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.messages WHERE id = $1::uuid AND deleted_at IS NULL`, [message.messageId]);
       if (!alive.rows[0]?.n) return none;
-      const recipients = await connectStaffPushRecipients(db, message);
+      const { notify: recipients, silent } = await connectStaffPushAudience(db, message);
+      const tag = chatExternalNoticeTag(CONNECT_CHAT_SOURCE_KEY, message.conversationId);
+      // Đã tắt thông báo hội thoại: không kêu, không banner, nhưng số trên biểu tượng app vẫn tăng (gói im lặng chỉ đổi số).
+      if (silent.length > 0 && this.channels.fcm?.sendBadgeToUsers) await this.channels.fcm.sendBadgeToUsers(db as never, silent, message.conversationId, tag);
       if (recipients.length === 0) return none;
       const content = connectStaffPushText(message);
-      const tag = chatExternalNoticeTag(CONNECT_CHAT_SOURCE_KEY, message.conversationId);
       const webLink = connectStaffWebLink(message.conversationId);
       const [fcm, web] = await Promise.all([
         this.channels.fcm?.sendToUsers(db as never, recipients, {

@@ -1,7 +1,7 @@
 import type { CoreChatMessagePayload } from '@enterprise-platform/contracts-chat';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { fcmConfigFromEnv, logFcmBootStatus } from './fcm-config.js';
-import { FcmPushDispatcher, firebaseMulticastMessage, firebaseReadMulticastMessage, type FcmMulticastSender } from './fcm-dispatcher.js';
+import { FcmPushDispatcher, firebaseBadgeMulticastMessage, firebaseMulticastMessage, firebaseReadMulticastMessage, type FcmMulticastSender } from './fcm-dispatcher.js';
 
 const RECIPIENT_1 = '11111111-1111-4111-8111-111111111111';
 const RECIPIENT_2 = '33333333-3333-4333-8333-333333333333';
@@ -557,9 +557,9 @@ describe('FCM chat công việc và trao đổi chung dự án (workspace.chat.m
         messageId: MESSAGE,
         deepLink: `/dashboard#chat/work/${WORK}`,
         webLink: expect.stringContaining(`#chat/work/${WORK}`),
-        tag: `ep-chat:${MESSAGE}`,
+        tag: `ep-chat-w:${THREAD}`,
       },
-      tag: `ep-chat:${MESSAGE}`,
+      tag: `ep-chat-w:${THREAD}`,
     });
     // Người gửi không bao giờ được tra token.
     const lookups = db.query.mock.calls.filter(([sql]) => String(sql).includes('FROM core_schema.fcm_device_tokens t'));
@@ -603,11 +603,15 @@ describe('FCM chat công việc và trao đổi chung dự án (workspace.chat.m
     expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
     expect(sender.sendEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], {
       notification: { title: 'Tin nhắn đã được xoá', body: '' },
-      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, workId: WORK, tag: `ep-chat:${MESSAGE}`, deepLink: `/dashboard#chat/work/${WORK}` }),
-      tag: `ep-chat:${MESSAGE}`,
+      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, workId: WORK, tag: `ep-chat-w:${THREAD}`, deepLink: `/dashboard#chat/work/${WORK}` }),
+      tag: `ep-chat-w:${THREAD}`,
     });
     const none = { sent: 0, removed: 0, failed: 0 };
     await expect(dispatcher.handleWorkspaceDeleted(db as never, { messageId: MESSAGE, threadId: THREAD, actorUserId: ACTOR })).resolves.toEqual(none);
+    // Thẻ theo luồng: xoá một tin cũ hơn tin mới nhất thì không thay thông báo (đang là của tin mới hơn).
+    (sender.sendEachForMulticast as jest.Mock).mockClear();
+    await expect(dispatcher.handleWorkspaceDeleted(db as never, { messageId: MESSAGE, threadId: THREAD, entityId: WORK, actorUserId: ACTOR, recipientUserIds: [RECIPIENT_1], latest: false })).resolves.toEqual(none);
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
   });
 
   it('thông báo chuông sinh từ tin chat Workspace (trao đổi chung dự án) KHÔNG đẩy FCM lần hai; thông báo chuông khác của Workspace vẫn đẩy', async () => {
@@ -701,3 +705,72 @@ describe('FCM chat công việc: người thấy mọi dự án (quản trị) c
   });
 });
 
+
+
+describe('số trên biểu tượng app (badge) và gói im lặng chỉ đổi số', () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const C = '33333333-3333-4333-8333-333333333333';
+  const CONV = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const MSG = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const devices = [
+    { id: 'd1', user_id: A, token: 'token_a_aaaaaaaaaaaa', platform: 'ios' },
+    { id: 'd2', user_id: B, token: 'token_b_bbbbbbbbbbbb', platform: 'ios' },
+    { id: 'd3', user_id: C, token: 'token_c_cccccccccccc', platform: 'android' },
+  ];
+  const db = {
+    query: jest.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+      if (sql.includes('FROM core_schema.fcm_device_tokens t')) {
+        const wanted = (params?.[0] as string[]) ?? [];
+        return { rows: devices.filter((row) => wanted.includes(row.user_id)) };
+      }
+      if (sql.includes('chat_schema.messages')) return { rows: [] };
+      return { rows: [], rowCount: 1 };
+    }),
+  };
+  const senderOf = () =>
+    ({
+      sendEachForMulticast: jest.fn(async (tokens: readonly string[]) => tokens.map(() => ({ success: true }))),
+      sendBadgeEachForMulticast: jest.fn(async (tokens: readonly string[]) => tokens.map(() => ({ success: true }))),
+    }) as unknown as FcmMulticastSender & { sendEachForMulticast: jest.Mock; sendBadgeEachForMulticast: jest.Mock };
+  const payload = (over: Partial<CoreChatMessagePayload> = {}): CoreChatMessagePayload => ({
+    conversationId: CONV, conversationKind: 'group', conversationTitle: 'Nhóm', messageId: MSG, actorUserId: '99999999-9999-4999-8999-999999999999', actorName: 'An',
+    excerpt: 'Chào', attachmentCount: 0, hasImage: false, mentionedUserIds: [], recipientUserIds: [A, B], ...over,
+  });
+
+  it('gói hiển thị mang tổng chưa đọc thật của TỪNG người (iOS aps.badge, Android data.badge); chưa tính được thì như cũ (1)', async () => {
+    const sender = senderOf();
+    const badgeOf = jest.fn(async () => new Map([[A, 3], [B, 7]]));
+    await new FcmPushDispatcher(sender, { badgeOf }).handleChatMessage(db as never, payload());
+    expect(badgeOf).toHaveBeenCalledWith(db, [A, B]);
+    const calls = sender.sendEachForMulticast.mock.calls.map(([tokens, message]) => [tokens, (message as { badge?: number }).badge]);
+    expect(calls).toEqual([[['token_a_aaaaaaaaaaaa'], 3], [['token_b_bbbbbbbbbbbb'], 7]]);
+    const built = firebaseMulticastMessage(['t'], { notification: { title: 'x', body: 'y' }, data: { type: 'chat.message' }, badge: 5 });
+    expect(built.apns.payload.aps.badge).toBe(5);
+    expect(built.data.badge).toBe('5');
+    expect(firebaseMulticastMessage(['t'], { notification: { title: 'x', body: 'y' }, data: {} }).apns.payload.aps.badge).toBe(1);
+    // badgeOf lỗi: vẫn gửi (một lượt), không số.
+    const failing = senderOf();
+    await new FcmPushDispatcher(failing, { badgeOf: async () => { throw new Error('db'); } }).handleChatMessage(db as never, payload());
+    expect(failing.sendEachForMulticast).toHaveBeenCalledTimes(1);
+    expect((failing.sendEachForMulticast.mock.calls[0][1] as { badge?: number }).badge).toBeUndefined();
+  });
+
+  it('người tắt thông báo cuộc (silentUserIds): gói im lặng CHỈ đổi số (không banner, không âm), kể cả khi không ai khác được báo', async () => {
+    const sender = senderOf();
+    const dispatcher = new FcmPushDispatcher(sender, { badgeOf: async () => new Map([[A, 2], [C, 4]]) });
+    await dispatcher.handleChatMessage(db as never, payload({ recipientUserIds: [], silentUserIds: [C] }));
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+    expect(sender.sendBadgeEachForMulticast).toHaveBeenCalledWith(['token_c_cccccccccccc'], { badgeOnly: true, badge: 4, conversationId: CONV, tag: `ep-chat-c:${CONV}` });
+    const message = firebaseBadgeMulticastMessage(['t'], { badgeOnly: true, badge: 4, conversationId: CONV, tag: `ep-chat-c:${CONV}` });
+    expect(message.apns.payload.aps).toEqual({ badge: 4 });
+    expect(message.apns.headers).toMatchObject({ 'apns-push-type': 'alert', 'apns-priority': '5' });
+    expect(message).not.toHaveProperty('notification');
+    expect(message.data).toMatchObject({ type: 'chat.badge', badge: '4', conversationId: CONV });
+    // Không nối được bộ đếm: không gửi gói chỉ đổi số.
+    const plain = senderOf();
+    await new FcmPushDispatcher(plain).handleChatMessage(db as never, payload({ recipientUserIds: [], silentUserIds: [C] }));
+    expect(plain.sendBadgeEachForMulticast).not.toHaveBeenCalled();
+  });
+});

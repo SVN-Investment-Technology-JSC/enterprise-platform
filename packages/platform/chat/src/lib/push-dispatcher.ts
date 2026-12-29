@@ -197,7 +197,8 @@ export class ChatPushDispatcher {
   async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const payload = parseWorkspaceDeletedPayload(raw);
     const none = { sent: 0, removed: 0, failed: 0 };
-    if (!this.sender || !payload) return none;
+    // Thẻ theo luồng: thông báo trên máy là của tin mới nhất; xoá một tin cũ hơn thì không được thay thông báo đó.
+    if (!this.sender || !payload || payload.latest === false) return none;
     // Cả người thấy mọi dự án (họ cũng được báo tin gốc, xem `withProjectAdmins`) để thông báo còn trên máy của họ cũng được thay.
     const audience = [...new Set([...payload.recipientUserIds, ...(await projectAdminUserIds(db))])];
     const recipients = audience.filter((id) => id !== payload.actorUserId.toLowerCase());

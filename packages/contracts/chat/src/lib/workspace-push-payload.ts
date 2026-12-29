@@ -1,4 +1,4 @@
-import { chatNoticeTag, chatPushPrivateTitle, type ChatPushMessage, type ChatPushRecalledMessage } from './contracts-chat.js';
+import { chatPushPrivateTitle, chatWorkNoticeTag, type ChatPushMessage, type ChatPushRecalledMessage } from './contracts-chat.js';
 
 /**
  * Thông báo đẩy (Web Push) cho chat của Workspace: chat từng công việc và trao đổi chung của dự án. Phần này chỉ đọc payload
@@ -105,7 +105,8 @@ export function workspacePushMessageFor(payload: WorkspacePushPayload, actorName
     : 'Đã gửi tệp đính kèm';
   return {
     type: 'chat.message',
-    tag: chatNoticeTag(payload.messageId),
+    // Một thông báo cho mỗi luồng (gom được, đã đọc/xoá gỡ đúng thông báo đó), như chat nội bộ.
+    tag: chatWorkNoticeTag(payload.threadId),
     title: payload.hidePreview ? chatPushPrivateTitle(actorName) : `${actorName || 'Đồng nghiệp'} · ${where}${payload.mention ? ' nhắc đến bạn' : ''}`,
     body: payload.hidePreview ? '' : body,
     conversationId: payload.threadId,
@@ -121,6 +122,8 @@ export interface WorkspaceDeletedPushPayload {
   readonly entityId: string;
   readonly actorUserId: string;
   readonly recipientUserIds: string[];
+  /** Tin bị xoá là tin mới nhất (chưa xoá) của luồng lúc xoá; `false` = thông báo trên máy đang là của tin mới hơn, không được thay. Vắng (sự kiện cũ) = coi như có. */
+  readonly latest?: boolean;
 }
 
 export function parseWorkspaceDeletedPayload(value: unknown): WorkspaceDeletedPushPayload | null {
@@ -133,14 +136,15 @@ export function parseWorkspaceDeletedPayload(value: unknown): WorkspaceDeletedPu
     entityId: text(record.entityId),
     actorUserId: text(record.actorUserId),
     recipientUserIds: ids(record.recipientUserIds),
+    ...(typeof record.latest === 'boolean' ? { latest: record.latest } : {}),
   };
 }
 
-/** Thông báo thay thế khi tin bị xoá: cùng thẻ với thông báo của tin gốc, không mang tên người gửi hay nội dung. */
+/** Thông báo thay thế khi tin bị xoá: cùng thẻ (theo luồng) với thông báo của tin gốc, không mang tên người gửi hay nội dung. */
 export function workspaceDeletedPushMessageFor(payload: WorkspaceDeletedPushPayload): ChatPushRecalledMessage {
   return {
     type: 'chat.recalled',
-    tag: chatNoticeTag(payload.messageId),
+    tag: chatWorkNoticeTag(payload.threadId),
     title: 'Tin nhắn đã được xoá',
     body: '',
     conversationId: payload.threadId,

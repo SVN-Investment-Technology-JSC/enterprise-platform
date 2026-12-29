@@ -128,6 +128,26 @@ describe('thông báo đẩy cho NHÂN VIÊN khi khách nhắn (thay chuông)', 
     expect(d.fcm[0].userIds).toEqual([SHARED_2]);
   });
 
+  it('người tắt thông báo hội thoại: không banner nhưng nhận gói im lặng chỉ đổi số (cùng thẻ của hội thoại khách)', async () => {
+    const badges: Array<{ userIds: readonly string[]; conversationId: string; tag: string }> = [];
+    const fcm: Array<readonly string[]> = [];
+    const dispatcher = new ConnectStaffPushDispatcher({
+      fcm: {
+        sendToUsers: async (_db, userIds) => (fcm.push(userIds), { sent: userIds.length, removed: 0, failed: 0 }),
+        sendBadgeToUsers: async (_db, userIds, conversationId, tag) => (badges.push({ userIds, conversationId, tag }), { sent: userIds.length, removed: 0, failed: 0 }),
+      },
+    });
+    await dispatcher.handle(fakeDb({ muted: [MUTED] }), payload({ staffRecipientIds: [AGENT, MUTED] }));
+    expect(fcm).toEqual([[AGENT]]);
+    expect(badges).toEqual([{ userIds: [MUTED], conversationId: CONV, tag: `ep-chat-x:connect:${CONV}` }]);
+    // Chỉ còn người tắt thông báo: vẫn có gói đổi số, không có banner.
+    badges.length = 0;
+    fcm.length = 0;
+    await dispatcher.handle(fakeDb({ muted: [MUTED] }), payload({ staffRecipientIds: [MUTED] }));
+    expect(fcm).toEqual([]);
+    expect(badges.map((b) => b.userIds)).toEqual([[MUTED]]);
+  });
+
   it('nhân viên đọc hội thoại khách ở nơi khác: gói "đã đọc" gỡ thông báo cùng thẻ trên điện thoại của chính người đó; khách đọc / thay đổi khác thì không', async () => {
     const reads: Array<{ userId: string; conversationId: string; tag: string }> = [];
     const dispatcher = new ConnectStaffPushDispatcher({
