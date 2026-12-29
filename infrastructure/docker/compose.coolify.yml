@@ -44,6 +44,18 @@ x-platform-access-environment: &platform-access-environment
 x-production-image: &production-image
   pull_policy: always
 
+# Healthcheck của service Node (api, *-api, *-web, notification-worker) và livekit, office-preview: lệnh kiểm (test) lấy
+# từ HEALTHCHECK trong Dockerfile, ở đây chỉ giãn nhịp. Mỗi lần kiểm là một tiến trình `node -e` tốn ~0,3–0,4 giây CPU
+# (đo 29/12: container rảnh dùng 98% CPU cho healthcheck); 15 giây một lần nhân 24 container là ~0,5 nhân, chưa kể
+# dockerd/containerd (docs/toi-uu-ha-tang.md).
+# Lúc khởi động vẫn kiểm mỗi 2 giây (start_interval) trong tối đa 90 giây, nên chuỗi depends_on khi deploy không chậm đi.
+x-app-healthcheck: &app-healthcheck
+  interval: 30s
+  timeout: 3s
+  retries: 3
+  start_period: 90s
+  start_interval: 2s
+
 services:
   platform-db:
     image: postgres:17-alpine
@@ -55,10 +67,11 @@ services:
       - platform-db:/var/lib/postgresql/data
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U platform -d platform']
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 20
-      start_period: 5s
+      retries: 5
+      start_period: 120s
+      start_interval: 2s
     restart: unless-stopped
 
   tenant-db:
@@ -73,10 +86,11 @@ services:
       - tenant-db:/var/lib/postgresql/data
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U tenant -d postgres']
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 20
-      start_period: 5s
+      retries: 5
+      start_period: 120s
+      start_interval: 2s
     restart: unless-stopped
 
   rabbitmq:
@@ -115,10 +129,11 @@ services:
       - valkey:/data
     healthcheck:
       test: ['CMD-SHELL', 'valkey-cli --no-auth-warning --user realtime --pass "$$VALKEY_PASSWORD" ping | grep -q PONG']
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 20
-      start_period: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
     restart: unless-stopped
 
   minio:
@@ -135,10 +150,11 @@ services:
       - minio:/data
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://127.0.0.1:9000/minio/health/live']
-      interval: 5s
+      interval: 30s
       timeout: 3s
-      retries: 12
-      start_period: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
     restart: unless-stopped
 
   minio-init:
@@ -235,6 +251,7 @@ services:
       valkey:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   procedure-api:
@@ -259,6 +276,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   maintenance-api:
@@ -277,6 +295,7 @@ services:
       migrator:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   inventory-api:
@@ -297,6 +316,7 @@ services:
       procedure-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   finance-api:
@@ -318,6 +338,7 @@ services:
       procedure-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   hrm-api:
@@ -337,6 +358,7 @@ services:
       procedure-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   workspace-api:
@@ -365,6 +387,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   shared-api:
@@ -393,6 +416,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   social-api:
@@ -413,6 +437,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   crm-api:
@@ -433,6 +458,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   correspondence-api:
@@ -449,6 +475,7 @@ services:
       migrator:
         condition: service_completed_successfully
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   realtime-api:
@@ -499,6 +526,7 @@ services:
       valkey:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   # Máy chủ cuộc gọi (SFU LiveKit). Tín hiệu (HTTP/WebSocket) đi qua gateway ở /livekit/; hình và tiếng đi thẳng tới VPS qua các cổng dưới đây, nên các cổng này
@@ -535,6 +563,7 @@ services:
       - traefik.tcp.routers.erp-livekit-turn.tls.certresolver=letsencrypt
       - traefik.tcp.services.erp-livekit-turn.loadbalancer.server.port=5349
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   # Chuyển tệp Office đời cũ sang PDF để xem trước (Gotenberg/LibreOffice, docs/office-preview.md). CHỈ trong mạng nội bộ của stack:
@@ -552,6 +581,7 @@ services:
     security_opt:
       - no-new-privileges:true
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
     cpu_shares: 256
     deploy:
@@ -579,6 +609,7 @@ services:
       rabbitmq:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   worker:
@@ -699,6 +730,7 @@ services:
       api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   procedure-web:
@@ -708,6 +740,7 @@ services:
       procedure-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   maintenance-web:
@@ -717,6 +750,7 @@ services:
       maintenance-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   inventory-web:
@@ -726,6 +760,7 @@ services:
       inventory-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   finance-web:
@@ -737,6 +772,7 @@ services:
       finance-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   hrm-web:
@@ -750,6 +786,7 @@ services:
       realtime-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   workspace-web:
@@ -759,6 +796,7 @@ services:
       workspace-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   shared-web:
@@ -768,6 +806,7 @@ services:
       shared-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   social-web:
@@ -777,6 +816,7 @@ services:
       social-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   crm-web:
@@ -786,6 +826,7 @@ services:
       crm-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   correspondence-web:
@@ -795,6 +836,7 @@ services:
       correspondence-api:
         condition: service_healthy
     init: true
+    healthcheck: *app-healthcheck
     restart: unless-stopped
 
   gateway:
@@ -812,10 +854,11 @@ services:
         condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1/']
-      interval: 10s
+      interval: 30s
       timeout: 3s
-      retries: 12
-      start_period: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
     restart: unless-stopped
 
 volumes:
