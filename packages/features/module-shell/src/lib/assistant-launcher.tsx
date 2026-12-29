@@ -75,6 +75,21 @@ export function loadAssistantEnabled(): Promise<boolean> {
   return loadActiveModules().then((keys) => keys.has(ASSISTANT_MODULE_KEY));
 }
 
+/** Tenant đã bật phân hệ Trợ lý. Đang hỏi hoặc lỗi mạng thì là `false`. */
+export function useAssistantEnabled(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void loadAssistantEnabled().then((value) => {
+      if (active) setEnabled(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return enabled;
+}
+
 function currentPage(): string {
   return window.location.pathname + window.location.search + window.location.hash;
 }
@@ -101,7 +116,7 @@ const newRunId = () =>
  * Trợ lý thao tác màn hình nhận yêu cầu từ khung chat, hoặc gõ thẳng vào viên thuốc ở đỉnh trang (`ScreenAgentHud`).
  */
 export function AssistantLauncher({ className, hideButton = false }: AssistantLauncherProps) {
-  const [enabled, setEnabled] = useState(false);
+  const enabled = useAssistantEnabled();
   const [open, setOpen] = useState(false);
   // Tên + ảnh của Trợ lý AI do công ty đặt (mặc định "ERP AI" + icon chung).
   const assistant = useAssistantIdentity();
@@ -217,16 +232,6 @@ export function AssistantLauncher({ className, hideButton = false }: AssistantLa
 
   // Menu chuột phải ở mọi trang: mở Trợ lý (chỉ khi tenant bật phân hệ Trợ lý).
   useGlobalContextMenu(() => (enabled ? [{ id: 'assistant-open', label: 'Hỏi Trợ lý', shortcut: 'Ctrl+/', onSelect: openAssistant }] : null));
-
-  useEffect(() => {
-    let active = true;
-    void loadAssistantEnabled().then((value) => {
-      if (active) setEnabled(value);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   // Khi phân hệ Trợ lý bật: tải cấu hình Screen Agent và tự động nối tiếp phiên dang dở (nếu có) sau khi chuyển trang.
   useEffect(() => {

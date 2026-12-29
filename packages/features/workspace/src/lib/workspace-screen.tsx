@@ -4,6 +4,7 @@ import {
   assistantActionKeys,
   ModuleSettingsView,
   ModuleShell,
+  useAssistantEnabled,
   useAssistantSaved,
   useHashView,
   type ModuleNavItem,
@@ -48,6 +49,7 @@ const ReportsHub = lazyView(() => import('./components/reports-hub'), 'ReportsHu
 const ProjectGroupSettings = lazyView(() => import('./components/project-group-settings'), 'ProjectGroupSettings');
 const ProjectReportGroupSettings = lazyView(() => import('./components/project-report-group-settings'), 'ProjectReportGroupSettings');
 const ProjectCodeSettings = lazyView(() => import('./components/project-code-settings'), 'ProjectCodeSettings');
+const ProjectProposalSettings = lazyView(() => import('./components/project-proposal-settings'), 'ProjectProposalSettings');
 const CustomReportSettings = lazyView(() => import('./components/custom-report-settings'), 'CustomReportSettings');
 const ReportCenterSettings = lazyView(() => import('./components/report-center/report-center-settings'), 'ReportCenterSettings');
 const LabelSettings = lazyView(() => import('./components/label-settings'), 'LabelSettings');
@@ -144,6 +146,11 @@ const SETTINGS_SECTIONS = [
     id: 'project-code',
     label: 'Mã dự án',
     render: () => <ProjectCodeSettings />,
+  },
+  {
+    id: 'project-proposal',
+    label: 'Tạo dự án từ hợp đồng',
+    render: () => <ProjectProposalSettings />,
   },
   {
     id: 'labels',
@@ -372,6 +379,8 @@ export function WorkspaceScreen() {
   const canWriteCustomers = canWriteTasks && status?.capabilities?.canWriteCustomers !== false;
   const canDeleteCustomers = canWriteTasks && status?.capabilities?.canDeleteCustomers !== false;
   const canCreateProjects = canWriteTasks && status?.capabilities?.canCreateProjects !== false;
+  // Tạo dự án từ hợp đồng nhờ Trợ lý đọc, nên chỉ có khi công ty bật Trợ lý.
+  const assistantEnabled = useAssistantEnabled();
 
   /** Đang mở một dự án cụ thể (ở mục Dự án hoặc Khách hàng): công tắc khu vực nằm trong thẻ dự án thay vì hàng tiêu đề riêng. */
   const inOpenProject = (view === 'projects' || view === 'customers') && Boolean(urlProjectId);
@@ -491,6 +500,9 @@ export function WorkspaceScreen() {
           target={sub}
           canWriteTasks={canWriteTasks}
           canCreateProjects={canCreateProjects}
+          canProposeFromContract={canCreateProjects && assistantEnabled}
+          customersManagedByCrm={customersManagedByCrm}
+          canWriteCustomers={canWriteCustomers}
         />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
@@ -551,6 +563,9 @@ export function WorkspaceScreen() {
               onOpenWorkItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
               actionsSlot={listActionsSlot}
               canCreateProjects={canCreateProjects}
+              canProposeFromContract={canCreateProjects && assistantEnabled}
+              customersManagedByCrm={customersManagedByCrm}
+              canWriteCustomers={canWriteCustomers}
               canWriteDocuments={canWriteDocs}
               canDeleteDocuments={canDelete}
               canViewProjectTrash={Boolean(

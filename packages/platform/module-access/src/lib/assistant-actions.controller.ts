@@ -8,6 +8,8 @@ import {
   type AssistantCatalogItem,
   type AssistantExtractCatalog,
   type AssistantExtractItem,
+  type AssistantOutlineCatalog,
+  type AssistantOutlineItem,
   type AssistantReadCatalog,
   type AssistantReadItem,
   type AssistantSummaryCatalog,
@@ -23,6 +25,7 @@ export interface AssistantCatalogResponse {
   readonly reads: readonly AssistantReadItem[];
   readonly summaries: readonly AssistantSummaryItem[];
   readonly extracts: readonly AssistantExtractItem[];
+  readonly outlines: readonly AssistantOutlineItem[];
 }
 
 /** Danh mục chỉ đọc của phân hệ; loại nào không có thì bỏ. */
@@ -31,11 +34,12 @@ export interface AssistantReadOnlyCatalogs {
   readonly reads?: AssistantReadCatalog;
   readonly summaries?: AssistantSummaryCatalog;
   readonly extracts?: AssistantExtractCatalog;
+  readonly outlines?: AssistantOutlineCatalog;
 }
 
 /**
  * Controller `GET v1/assistant/actions` cho API của một phân hệ: trả các thao tác Trợ lý mà người gọi làm được, và các bản
- * tóm tắt danh sách, nguồn số liệu, tóm tắt hồ sơ, khai báo đọc chứng từ người gọi xem được.
+ * tóm tắt danh sách, nguồn số liệu, tóm tắt hồ sơ, khai báo đọc chứng từ, đọc tài liệu dài người gọi xem được.
  *
  * Mỗi khoá quyền của danh mục được hỏi Platform bằng `ModuleAccess.decision`, đúng đường guard của phân hệ đang dùng,
  * nên kết quả trùng với những gì người đó làm được trên màn hình và đổi ngay khi quản trị đổi quyền. Controller tự
@@ -54,7 +58,9 @@ export function assistantActionsController(
   const reads = Object.values(readOnly.reads ?? {});
   const summaries = Object.values(readOnly.summaries ?? {});
   const extracts = Object.values(readOnly.extracts ?? {});
-  const permissions = [...new Set([...actions, ...briefs, ...reads, ...summaries, ...extracts].map((item) => item.permission))];
+  const outlines = Object.values(readOnly.outlines ?? {});
+  const declared = [...actions, ...briefs, ...reads, ...summaries, ...extracts, ...outlines];
+  const permissions = [...new Set(declared.map((item) => item.permission))];
 
   @Controller('v1/assistant')
   class AssistantActionsController {
@@ -70,6 +76,7 @@ export function assistantActionsController(
         reads: reads.filter(may).map(toAssistantItem),
         summaries: summaries.filter(may).map(toAssistantItem),
         extracts: extracts.filter(may).map(toAssistantItem),
+        outlines: outlines.filter(may).map(toAssistantItem),
       };
     }
   }

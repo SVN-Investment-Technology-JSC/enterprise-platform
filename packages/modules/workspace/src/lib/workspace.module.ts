@@ -94,6 +94,10 @@ import {
 import { WorkspaceChatReminderService } from './application/workspace-chat-reminder.service.js';
 import { PostgresWorkspaceChatReminderStore } from './infrastructure/postgres-workspace-chat-reminder.store.js';
 import { WorkspaceChatRemindersController } from './presentation/workspace-chat-reminders.controller.js';
+import { CRM_CONTRACT_SOURCE, type CrmContractSource } from './application/project-proposal.port.js';
+import { ProjectProposalService } from './application/project-proposal.service.js';
+import { HttpCrmContractSource } from './infrastructure/http-crm-contract-source.js';
+import { ProjectProposalsController } from './presentation/project-proposals.controller.js';
 
 /** Bộ dựng tệp báo cáo, chỉ nạp thư viện khi có người xuất. */
 const REPORT_RENDERERS: ReportRenderers = {
@@ -118,6 +122,7 @@ const REPORT_RENDERERS: ReportRenderers = {
   controllers: [
     WorkspaceController,
     RelatedObjectsController,
+    ProjectProposalsController,
     ProjectReportGroupsController,
     ProjectRefsController,
     WorkspaceChatRemindersController,
@@ -156,6 +161,38 @@ const REPORT_RENDERERS: ReportRenderers = {
       provide: WorkspaceApplication,
       useFactory: (store: WorkspaceStore, crm: CrmCustomerDirectory) => new WorkspaceApplication(store, crm),
       inject: [WORKSPACE_STORE, CRM_CUSTOMER_DIRECTORY],
+    },
+    // Tạo dự án từ hợp đồng: đọc Kinh doanh qua HTTP bằng phiên người dùng.
+    { provide: CRM_CONTRACT_SOURCE, useFactory: (): CrmContractSource => new HttpCrmContractSource() },
+    {
+      provide: ProjectProposalService,
+      useFactory: (
+        store: WorkspaceStore,
+        projects: ProjectService,
+        workItems: WorkItemService,
+        contracts: ContractService,
+        related: RelatedObjectService,
+        crm: CrmContractSource,
+        crmCustomers: CrmCustomerLinkService,
+      ) =>
+        new ProjectProposalService({
+          store,
+          projects,
+          workItems,
+          contracts,
+          related,
+          crm,
+          crmCustomers,
+        }),
+      inject: [
+        WORKSPACE_STORE,
+        ProjectService,
+        WorkItemService,
+        ContractService,
+        RelatedObjectService,
+        CRM_CONTRACT_SOURCE,
+        CrmCustomerLinkService,
+      ],
     },
     {
       // Một thực thể cho cả module: cache danh bạ 60 giây nằm trong nó.

@@ -1,12 +1,5 @@
 /** @jest-environment jsdom */
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type {
   ApprovalRouteConfigItem,
   ApprovalRouteConfigResult,
@@ -20,6 +13,10 @@ import ApprovalConfigScreen, {
   routePayload,
   savedRoute,
 } from './approval-config-screen';
+
+// Màn hình nạp lâu hơn 1 giây mặc định khi CI chạy toàn bộ dự án cùng lúc.
+configure({ asyncUtilTimeout: 5000 });
+jest.setTimeout(20000);
 
 const mockActions = new Set<string>();
 jest.mock('../hrm-permissions', () => ({

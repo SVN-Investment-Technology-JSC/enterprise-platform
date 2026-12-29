@@ -1,6 +1,13 @@
 'use client';
 
-import type { AssistantBriefResponse, AssistantExtractResponse, AssistantSummaryResponse } from '@enterprise-platform/contracts-assistant';
+import type {
+  AssistantBriefResponse,
+  AssistantExtractResponse,
+  AssistantOutlineInput,
+  AssistantOutlineRequest,
+  AssistantOutlineResponse,
+  AssistantSummaryResponse,
+} from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { loadAssistantEnabled } from './assistant-launcher';
@@ -55,6 +62,8 @@ export function askAssistant<TReply extends AssistantBriefResponse | AssistantSu
 
 /** Đọc chứng từ có thể tốn hai lượt AI (lớp chữ rồi ảnh trang) nên chờ lâu hơn hỏi thường. */
 const FILE_GIVE_UP_MS = 180_000;
+/** Tài liệu dài: chờ lượt rồi viết cả dàn ý. */
+const OUTLINE_GIVE_UP_MS = 360_000;
 const FILE_RETRY_MS = 4_000;
 const REF = /^[0-9a-f]{64}$/;
 
@@ -68,25 +77,26 @@ async function send(path: string, init: RequestInit): Promise<unknown> {
   return UNAVAILABLE;
 }
 
+type FinalReply<TReply> = Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE;
+
 /**
- * Gửi thẳng một tệp chưa lưu cho Trợ lý đọc (`POST /api/assistant/v1/{path}/upload`, multipart, trường `file`), đang đọc thì
- * hỏi lại bằng `{ ref }` ở `POST /api/assistant/v1/{path}`. Không ghi gì vào phân hệ. Lỗi, phản hồi sai khung, đang đọc mà
- * không có `ref`, hay quá `giveUpMs` đều thành `unavailable`; tệp không bao giờ gửi lại. Trả về hàm dừng: huỷ yêu cầu đang
- * gửi và không báo gì nữa.
+ * Gửi lượt đầu bằng `first`, đang đọc thì hỏi lại bằng `{ ref }` ở `POST /api/assistant/v1/{path}`. Lỗi, phản hồi sai khung,
+ * đang đọc mà không có `ref`, hay quá `giveUpMs` đều thành `unavailable`; lượt đầu không bao giờ gửi lại. Trả về hàm dừng: huỷ
+ * yêu cầu đang gửi và không báo gì nữa.
  */
-export function askAssistantFile<TReply extends AssistantExtractResponse = AssistantExtractResponse>(
+function askUntilDone<TReply>(
   path: string,
-  file: Blob,
-  onReply: (reply: Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE) => void,
-  options: { readonly giveUpMs?: number } = {},
+  first: (signal: AbortSignal) => Promise<unknown>,
+  onReply: (reply: FinalReply<TReply>) => void,
+  giveUpMs: number,
 ): () => void {
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ref: string | undefined;
   // Dừng (gỡ tệp, lưu phiếu, rời form) thì huỷ luôn yêu cầu đang gửi, không chỉ bỏ câu trả lời.
   const abort = new AbortController();
-  const deadline = Date.now() + (options.giveUpMs ?? FILE_GIVE_UP_MS);
-  const finish = (reply: Exclude<TReply, { status: 'pending' }> | typeof UNAVAILABLE) => {
+  const deadline = Date.now() + giveUpMs;
+  const finish = (reply: FinalReply<TReply>) => {
     if (active) onReply(reply);
     active = false;
   };
@@ -94,7 +104,7 @@ export function askAssistantFile<TReply extends AssistantExtractResponse = Assis
     if (!active) return;
     const status = typeof reply === 'object' && reply !== null ? (reply as { status?: unknown }).status : undefined;
     if (status !== 'pending') {
-      finish(typeof status === 'string' ? (reply as Exclude<TReply, { status: 'pending' }>) : UNAVAILABLE);
+      finish(typeof status === 'string' ? (reply as FinalReply<TReply>) : UNAVAILABLE);
       return;
     }
     const pending = reply as { retryAfterMs?: unknown; ref?: unknown };
@@ -113,15 +123,59 @@ export function askAssistantFile<TReply extends AssistantExtractResponse = Assis
       }).then(handle);
     }, wait);
   };
-  const form = new FormData();
-  form.append('file', file, file instanceof File ? file.name : 'file');
-  // Không đặt content-type: trình duyệt tự ghi boundary của multipart.
-  void send(`${path}/upload`, { body: form, signal: abort.signal }).then(handle);
+  void first(abort.signal).then(handle);
   return () => {
     active = false;
     clearTimeout(timer);
     abort.abort();
   };
+}
+
+/** Thân multipart có trường `file`. Không đặt content-type khi gửi: trình duyệt tự ghi boundary. */
+function fileForm(file: Blob): FormData {
+  const form = new FormData();
+  form.append('file', file, file instanceof File ? file.name : 'file');
+  return form;
+}
+
+/**
+ * Gửi thẳng một tệp chưa lưu cho Trợ lý đọc (`POST /api/assistant/v1/{path}/upload`, multipart, trường `file`). Không ghi gì vào
+ * phân hệ. Trả về hàm dừng.
+ */
+export function askAssistantFile<TReply extends AssistantExtractResponse = AssistantExtractResponse>(
+  path: string,
+  file: Blob,
+  onReply: (reply: FinalReply<TReply>) => void,
+  options: { readonly giveUpMs?: number } = {},
+): () => void {
+  const form = fileForm(file);
+  return askUntilDone<TReply>(path, (signal) => send(`${path}/upload`, { body: form, signal }), onReply, options.giveUpMs ?? FILE_GIVE_UP_MS);
+}
+
+/** Câu trả lời cuối khi Trợ lý đọc tài liệu dài. */
+export type AssistantOutlineReply = FinalReply<AssistantOutlineResponse>;
+
+/**
+ * Nhờ Trợ lý đọc một tài liệu dài thành dàn ý theo khai báo `key` (`defineAssistantOutlines`). `file` là tệp chưa lưu, hoặc đường vé
+ * tải của tệp đã lưu; bỏ trống thì chỉ đọc `input.text`. Không ghi gì vào phân hệ. Trả về hàm dừng.
+ */
+export function askAssistantOutline(
+  key: string,
+  source: { readonly file?: Blob | string; readonly input: AssistantOutlineInput },
+  onReply: (reply: AssistantOutlineReply) => void,
+): () => void {
+  const path = `outlines/${key}`;
+  const { file, input } = source;
+  const first = (signal: AbortSignal) => {
+    if (file instanceof Blob) {
+      const form = fileForm(file);
+      form.append('input', JSON.stringify(input));
+      return send(`${path}/upload`, { body: form, signal });
+    }
+    const body: AssistantOutlineRequest = file ? { file, input } : { input };
+    return send(path, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  };
+  return askUntilDone<AssistantOutlineResponse>(path, first, onReply, OUTLINE_GIVE_UP_MS);
 }
 
 /**
