@@ -474,6 +474,33 @@ export class ConnectCustomerController {
     return this.customers.chat.pin(principal.tenantId, viewer, id, true);
   }
 
+  /** Nhắc hẹn (mirror chat nội bộ): khách chỉ tạo "Nhắc tôi" (`audience: 'ALL'` → 400); thấy thêm nhắc "Cả cuộc" của nhân viên. */
+  @Get('chat/reminders/conversations/:conversationId')
+  @Header('Cache-Control', NO_STORE)
+  async reminders(@Req() request: Request, @Param('conversationId') conversationId: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.reminders.list(principal.tenantId, viewer, conversationId);
+  }
+
+  @Post('chat/reminders/conversations/:conversationId')
+  async createReminder(@Req() request: Request, @Param('conversationId') conversationId: string, @Body() body: unknown) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.reminders.create(principal.tenantId, viewer, conversationId, body);
+  }
+
+  @Patch('chat/reminders/:reminderId')
+  async updateReminder(@Req() request: Request, @Param('reminderId') reminderId: string, @Body() body: unknown) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.reminders.update(principal.tenantId, viewer, reminderId, body);
+  }
+
+  @Delete('chat/reminders/:reminderId')
+  @HttpCode(204)
+  async removeReminder(@Req() request: Request, @Param('reminderId') reminderId: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.reminders.remove(principal.tenantId, viewer, reminderId);
+  }
+
   @Delete('chat/messages/:id/pin')
   async unpin(@Req() request: Request, @Param('id') id: string) {
     const { principal, viewer } = await this.writer(request);

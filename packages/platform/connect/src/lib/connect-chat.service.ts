@@ -50,6 +50,7 @@ import { ConnectScope, type ScopeActor } from './connect-scope.js';
 import { ConnectPrivacy, liveMessageSql } from './connect-privacy.js';
 import { MessageActionsSchema, notHiddenSql, readMessageSettings, savedMessageIds } from './connect-message-actions.store.js';
 import type { StoredLocation } from '@enterprise-platform/platform-chat/location';
+import { ConnectReminders } from './connect-reminders.js';
 import { ConnectLocations, connectLocationView, insertFirstPoint, pointsReady, prepareConnectLocation, type StoredConnectLocation } from './connect-location.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
@@ -119,6 +120,8 @@ export class ConnectChat {
   readonly privacy: ConnectPrivacy;
   /** Chia sẻ vị trí trực tiếp: cập nhật, dừng, hành trình (`connect-location.ts`, migration core 0088). */
   readonly locations: ConnectLocations;
+  /** Nhắc hẹn trong hội thoại (`connect-reminders.ts`, migration core 0087). */
+  readonly reminders: ConnectReminders;
   /** Bảng của thao tác tin nhắn (0074: lưu tin, xoá với tôi, mẫu trả lời nhanh) đã có chưa, theo tenant. */
   readonly actionsSchema = new MessageActionsSchema();
   /** Thẻ ERP vừa được dựng vào DTO (W4 làm mới thẻ cũ ở nền khi có người mở hội thoại); vắng = không làm mới. */
@@ -136,6 +139,7 @@ export class ConnectChat {
     this.groups = new ConnectGroups(databases, this, storage);
     this.privacy = new ConnectPrivacy(databases);
     this.locations = new ConnectLocations(databases, this);
+    this.reminders = new ConnectReminders(databases, this);
   }
 
   /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */

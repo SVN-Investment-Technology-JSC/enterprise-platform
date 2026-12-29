@@ -140,7 +140,7 @@ import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIn
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
-import { connectGroupEventsReady, sweepConnectGroupEventReminders } from '@enterprise-platform/platform-connect/events-sweep';
+import { connectGroupEventsReady, connectRemindersReady, sweepConnectGroupEventReminders, sweepConnectReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
@@ -1240,6 +1240,24 @@ async function processConnectMeetingJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[connect] Tenant ${tenantId}: nhắc ${result.reminders} cuộc họp online với khách.`);
 }
 
+const connectReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc hẹn trong CHAT VỚI KHÁCH (ERP Connect, core 0087): cùng nhịp 30 giây với nhắc hẹn chat nội bộ. Nhân viên nhận `connect.staff.notice` (chuông,
+ * đẩy, trợ lý), khách nhận `connect.notice` (hàng đợi `connect.push.v1`). Chống gửi trùng nằm trong `sweepConnectReminders` (khoá dòng, `fired_at` cùng
+ * giao dịch). Tenant chưa chạy migration core 0087 thì bỏ qua.
+ */
+async function processConnectReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  connectReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectRemindersReady(pool))) return;
+  const result = await sweepConnectReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat với khách.`);
+}
+
 const workspaceChatReminderLastRun = new Map<string, number>();
 
 /**
@@ -1287,7 +1305,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processAmisTick, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processAmisTick, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs, processConnectReminderJobs]) {
         try {
           await step(database);
         } catch (error) {

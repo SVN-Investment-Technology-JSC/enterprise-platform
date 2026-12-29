@@ -75,8 +75,8 @@ export const CONNECT_CUSTOMER_REGISTERED_EVENT = 'connect.customer.registered';
 export const CONNECT_NOTICE_EVENT = 'connect.notice';
 export interface ConnectNoticePayload {
   readonly conversationId: string;
-  /** `event`: nhắc/tạo sự kiện nhóm; `invite`: được duyệt vào doanh nghiệp (phần W3). */
-  readonly kind: 'added' | 'poll' | 'event' | 'invite';
+  /** `event`: nhắc/tạo sự kiện nhóm; `invite`: được duyệt vào doanh nghiệp (phần W3); `reminder`: nhắc hẹn trong chat đến giờ (29/12). */
+  readonly kind: 'added' | 'poll' | 'event' | 'invite' | 'reminder';
   readonly actorName: string;
   readonly groupTitle: string | null;
   readonly text: string;
