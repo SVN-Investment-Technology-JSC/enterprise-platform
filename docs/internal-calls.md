@@ -284,11 +284,13 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
   20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
 - Mốc micro/tiếng (29/12, sự cố 17031500: người nhận vào phòng 1,8 s nhưng micro tới máy chủ 13 s sau): `mic_opening` bắt đầu mở micro của mình (lần đầu trong
   cuộc); `mic_published` LiveKit đã xác nhận phát micro, `detail` `ms=<từ mic_opening>`; `mic_failed` mở/phát micro hỏng, `detail`
-  `permission|busy|timeout|other` (không gửi nội dung lỗi gốc); `remote_mic` lần đầu thấy micro của người kia đã phát và mình đã đăng ký nhận, `detail`
-  `ms=<từ lúc người đó vào phòng>`; `audio_heard` lần đầu THỰC SỰ có tiếng người kia (luồng đã đăng ký, không tắt tiếng, đã có gói tiếng), gửi NGAY.
+  `permission|busy|timeout|other` (không gửi nội dung lỗi gốc; `timeout` = mở quá 10 s chưa phát, phát được sau đó vẫn có `mic_published`); `remote_mic` lần đầu thấy micro của người kia đã phát và mình đã đăng ký nhận, `detail`
+  `ms=<từ lúc người đó vào phòng>`; `audio_heard` lần đầu THỰC SỰ có tiếng người kia (luồng đã đăng ký, không tắt tiếng, `packetsReceived`/`bytesReceived` > 0, hỏi mỗi 300 ms; không
+  đọc được số liệu thì tính từ lúc đăng ký nhận), gửi NGAY.
   `remote_audio` giữ nguyên nghĩa (máy chủ dùng làm `connectedAt`), `detail` `heard` (nhận được luồng tiếng) hoặc `no_mic` (người kia không phát micro quá 3 s).
   Mỗi mốc một lần mỗi cuộc. Giao diện cuộc 1-1 chỉ đếm giờ khi có tiếng thật ("Đang chờ tiếng…"; người kia có micro nhưng tự tắt vẫn coi là thông; vào phòng
-  10 s chưa có micro thì "Chưa nghe được tiếng của <tên>" và đếm giờ).
+  10 s chưa PHÁT micro thì "Chưa nghe được tiếng của <tên>" và đếm giờ; đã phát mà chưa có gói tiếng vẫn "Đang chờ tiếng…"; micro tới muộn thì dòng báo
+  biến mất, đồng hồ chạy tiếp). Cùng luật cho cuộc gọi với khách ERP Connect (cổng khách, cá nhân, cầu nối, trợ lý) và app mobile.
 - Luôn **204** (sai dạng, không thuộc cuộc gọi, quá 30 lần/phút cũng 204: đo đạc không làm phiền cuộc gọi); 401 chưa đăng nhập, 403 `Origin` lạ. Nhận cả thân
   `text/plain` (`sendBeacon`). Chỉ người trong cuộc; cuộc đã kết thúc vẫn nhận (bản ghi giữ 10 phút sau khi kết thúc). Máy chủ cũ (chưa có đường này) trả 404:
   app tắt đo đạc.
