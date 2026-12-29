@@ -184,7 +184,11 @@ export class ConnectCustomerService {
     const platform = ['web', 'android', 'ios'].includes(String(body.platform)) ? String(body.platform) : body.kind === 'webpush' ? 'web' : 'android';
     // iPhone: token VoIP (PushKit, chuỗi hex) để đổ chuông cuộc gọi khi app đã tắt hẳn; sai dạng thì bỏ qua (vẫn nhận FCM).
     const voip = body.kind === 'fcm' && platform === 'ios' && typeof body.voipToken === 'string' && /^[0-9a-f]{32,200}$/i.test(body.voipToken.trim()) ? body.voipToken.trim().toLowerCase() : null;
-    const ok = await store.upsertDevice(await this.databases.pool(p.tenantId), {
+    const db = await this.databases.pool(p.tenantId);
+    // Đăng ký qua cầu nối tài khoản ERP: máy này giờ thuộc phiên nhân viên → tắt các dòng cũ cùng token (kể cả của khách khác trong doanh nghiệp này) để
+    // không còn VoIP nào đổ CallKit vào máy, và để dòng mới không bị dòng cũ chặn.
+    if (await store.isBridgeSession(db, p.sessionId)) await store.releaseDeviceTokens(db, { kind: body.kind, token, voipToken: voip });
+    const ok = await store.upsertDevice(db, {
       accountId: p.accountId, sessionId: p.sessionId, kind: body.kind, platform, token, keys: body.kind === 'webpush' ? { p256dh: body.keys?.p256dh, auth: body.keys?.auth } : null,
       voipToken: voip, apnsSandbox: voip ? body.apnsSandbox === true : false,
     });

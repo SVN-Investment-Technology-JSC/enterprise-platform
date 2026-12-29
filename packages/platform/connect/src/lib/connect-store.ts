@@ -314,6 +314,37 @@ export async function upsertDevice(
   return (result.rowCount ?? 0) > 0;
 }
 
+/**
+ * Biểu thức SQL "phiên `alias` là phiên của CẦU NỐI tài khoản ERP" (nhân viên ERP là khách của doanh nghiệp này, `ConnectPartnerBridge.openSession`): có cột
+ * `source` (migration core 0070) thì `source = 'erp'`; DB cũ chưa có cột thì nhận theo thiết bị `SVN ERP (<mã>)` và không gắn phiên định danh.
+ */
+export function bridgeSessionSql(alias: string, withSource: boolean): string {
+  return withSource
+    ? `coalesce(${alias}.source = 'erp', false)`
+    : `coalesce(${alias}.user_agent LIKE 'SVN ERP (%' AND ${alias}.identity_session_id IS NULL, false)`;
+}
+
+/** Phiên `sessionId` có phải phiên của cầu nối tài khoản ERP không ({@link bridgeSessionSql}). */
+export async function isBridgeSession(db: Db, sessionId: string): Promise<boolean> {
+  const withSource = await hasColumn(db, 'customer_sessions', 'source');
+  const result = await db.query<{ bridge: boolean }>(`SELECT ${bridgeSessionSql('s', withSource)} AS bridge FROM connect_schema.customer_sessions s WHERE s.id = $1`, [sessionId]);
+  return result.rows[0]?.bridge === true;
+}
+
+/**
+ * Máy vừa đăng ký qua CẦU NỐI tài khoản ERP: tắt mọi dòng thiết bị khác (mọi tài khoản trong doanh nghiệp này) có cùng token đẩy hoặc cùng token VoIP của máy
+ * đó. Không làm thì dòng cũ (vd. máy trước kia là khách SĐT, chưa đăng xuất) vẫn giữ token VoIP: iOS bắt hiện CallKit khi nhận VoIP nên máy đang ở phiên nhân
+ * viên sẽ loé màn nghe máy mà không vào được cuộc; và `upsertDevice` bị dòng cũ chặn. Trả số dòng đã tắt.
+ */
+export async function releaseDeviceTokens(db: Db, input: { kind: 'webpush' | 'fcm'; token: string; voipToken?: string | null }): Promise<number> {
+  const result = await db.query(
+    `UPDATE connect_schema.customer_devices SET disabled_at = now()
+      WHERE disabled_at IS NULL AND ((kind = $1 AND token = $2) OR ($3::text IS NOT NULL AND voip_token = $3::text))`,
+    [input.kind, input.token, input.voipToken ?? null],
+  );
+  return result.rowCount ?? 0;
+}
+
 export async function removeDevice(db: Db, accountId: string, kind: string, token: string): Promise<void> {
   await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE account_id = $1 AND kind = $2 AND token = $3`, [accountId, kind, token]);
 }

@@ -274,5 +274,34 @@ integration('ERP Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
       fcmSent.length = 0;
       expect(await dispatcher.handleIncoming(A().pool, { ...incoming, callId: randomUUID() })).toEqual({ webpush: 1, fcm: 0, voip: 0 });
     });
+
+    it('máy đăng ký qua cầu nối tài khoản ERP: tắt dòng cũ cùng token (khách khác chưa đăng xuất), không bao giờ gửi VoIP cho máy đó', async () => {
+      const owner = await sales(A(), 'Sale Cầu Nối');
+      const old = await customerOf(A(), owner, 'Khách SĐT Cũ');
+      const bridged = await customerOf(A(), owner, 'Nhân Viên Là Khách');
+      const token = `ios-shared-${'q'.repeat(30)}`;
+      const voipToken = 'ef'.repeat(32);
+      // Trước kia máy là khách SĐT, chưa đăng xuất: dòng cũ còn token VoIP.
+      await h.customers.registerDevice(old.principal, { kind: 'fcm', platform: 'ios', token, voipToken });
+      // Nay máy vào bằng phiên nhân viên ERP qua cầu nối.
+      await A().pool.query(`UPDATE connect_schema.customer_sessions SET source = 'erp' WHERE id = $1`, [bridged.principal.sessionId]);
+      await h.customers.registerDevice(bridged.principal, { kind: 'fcm', platform: 'ios', token, voipToken });
+      const rows = (await A().pool.query(`SELECT account_id, disabled_at IS NULL AS live FROM connect_schema.customer_devices WHERE token = $1 OR voip_token = $2`, [token, voipToken])).rows;
+      expect(rows).toEqual([{ account_id: bridged.customerId, live: true }]);
+
+      const voipSent: string[] = [];
+      const fcmSent: string[] = [];
+      const dispatcher = new ConnectCallPushDispatcher(
+        null,
+        { sendEachForMulticast: async () => [], sendCallEachForMulticast: async (tokens) => (fcmSent.push(...tokens), tokens.map(() => ({ success: true }))) },
+        { sendIncoming: async (targets: readonly ApnsVoipTarget[]) => targets.map((t) => (voipSent.push(t.voipToken), { id: t.id, success: true, sandbox: t.sandbox })) } as unknown as ApnsVoipSender,
+        async () => ({ subject: 'mailto:x@y.z', publicKey: 'p', privateKey: 'k' }),
+      );
+      const ring = { callId: randomUUID(), conversationId: bridged.conversationId, tenantCode: A().slug, businessName: A().name, media: 'audio' as const, fromName: 'Sale', ringTimeoutMs: 45_000, expiresAt: new Date(Date.now() + 45_000).toISOString() };
+      expect(await dispatcher.handleIncoming(A().pool, { ...ring, customerId: bridged.customerId })).toEqual({ webpush: 0, fcm: 1, voip: 0 });
+      expect(await dispatcher.handleIncoming(A().pool, { ...ring, customerId: old.customerId, callId: randomUUID() })).toEqual({ webpush: 0, fcm: 0, voip: 0 });
+      expect(voipSent).toEqual([]);
+      expect(fcmSent).toEqual([token]);
+    });
   });
 });
