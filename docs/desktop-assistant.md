@@ -947,6 +947,8 @@ bản ghi theo `?`/`#` như khi bấm chuông trên web.
 | `workspace.standalone-task.*` | `/modules/workspace#tasks/<id>` | Trang Việc nhúng, tự mở việc | `StandaloneTasksView` |
 | `workspace.mention.created`, `workspace.chat.message.created`, `workspace.chat.reminder.due` | `/dashboard#chat/work/<id>` | Tab Chat công việc đúng đoạn | trang `/desktop/chat` |
 | `core.chat.reminder.due` | `/dashboard#chat/<id>` | Tab Chat nội bộ đúng đoạn (máy chủ bỏ `?message=`) | trang `/desktop/chat` |
+| `connect.staff.notice` (khách tạo nhóm / nhờ thêm người `add_people_request` / nhắc hẹn chat với khách `reminder`, 29/12), `connect.message.sent`… | `/customers?conversation=<id>` | Tab Chat › Khách hàng đúng hội thoại (`chat::target_from_link`), không đổi Rust | trang `/desktop/chat` |
+| `connect.partner.notice` (hội thoại mình là khách ở doanh nghiệp khác, 29/12) | `/dashboard#chat/khach/p~<mã-dn>~<id>` | Tab Chat › Khách hàng đúng hội thoại, không đổi Rust | trang `/desktop/chat` |
 | `hrm.approval.requested`, `hrm.request.comment.*` (người duyệt) | `/modules/hrm/approvals?request=<id>[&comment=…]` | Trang Duyệt đơn nhúng, tự mở đơn | `ApprovalsScreen` → `ApprovalDetailModal` |
 | `hrm.request.status-changed/.reversal_failed/.created-on-behalf/.revised/.reopened`, `hrm.request.comment.*` (người gửi) | `/modules/hrm/requests?request=<id>` | Trang Đơn từ nhúng, tự mở đơn | `RequestsScreen` |
 | `hrm.request.adjustment_requested` | `/modules/hrm/requests?adjust=…` | Trang Đơn từ nhúng, mở form điều chỉnh | `RequestsScreen` |
