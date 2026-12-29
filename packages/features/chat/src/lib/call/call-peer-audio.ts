@@ -10,9 +10,10 @@ import type { CallParticipantView, LocalMicEvent } from './call-room';
  * - `absent`: người kia chưa vào phòng (đổ chuông / đang kết nối như cũ).
  * - `waiting`: người kia đã vào phòng mà chưa nghe được tiếng thật: "Đang chờ tiếng…", không đếm giờ.
  * - `heard`: đã nhận được tiếng thật (`audio_heard`), hoặc người kia có micro nhưng tự tắt (đã phát rồi tắt tiếng): đếm giờ từ `since`.
- * - `no_mic`: người kia vào phòng đã {@link PEER_NO_MIC_MS} mà vẫn chưa có micro của họ: "Chưa nghe được tiếng của <tên>", vẫn đếm giờ từ `since` (họ có
- *   thể vẫn nghe mình). Có tiếng sau đó thì thành `heard`, đồng hồ chạy tiếp (không về 0).
- * Đã đếm giờ thì không quay lại `waiting`.
+ * - `no_mic`: người kia vào phòng đã {@link PEER_NO_MIC_MS} mà vẫn chưa PHÁT micro: "Chưa nghe được tiếng của <tên>", vẫn đếm giờ từ `since` (họ có thể
+ *   vẫn nghe mình). Đã phát micro mà chưa có gói tiếng thì vẫn là `waiting`, không phải `no_mic`. Micro của họ tới muộn thì thành `heard`: dòng báo biến
+ *   mất, đồng hồ chạy tiếp (không về 0).
+ * Đã đếm giờ thì không quay lại `waiting`. Cùng luật với app mobile.
  */
 export type PeerAudio =
   | { readonly status: 'absent' }
@@ -52,6 +53,12 @@ export function samePeerAudio(a: PeerAudio | null, b: PeerAudio | null): boolean
 function micReceived(view: CallParticipantView): boolean {
   if (view.audioPublished === undefined && view.audioReceived === undefined) return true;
   return view.audioReceived === true;
+}
+
+/** Người này đã phát micro (kể cả đang tắt tiếng). Phòng giả cũ không báo thông tin micro: coi như có. */
+function micPublished(view: CallParticipantView): boolean {
+  if (view.audioPublished === undefined && view.audioReceived === undefined) return true;
+  return view.audioPublished === true || view.audioReceived === true;
 }
 
 /** Tiếng của người này đã thật sự về tới máy; phòng không đo tiếng thật (`audioHeard` vắng) thì coi nhận được luồng tiếng là có tiếng, như trước. */
@@ -109,8 +116,11 @@ export class PeerAudioTracker {
       if (remotes.some((remote) => heardFrom(remote) || mutedWithMic(remote))) {
         // Đang đếm theo nhánh "chưa có micro" thì đếm tiếp, không về 0.
         this.state = { status: 'heard', since: previous.status === 'no_mic' ? previous.since : now };
-      } else if (previous.status !== 'no_mic') {
-        const silent = remotes.filter((remote) => !micReceived(remote));
+      } else if (previous.status === 'no_mic') {
+        // Micro của họ tới muộn (đã phát, có thể chưa có gói tiếng): thôi dòng báo, đồng hồ chạy tiếp.
+        if (remotes.some(micPublished)) this.state = { status: 'heard', since: previous.since };
+      } else {
+        const silent = remotes.filter((remote) => !micPublished(remote));
         if (remotes.length === 0) {
           this.state = PEER_AUDIO_ABSENT;
         } else {

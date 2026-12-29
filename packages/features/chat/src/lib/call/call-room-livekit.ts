@@ -32,6 +32,7 @@ import {
   type CallRoomHandlers,
   type JoinMedia,
   type JoinOptions,
+  type LocalMicFailure,
   micFailureOf,
 } from './call-room';
 
@@ -46,10 +47,12 @@ const SEND_SLICE_BYTES = 64 * 1024;
 const PROGRESS_STEP = 0.02;
 const SAFE_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Đo tiếng thật của người khác: hỏi số liệu nhận của luồng tiếng mỗi chừng này cho tới khi có gói tiếng đầu tiên. */
-const AUDIO_CHECK_INTERVAL_MS = 200;
+/** Đo tiếng thật của người khác: hỏi số liệu nhận của luồng tiếng mỗi chừng này cho tới khi có gói tiếng đầu tiên (như app mobile). */
+const AUDIO_CHECK_INTERVAL_MS = 300;
 /** Thôi hỏi sau chừng này (luồng không bao giờ có tiếng: không hỏi mãi). */
 const AUDIO_CHECK_MAX_MS = 60_000;
+/** Mở micro quá chừng này mà LiveKit chưa xác nhận phát: báo `mic_failed` `timeout` (micro vẫn tiếp tục mở, không đổi cách mở). */
+export const MIC_OPEN_TIMEOUT_MS = 10_000;
 
 /** `heard(identity, trackSid)`: tiếng của luồng đó đã thật sự về tới máy (vắng = không đo, xem {@link JoinOptions.watchAudio}). */
 function viewOf(participant: Participant, speaking: Set<string>, heard?: (identity: string, trackSid: string) => boolean): CallParticipantView {
@@ -77,19 +80,18 @@ function viewOf(participant: Participant, speaking: Set<string>, heard?: (identi
 }
 
 /**
- * Luồng tiếng của người khác đã có gói tiếng về tới máy chưa: số liệu nhận của WebRTC (`packetsReceived`/`bytesReceived`). Trình duyệt không cho số liệu
- * thì dựa vào cờ của luồng (luồng từ xa ở trạng thái `muted` cho tới khi có gói đầu tiên).
+ * Luồng tiếng của người khác đã có gói tiếng về tới máy chưa: số liệu nhận của WebRTC (`RTCRtpReceiver.getStats` qua `getReceiverStats` của LiveKit:
+ * `packetsReceived`/`bytesReceived` > 0), như app mobile. Không đọc được số liệu thì coi là đã nghe từ lúc đăng ký nhận (cùng luật với mobile).
  */
 async function hasAudioData(track: RemoteTrack): Promise<boolean> {
   if (track.isMuted) return false;
   try {
     const stats = await (track as RemoteAudioTrack).getReceiverStats?.();
-    if (stats) return (stats.packetsReceived ?? 0) > 0 || (stats.bytesReceived ?? 0) > 0;
+    if (!stats) return true;
+    return (stats.packetsReceived ?? 0) > 0 || (stats.bytesReceived ?? 0) > 0;
   } catch {
-    // Không đọc được số liệu: xem cờ của luồng.
+    return true;
   }
-  const media = track.mediaStreamTrack;
-  return Boolean(media) && media.readyState === 'live' && !media.muted;
 }
 
 function qualityOf(value: string | undefined): CallQuality {
@@ -145,9 +147,11 @@ export class LiveKitCallRoom implements CallRoom {
   private readonly heardTracks = new Set<string>();
   /** Luồng tiếng đang chờ gói tiếng đầu tiên → hàm thôi chờ. */
   private readonly audioChecks = new Map<string, () => void>();
-  /** Đo mở micro: lúc bắt đầu mở lần đầu trong phòng; đã báo kết quả (phát được / hỏng) chưa. */
+  /** Đo mở micro: lúc bắt đầu mở lần đầu trong phòng; đã báo phát được / hỏng chưa; hẹn báo "quá 10 giây". */
   private micOpeningAt: number | null = null;
-  private micSettled = false;
+  private micPublished = false;
+  private micFailed = false;
+  private micTimeout: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly handlers: CallRoomHandlers) {
     this.room = new Room({
@@ -245,6 +249,8 @@ export class LiveKitCallRoom implements CallRoom {
       this.audioElements.clear();
       for (const stop of [...this.audioChecks.values()]) stop();
       this.heardTracks.clear();
+      clearTimeout(this.micTimeout);
+      this.micTimeout = undefined;
       const removed = reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED;
       const closed = reason === DisconnectReason.CLIENT_INITIATED;
       // Cùng tài khoản vừa vào phòng ở nơi khác (bấm Nhận ở hai thiết bị cùng lúc): nhường, không vào lại.
@@ -289,10 +295,14 @@ export class LiveKitCallRoom implements CallRoom {
    * `published` kèm thời gian; hỏng thì báo `failed` (trừ khi `reportFailure = false`: người gọi còn thử micro khác).
    */
   private async enableMic(deviceId: string | undefined, reportFailure: boolean): Promise<void> {
-    const measuring = !this.micSettled;
-    if (measuring && this.micOpeningAt === null) {
+    if (!this.micPublished && this.micOpeningAt === null) {
       this.micOpeningAt = Date.now();
       this.handlers.onLocalMic?.({ stage: 'opening' });
+      // Quá 10 giây chưa phát được: báo `timeout` (vẫn chờ tiếp; phát được sau đó thì vẫn báo `published`).
+      this.micTimeout = setTimeout(() => {
+        this.micTimeout = undefined;
+        if (!this.micPublished) this.reportMicFailed('timeout');
+      }, MIC_OPEN_TIMEOUT_MS);
     }
     try {
       await this.room.localParticipant.setMicrophoneEnabled(true, deviceId ? { deviceId } : undefined);
@@ -300,17 +310,25 @@ export class LiveKitCallRoom implements CallRoom {
       if (reportFailure) this.noteMicFailed(error);
       throw error;
     }
-    if (measuring && !this.micSettled) {
-      this.micSettled = true;
-      this.handlers.onLocalMic?.({ stage: 'published', ms: Math.max(0, Date.now() - (this.micOpeningAt ?? Date.now())) });
+    if (!this.micPublished && this.micOpeningAt !== null) {
+      this.micPublished = true;
+      clearTimeout(this.micTimeout);
+      this.micTimeout = undefined;
+      this.handlers.onLocalMic?.({ stage: 'published', ms: Math.max(0, Date.now() - this.micOpeningAt) });
     }
     this.handlers.onChange();
   }
 
   private noteMicFailed(error: unknown): void {
-    if (this.micSettled) return;
-    this.micSettled = true;
-    this.handlers.onLocalMic?.({ stage: 'failed', reason: micFailureOf(error) });
+    this.reportMicFailed(micFailureOf(error));
+  }
+
+  private reportMicFailed(reason: LocalMicFailure): void {
+    clearTimeout(this.micTimeout);
+    this.micTimeout = undefined;
+    if (this.micPublished || this.micFailed) return;
+    this.micFailed = true;
+    this.handlers.onLocalMic?.({ stage: 'failed', reason });
   }
 
   /**

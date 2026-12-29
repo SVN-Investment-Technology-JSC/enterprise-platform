@@ -265,6 +265,35 @@ describe('Nhánh 10 giây chưa có micro của người kia', () => {
   });
 });
 
+describe('Khớp luật với app mobile', () => {
+  it('người kia đã phát micro nhưng chưa có gói tiếng quá 10 giây: vẫn "Đang chờ tiếng…", KHÔNG hiện "Chưa nghe được tiếng"', async () => {
+    jest.useFakeTimers();
+    const s = setup();
+    await callOut(s);
+    s.room().set([{ identity: PEER, audioPublished: true, audioReceived: true, audioHeard: false }]);
+    await jest.advanceTimersByTimeAsync(PEER_NO_MIC_MS + 2_000);
+    s.room().handlers.onChange();
+    expect(s.controller.getSnapshot().peerAudio).toEqual({ status: 'waiting' });
+    s.controller.dispose();
+  });
+
+  it('micro của họ tới muộn (sau dòng "Chưa nghe được tiếng"): dòng báo biến mất ngay khi họ phát, đồng hồ chạy tiếp, không về 00:00', async () => {
+    jest.useFakeTimers();
+    const s = setup();
+    await callOut(s);
+    s.room().set([{ identity: PEER, audioPublished: false, audioReceived: false, audioHeard: false }]);
+    await jest.advanceTimersByTimeAsync(PEER_NO_MIC_MS + 100);
+    const noMic = s.controller.getSnapshot().peerAudio as { status: string; since: number };
+    expect(noMic.status).toBe('no_mic');
+    await jest.advanceTimersByTimeAsync(3_000);
+    // Đã phát, chưa có gói tiếng.
+    s.room().set([{ identity: PEER, audioPublished: true, audioReceived: false, audioHeard: false }]);
+    expect(s.controller.getSnapshot().peerAudio).toEqual({ status: 'heard', since: noMic.since });
+    expect(s.newStages().map((m) => m.stage)).toEqual([]);
+    s.controller.dispose();
+  });
+});
+
 describe('Họp nhóm không đổi', () => {
   it('cuộc gọi nhóm (3 người): không đo tiếng thật, không mốc mới, peerAudio null (giao diện theo talkStartedAt như cũ)', async () => {
     const group = (over: Partial<CallState> = {}) =>
