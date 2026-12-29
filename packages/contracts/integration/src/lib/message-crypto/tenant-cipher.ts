@@ -39,6 +39,8 @@ export interface MessageCipher {
   readonly encrypting: boolean;
   /** Phiên bản DEK đang dùng để ghi (null khi không mã hoá). */
   readonly activeVersion: number | null;
+  /** Tenant có khoá dữ liệu mở được (có thể có bản mã cần đọc), dù đang ghi hay không. */
+  readonly hasKeys: boolean;
   /** Mã hoá một giá trị để ghi. Chuỗi rỗng giữ nguyên (tin thu hồi, nội dung trống). Không mã hoá thì trả bản rõ. */
   seal(field: MessageField, plaintext: string): string;
   sealNullable(field: MessageField, plaintext: string | null | undefined): string | null;
@@ -65,6 +67,10 @@ class Ring implements MessageCipher {
 
   get encrypting(): boolean {
     return this.activeVersion !== null;
+  }
+
+  get hasKeys(): boolean {
+    return this.keys.size > 0;
   }
 
   seal(field: MessageField, plaintext: string): string {

@@ -11,3 +11,4 @@ export * from './lib/message-crypto/tenant-cipher.js';
 export * from './lib/message-crypto/backfill.js';
 export * from './lib/message-crypto/json-fields.js';
 export * from './lib/message-crypto/outbox.js';
+export * from './lib/message-crypto/notifications.js';

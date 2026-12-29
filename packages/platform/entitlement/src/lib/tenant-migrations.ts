@@ -235,6 +235,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Mã hoá toạ độ chia sẻ vị trí: `location_points.coords` (bản mã), bỏ NOT NULL của lat/lng; con trỏ `last_key` cho job mã hoá với khoá ghép.
   // Không gán quyền.
   { version: '0091-ma-hoa-vi-tri', path: 'tenant/core/0091-ma-hoa-vi-tri.sql' },
+  // Mã hoá nội dung thông báo (chuông, sự kiện đồng bộ, hộp của trợ lý máy tính): nới các cột tiêu đề/nội dung sang text. Không gán quyền.
+  { version: '0092-ma-hoa-thong-bao', path: 'tenant/core/0092-ma-hoa-thong-bao.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
