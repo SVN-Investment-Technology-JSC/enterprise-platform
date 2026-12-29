@@ -320,7 +320,7 @@ export function createCrmJobs(
   const now = options.now ?? (() => new Date());
   const balances = new PostgresReceivableStore(database);
   const lastRun = new Map<string, { expiry: number; sync: number; reconcile: number }>();
-  const testinghub = testinghubSyncOf(database, quotes, options.testinghub, options.people ?? new HttpOrganizationScope());
+  const testinghub = testinghubSyncOf(database, quotes, options.testinghub);
   let testinghubLastRun = 0;
   return {
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
@@ -333,7 +333,7 @@ export function createCrmJobs(
           .run(tenantId)
           .then((result) => {
             if (result?.error) jobLogger.warn(`Đồng bộ Testinghub lỗi kết nối (tenant ${tenantId}): ${result.error}`);
-            else if (result && (result.sent || result.rejected || result.statusChanges || result.received || result.receiveFailed)) {
+            else if (result && (result.sent || result.updated || result.removed || result.rejected || result.statusChanges || result.received || result.receiveFailed)) {
               jobLogger.log(`Đồng bộ Testinghub (tenant ${tenantId}): ${JSON.stringify(result)}`);
             }
           })
@@ -391,7 +391,6 @@ function testinghubSyncOf(
   database: CrmDatabase,
   quotes: PostgresQuoteStore,
   option: { readonly config: TestinghubConfig; readonly client: TestinghubClient } | null | undefined,
-  people: PeopleDirectory,
 ): { readonly tenantId: string; readonly sync: TestinghubSync } | null {
   if (option === null) return null;
   const config = option?.config ?? testinghubConfigFromEnv();
@@ -410,7 +409,7 @@ function testinghubSyncOf(
     userIdsByEmail: (tenantId) => directory.userIdsByEmail(tenantId),
     defaultOwnerId: process.env['TESTINGHUB_DEFAULT_OWNER_ID']?.trim().toLowerCase() || null,
   });
-  return { tenantId: config.tenantId, sync: new TestinghubSync(database, client, config, people, inbound) };
+  return { tenantId: config.tenantId, sync: new TestinghubSync(database, client, config, inbound) };
 }
 
 /** Áp kết quả hồ sơ đã kết thúc mà chưa nhận được sự kiện, như consumer (T3-20). */

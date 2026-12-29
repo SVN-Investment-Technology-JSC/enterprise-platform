@@ -832,7 +832,7 @@ export class PostgresQuoteStore implements QuoteStore {
           semantic: 'OPEN' | 'WON' | 'LOST' | null;
           other_accepted: boolean;
         }>(
-          `SELECT q.converted_at IS NOT NULL AS converted, q.external_id IS NOT NULL AS external, v.sent_at IS NOT NULL AS sent,
+          `SELECT q.converted_at IS NOT NULL AS converted, COALESCE(q.external_status = 'confirmed', false) AS external, v.sent_at IS NOT NULL AS sent,
                   (SELECT s.semantic FROM crm_schema.opportunities o
                      JOIN crm_schema.pipeline_stages s ON s.id = o.stage_id WHERE o.id = q.opportunity_id) AS semantic,
                   EXISTS (SELECT 1 FROM crm_schema.quotes other
@@ -953,7 +953,14 @@ export class PostgresQuoteStore implements QuoteStore {
         action: 'delete',
         actorId,
         reason,
-        metadata: { code: head.code, customerId: head.customerId, ownerUserId: head.ownerUserId, orphanedObjectKeys: objectKeys.slice(0, 200) },
+        metadata: {
+          code: head.code,
+          customerId: head.customerId,
+          ownerUserId: head.ownerUserId,
+          orphanedObjectKeys: objectKeys.slice(0, 200),
+          // Job Testinghub đọc để gỡ phiếu của báo giá này.
+          ...(head.externalId ? { testinghubId: head.externalId } : {}),
+        },
       });
       await client.query(`DELETE FROM crm_schema.quotes WHERE id = $1`, [quoteId]);
     });
@@ -1255,10 +1262,18 @@ export const QUOTE_DELETABLE_STATUSES: readonly QuoteStatus[] = ['DRAFT', 'PENDI
 async function lockDeletableQuote(
   client: CrmSqlClient,
   quoteId: string,
-): Promise<{ code: string; status: QuoteStatus; customerId: string; ownerUserId: string }> {
+): Promise<{ code: string; status: QuoteStatus; customerId: string; ownerUserId: string; externalId: string | null }> {
   const row = (
-    await client.query<{ code: string; customer_id: string; owner_user_id: string; converted_at: unknown; versions: number; status: QuoteStatus }>(
-      `SELECT q.code, q.customer_id, q.owner_user_id, q.converted_at,
+    await client.query<{
+      code: string;
+      customer_id: string;
+      owner_user_id: string;
+      converted_at: unknown;
+      external_id: string | null;
+      versions: number;
+      status: QuoteStatus;
+    }>(
+      `SELECT q.code, q.customer_id, q.owner_user_id, q.converted_at, q.external_id,
               (SELECT count(*)::int FROM crm_schema.quote_versions v WHERE v.quote_id = q.id) AS versions,
               (SELECT v.status FROM crm_schema.quote_versions v WHERE v.quote_id = q.id AND v.version_no = q.current_version) AS status
          FROM crm_schema.quotes q WHERE q.id = $1 FOR UPDATE OF q`,
@@ -1272,7 +1287,7 @@ async function lockDeletableQuote(
   if (!QUOTE_DELETABLE_STATUSES.includes(row.status) || row.converted_at) {
     throw new CrmConflictError('QUOTE_DELETE_STATUS', 'Chỉ xoá được báo giá đang Nháp hoặc Chờ duyệt.');
   }
-  return { code: row.code, status: row.status, customerId: row.customer_id, ownerUserId: row.owner_user_id };
+  return { code: row.code, status: row.status, customerId: row.customer_id, ownerUserId: row.owner_user_id, externalId: row.external_id };
 }
 
 export async function lockVersion(

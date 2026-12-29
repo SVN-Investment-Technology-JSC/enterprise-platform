@@ -1,30 +1,31 @@
 # Đồng bộ báo giá với Testinghub
 
 Hai chiều:
-- báo giá dịch vụ thí nghiệm lập ở ERP (Kinh doanh) sang Testinghub thành phiếu khối lượng, để bên thí nghiệm chốt
-  phiếu, lập dự án và thử nghiệm như hiện nay;
+- báo giá lập ở ERP (Kinh doanh) sang Testinghub thành phiếu khối lượng ngay lúc lập, để bên thí nghiệm nhập thiết bị,
+  chốt phiếu, lập dự án và thử nghiệm;
 - phiếu khối lượng lập bên Testinghub sang ERP thành báo giá, để Kinh doanh lập hợp đồng, theo dõi doanh thu.
 
-Bản ghi tạo ở hệ nào thì sửa ở hệ đó; bên kia chỉ xem.
+Phiếu lập bên Testinghub thì báo giá ở ERP chỉ xem. Báo giá lập ở ERP thì trên phiếu chỉ khoá các ô lấy từ báo giá (khách,
+địa chỉ, hạng mục, số phiếu, ngày tiếp nhận, ghi chú); nhà máy, thiết bị, chỉ tiêu, giá, người phụ trách nhập ở Testinghub.
 
 ## ERP → Testinghub
 
-1. Ở báo giá, dòng dịch vụ thí nghiệm ghi **Thiết bị**: nhà máy, cấp áp (kV), ký hiệu thiết bị. Nhập ở hộp **Thêm dòng
-   báo giá** (áp cho mọi dòng của lần thêm) hoặc **Hiệu chỉnh** từng dòng. Mã dịch vụ phải trùng mã giá ở Testinghub.
-2. Khách chấp nhận báo giá. Job trong worker (mỗi 2 phút) gửi báo giá sang Testinghub
-   (`POST /integrations/erp/volume-lists`):
-   - dòng cùng nhà máy, cấp áp, thiết bị thành một thiết bị; mỗi dòng là một chỉ tiêu (mã giá, số lượng, đơn giá sau
-     chiết khấu dòng, trước VAT);
-   - chiết khấu tổng đơn thành `discount_percent`; VAT, vận chuyển, phí không sang;
-   - dòng không gắn thiết bị (phí công tác...) không sang;
-   - gửi lại cùng mã báo giá thì Testinghub trả phiếu đã có, không tạo trùng.
-3. Báo giá ghi số phiếu (nhãn **Testinghub #id · Nháp** ở đầu màn báo giá) và lịch sử "Đã tạo phiếu khối lượng
-   Testinghub". Bên Testinghub phiếu bị khoá sửa, chỉ Chốt hoặc Hủy.
+1. Lập báo giá, kể cả còn Nháp và chưa có dòng. Job trong worker (mỗi 2 phút) gửi sang Testinghub
+   (`POST /integrations/erp/volume-lists`), bên đó tạo một phiếu khối lượng nháp:
+   - `external_ref` là id báo giá (mã báo giá đổi được), số phiếu là mã báo giá;
+   - ghi chú phiếu là danh sách dịch vụ (kèm ô Thiết bị nếu có), tổng tiền và ghi chú của báo giá;
+   - mã dịch vụ không cần trùng mã giá Testinghub; người phụ trách không sang.
+2. Báo giá ghi số phiếu (nhãn **Testinghub #id · Nháp** ở đầu màn báo giá) và lịch sử "Đã tạo phiếu khối lượng
+   Testinghub".
+3. Tới khi phiếu chốt, báo giá đổi thì phiếu ghi lại các ô lấy từ báo giá, phần bên thí nghiệm nhập giữ nguyên:
+   - sửa báo giá, phiên bản mới, đổi tên khách: gửi lại nội dung (so mã băm `external_hash`, không đổi thì không gọi);
+   - khách từ chối: phiếu huỷ; hoàn tác hoặc có phiên bản mới: phiếu mở lại, trừ khi người bên Testinghub đã tự huỷ;
+   - xoá báo giá: phiếu còn trống thì xoá, đã nhập thiết bị thì huỷ. Nhật ký xoá giữ `testinghubId` để job gỡ.
 4. Phiếu chốt hoặc huỷ bên Testinghub: job đọc danh sách thay đổi (`GET /integrations/erp/changes`), nhãn trên báo giá đổi
-   theo và lịch sử ghi một dòng.
+   theo và lịch sử ghi một dòng. Phiếu đã chốt thì không hoàn tác "Khách chấp nhận" ở ERP được nữa.
+   Bản điều chỉnh lập bên Testinghub sau khi chốt không sang ERP.
 
-Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạy đầu của job ghi mốc vào
-`crm_schema.external_sync_state.enabled_at`.
+Chỉ báo giá lập **sau lúc bật** mới gửi: lần chạy đầu của job ghi mốc vào `crm_schema.external_sync_state.enabled_at`.
 
 ## Testinghub → ERP
 
@@ -66,9 +67,8 @@ Thiếu một trong ba biến thì job không chạy. Thu hồi token ở Testin
 
 ## Khi có lỗi
 
-- **Testinghub từ chối phiếu** (mã dịch vụ chưa có trong bảng mã giá, không xác định được loại thiết bị...): báo giá hiện
-  nhãn **Chưa sang Testinghub** và khung lỗi ghi lý do. Job gửi lại sau một giờ, nên sửa bên Testinghub (thêm mã giá) là
-  lượt sau tự sang.
+- **Testinghub từ chối phiếu**: báo giá hiện nhãn **Chưa sang Testinghub** và khung lỗi ghi lý do. Job gửi lại sau một giờ,
+  hoặc ngay khi báo giá đổi.
 - **Không gọi được Testinghub** (mạng, token sai, máy chủ lỗi): job dừng lượt, ghi lỗi vào
   `crm_schema.external_sync_state.last_error` và log worker dòng "Đồng bộ Testinghub lỗi kết nối"; lượt sau làm lại.
   Báo giá không bị đánh lỗi.

@@ -841,14 +841,14 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
       expect(reopened.version).toMatchObject({ status: 'SENT', decisionReason: null, respondedAt: null });
     });
 
-    it('BE-03/05/10: đã chuyển hợp đồng, đã sang Testinghub, không có quyền thì chặn', async () => {
+    it('BE-03/05/10: đã chuyển hợp đồng, phiếu Testinghub đã chốt, không có quyền thì chặn', async () => {
       const sent = await sentQuote();
       const accepted = await quotes.accept(nv1, sent.id, 1, { revision: sent.version.revision });
       const request = { revision: accepted.version.revision, reason: 'Bấm nhầm' };
       await expect(quotes.reopen(actor(NV1, { canWriteQuote: false }), sent.id, 1, request)).rejects.toMatchObject({ statusCode: 403 });
       await handle.pool.query(`UPDATE crm_schema.quotes SET converted_at = now() WHERE id = $1`, [sent.id]);
       await expect(quotes.reopen(nv1, sent.id, 1, request)).rejects.toMatchObject({ code: 'QUOTE_CONVERTED' });
-      await handle.pool.query(`UPDATE crm_schema.quotes SET converted_at = NULL, external_system = 'testinghub', external_id = 'X1', external_origin = 'ERP' WHERE id = $1`, [sent.id]);
+      await handle.pool.query(`UPDATE crm_schema.quotes SET converted_at = NULL, external_system = 'testinghub', external_id = 'X1', external_origin = 'ERP', external_status = 'confirmed' WHERE id = $1`, [sent.id]);
       await expect(quotes.reopen(nv1, sent.id, 1, request)).rejects.toMatchObject({ code: 'QUOTE_REOPEN_EXTERNAL' });
       expect((await quotes.get(nv1, sent.id)).status).toBe('ACCEPTED');
     });

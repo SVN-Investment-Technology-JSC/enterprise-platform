@@ -63,8 +63,9 @@ export function quoteActions(
   if (approve && status === 'PENDING' && !viaProcedure && !self) actions.push('approve', 'reject');
   if (write && next.includes('SENT')) actions.push('send');
   if (write && next.includes('ACCEPTED')) actions.push('accept', 'decline');
-  // Đã chuyển hợp đồng hoặc đã có phiếu Testinghub thì máy chủ từ chối nên không hiện.
-  if (write && QUOTE_REOPENABLE_STATUSES.includes(status) && !detail.convertedAt && !detail.external?.externalId) actions.push('reopen');
+  // Đã chuyển hợp đồng hoặc phiếu Testinghub đã chốt thì máy chủ từ chối nên không hiện.
+  const confirmed = detail.external?.externalStatus === 'confirmed';
+  if (write && QUOTE_REOPENABLE_STATUSES.includes(status) && !detail.convertedAt && !confirmed) actions.push('reopen');
   return actions;
 }
 

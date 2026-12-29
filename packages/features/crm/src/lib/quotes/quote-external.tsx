@@ -58,9 +58,10 @@ export function TestinghubPill({ link }: { link: QuoteExternalLink | null | unde
 }
 
 export function TestinghubErrorCallout({ link }: { link: QuoteExternalLink | null | undefined }) {
-  if (!link?.error || link.externalId) return null;
+  if (!link?.error) return null;
+  const title = link.externalId ? 'Chưa cập nhật được phiếu khối lượng Testinghub' : 'Chưa tạo được phiếu khối lượng Testinghub';
   return (
-    <Callout tone="warning" title="Chưa tạo được phiếu khối lượng Testinghub" role="alert">
+    <Callout tone="warning" title={title} role="alert">
       {link.error}
       {link.errorAt ? ` (${formatDateTime(link.errorAt)})` : null}
     </Callout>
