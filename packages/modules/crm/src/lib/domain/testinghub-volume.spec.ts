@@ -1,109 +1,88 @@
-import {
-  buildTestinghubVolume,
-  orderDiscountPercent,
-  TestinghubPayloadError,
-  testinghubRejectionText,
-  type TestinghubQuote,
-  type TestinghubQuoteLine,
-} from './testinghub-volume.js';
+import { buildTestinghubVolume, testinghubRejectionText, type TestinghubQuote, type TestinghubQuoteLine } from './testinghub-volume.js';
 
+const ID = '3f0c5f0e-6a58-4a3a-9d8b-0d6f2f1f7a10';
 const line = (overrides: Partial<TestinghubQuoteLine> = {}): TestinghubQuoteLine => ({
-  materialCode: 'MBA-01',
-  materialName: 'Đo điện trở cách điện',
+  materialCode: 'TNDK',
+  materialName: 'Thí nghiệm định kỳ',
+  unit: 'Gói',
   quantity: 1,
-  unitPrice: 1_000_000,
-  lineAmount: 1_000_000,
-  plantName: 'NMĐ Tân An',
-  voltageKv: 110,
-  deviceName: 'MBA T1',
+  plantName: null,
+  voltageKv: null,
+  deviceName: null,
   ...overrides,
 });
 
 const quote = (lines: TestinghubQuoteLine[], overrides: Partial<TestinghubQuote> = {}): TestinghubQuote => ({
-  code: 'BG2600012',
-  quoteName: 'Thí nghiệm định kỳ 2027',
-  customerName: 'Công ty Điện lực A',
+  id: ID,
+  code: 'BG2600037',
+  status: 'DRAFT',
+  quoteName: 'THỌ DEMO',
+  customerName: ' Công ty  Điện lực A ',
   customerAddress: 'Đà Nẵng',
-  quoteDate: '2026-12-21',
+  quoteDate: '2026-12-28',
   note: null,
-  orderDiscountPercent: null,
-  orderDiscountTotal: 0,
+  totalAmount: 0,
   lines,
   ...overrides,
 });
 
 describe('buildTestinghubVolume', () => {
-  it('gộp dòng cùng nhà máy, cấp áp, thiết bị thành một thiết bị; mỗi dòng là một chỉ tiêu', () => {
-    const payload = buildTestinghubVolume(
-      quote([
-        line(),
-        line({ materialCode: 'MBA-02', quantity: 2, unitPrice: 500_000, plantName: ' nmđ  tân an ', deviceName: 'mba t1' }),
-        line({ materialCode: 'MC-01', deviceName: 'MC 171', voltageKv: 110 }),
-        line({ materialCode: 'MBA-01', voltageKv: 22 }),
-      ]),
-    );
-    expect(payload).toMatchObject({
-      external_ref: 'BG2600012',
+  it('báo giá vừa lập, chưa có dòng: phiếu khung có khách, hạng mục, số báo giá, ngày; nối bằng id báo giá', () => {
+    expect(buildTestinghubVolume(quote([]))).toEqual({
+      external_ref: ID,
+      quote_state: 'open',
+      volume_code: 'BG2600037',
       customer_name: 'Công ty Điện lực A',
-      scope_name: 'Thí nghiệm định kỳ 2027',
-      received_date: '2026-12-21',
-      discount_percent: 0,
+      customer_address: 'Đà Nẵng',
+      scope_name: 'THỌ DEMO',
+      received_date: '2026-12-28',
+      volume_note: null,
     });
-    expect(payload?.devices).toEqual([
-      {
-        plant_name: 'NMĐ Tân An',
-        voltage_kv: 110,
-        device_name: 'MBA T1',
-        quantity: 1,
-        indicators: [
-          { price_code: 'MBA-01', quantity: 1, unit_price: 1_000_000, price_note: null },
-          { price_code: 'MBA-02', quantity: 2, unit_price: 500_000, price_note: null },
+  });
+
+  it('dịch vụ, thiết bị (nếu có), tổng tiền và ghi chú báo giá nằm ở ghi chú phiếu', () => {
+    const payload = buildTestinghubVolume(
+      quote(
+        [
+          line({ quantity: 2 }),
+          line({ materialCode: 'MBA-01', materialName: 'Đo điện trở', unit: null, quantity: 1.5, plantName: 'NMĐ Tân An', voltageKv: 22.5, deviceName: 'MBA T1' }),
         ],
-      },
-      expect.objectContaining({ device_name: 'MC 171', indicators: [expect.objectContaining({ price_code: 'MC-01' })] }),
-      expect.objectContaining({ device_name: 'MBA T1', voltage_kv: 22 }),
-    ]);
+        { totalAmount: 12_500_000, note: ' Làm trong tháng 1 ' },
+      ),
+    );
+    expect(payload.volume_note).toBe(
+      [
+        '1. Thí nghiệm định kỳ (TNDK): 2 Gói',
+        '2. Đo điện trở (MBA-01): 1,5 – NMĐ Tân An · 22,5 kV · MBA T1',
+        'Tổng tiền: 12.500.000 đ',
+        'Ghi chú báo giá: Làm trong tháng 1',
+      ].join('\n'),
+    );
+    expect(payload).not.toHaveProperty('devices');
+    expect(payload).not.toHaveProperty('in_charge_name');
   });
 
-  it('dòng không gắn thiết bị (phí, công tác) không sang; không có dòng nào gắn thiết bị thì rỗng', () => {
-    const payload = buildTestinghubVolume(quote([line(), line({ materialCode: 'CONG-TAC', plantName: null, deviceName: null })]));
-    expect(payload?.devices).toHaveLength(1);
-    expect(payload?.devices[0].indicators.map((indicator) => indicator.price_code)).toEqual(['MBA-01']);
-    expect(buildTestinghubVolume(quote([line({ plantName: '  ', deviceName: 'MBA T1' }), line({ deviceName: null })]))).toBeNull();
+  it('không có tên báo giá thì hạng mục là "Báo giá <mã>"', () => {
+    expect(buildTestinghubVolume(quote([], { quoteName: '  ' })).scope_name).toBe('Báo giá BG2600037');
   });
 
-  it('không có tên báo giá thì phạm vi là "Báo giá <mã>"', () => {
-    expect(buildTestinghubVolume(quote([line()], { quoteName: null }))?.scope_name).toBe('Báo giá BG2600012');
+  it('quá 100 dòng: ghi 100 dòng đầu và số dòng còn lại', () => {
+    const rows = (buildTestinghubVolume(quote(Array.from({ length: 130 }, () => line()))).volume_note ?? '').split('\n');
+    expect(rows).toHaveLength(102);
+    expect(rows[100]).toBe('Còn 30 dòng khác trên báo giá');
   });
 
-  it('thiết bị quá 200 dòng: lỗi ghi lên báo giá, không gửi', () => {
-    const many = Array.from({ length: 201 }, (_, index) => line({ materialCode: `MA-${index}` }));
-    expect(() => buildTestinghubVolume(quote(many))).toThrow(TestinghubPayloadError);
-  });
-});
-
-describe('orderDiscountPercent', () => {
-  it('lấy phần trăm nhập; nhập số tiền thì chia cho thành tiền các dòng', () => {
-    expect(orderDiscountPercent({ orderDiscountPercent: 5, orderDiscountTotal: 100_000, lines: [line()] })).toBe(5);
-    expect(
-      orderDiscountPercent({ orderDiscountPercent: null, orderDiscountTotal: 150_000, lines: [line(), line({ lineAmount: 2_000_000 })] }),
-    ).toBe(5);
-    expect(orderDiscountPercent({ orderDiscountPercent: null, orderDiscountTotal: 0, lines: [line()] })).toBe(0);
-    expect(orderDiscountPercent({ orderDiscountPercent: null, orderDiscountTotal: 5_000_000, lines: [line()] })).toBe(100);
+  it('chỉ khách từ chối mới là declined', () => {
+    expect(buildTestinghubVolume(quote([], { status: 'DECLINED' })).quote_state).toBe('declined');
+    for (const status of ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'SENT', 'ACCEPTED', 'EXPIRED'] as const) {
+      expect(buildTestinghubVolume(quote([], { status })).quote_state).toBe('open');
+    }
   });
 });
 
 describe('testinghubRejectionText', () => {
-  it('đổi mã lỗi Testinghub thành câu tiếng Việt kèm chi tiết', () => {
-    expect(testinghubRejectionText('ERR_VOLUME::INVALID_PRICE_CODE [KHONG-CO, MA-2]')).toBe(
-      'Mã dịch vụ chưa có trong bảng mã giá Testinghub: KHONG-CO, MA-2',
-    );
-    expect(testinghubRejectionText('ERR_VOLUME::INVALID_DEVICE_TYPE [NM › MBA T1]')).toBe(
-      'Không xác định được loại thiết bị từ các mã dịch vụ của thiết bị: NM › MBA T1',
-    );
-    expect(testinghubRejectionText(['devices.0.plant_name should not be empty'])).toBe(
-      'Testinghub từ chối phiếu: devices.0.plant_name should not be empty.',
-    );
+  it('ghi lại lỗi Testinghub trả về', () => {
+    expect(testinghubRejectionText(['customer_name should not be empty'])).toBe('Testinghub từ chối phiếu: customer_name should not be empty.');
     expect(testinghubRejectionText(undefined)).toBe('Testinghub từ chối phiếu: không rõ lý do.');
   });
 });

@@ -333,7 +333,7 @@ export function createCrmJobs(
           .run(tenantId)
           .then((result) => {
             if (result?.error) jobLogger.warn(`Đồng bộ Testinghub lỗi kết nối (tenant ${tenantId}): ${result.error}`);
-            else if (result && (result.sent || result.rejected || result.statusChanges || result.received || result.receiveFailed)) {
+            else if (result && (result.sent || result.updated || result.removed || result.rejected || result.statusChanges || result.received || result.receiveFailed)) {
               jobLogger.log(`Đồng bộ Testinghub (tenant ${tenantId}): ${JSON.stringify(result)}`);
             }
           })
