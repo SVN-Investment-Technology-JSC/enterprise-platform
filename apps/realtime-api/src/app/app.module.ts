@@ -3,6 +3,7 @@ import {
   createPostgresPool,
   withActiveTenant,
 } from '@enterprise-platform/adapter-database';
+import { ConnectStaffAudience } from '@enterprise-platform/platform-connect/staff-audience';
 import { connectStaffPushRecipients, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
@@ -362,13 +363,16 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     },
     {
       provide: RealtimeDeliveryHandler,
-      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery],
+      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery, REALTIME_STORE_REGISTRY],
       useFactory: (
         gateway: RealtimeGateway,
         platform: ReturnType<typeof createPostgresPool>,
         assistant: RealtimeAssistantDelivery,
-      ) =>
-        new RealtimeDeliveryHandler(
+        stores: PostgresRealtimeStoreRegistry,
+      ) => {
+        // ERP Connect: tín hiệu tới nhân viên chỉ đi tới người thấy được hội thoại (đọc thẳng DB của công ty, nhớ tạm danh sách người có quyền).
+        const audience = new ConnectStaffAudience((tenantId) => stores.poolFor(tenantId));
+        return new RealtimeDeliveryHandler(
           gateway,
           async (tenantId, operation) => {
             const outcome = await withActiveTenant(platform, tenantId, operation, { mode: 'shared' });
@@ -377,7 +381,9 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
             }
           },
           assistant,
-        ),
+          (tenantId, conversationId) => audience.forConversation(tenantId, conversationId),
+        );
+      },
     },
     {
       provide: RealtimeDeliveryConsumer,

@@ -127,12 +127,31 @@ export interface ConnectTypingSignal {
 
 export type ConnectChange = 'message' | 'read' | 'members' | 'conversation' | 'assignment';
 
+/**
+ * Tín hiệu `connect.customer.changed` (tới khách) / `connect.staff.changed` (tới nhân viên). Nhân viên THẤY ĐƯỢC hội thoại nhận qua phòng riêng, kèm mã hội thoại;
+ * bản dự phòng tới cả công ty (khi máy chủ không tính được người thấy) có `conversationId: ''` và chỉ báo "tải lại".
+ */
 export interface ConnectSignal {
   readonly conversationId: string;
   readonly messageId: string | null;
   readonly change: ConnectChange;
   readonly actorType: 'staff' | 'customer' | 'system';
+  /** Khách: chỉ mã khách. Nhân viên thấy được hội thoại: cả mã nhân viên (vd. ai vừa đọc). */
   readonly actorId: string | null;
+  /** Chỉ ở tín hiệu tin mới tới NHÂN VIÊN thấy được hội thoại: đủ để cập nhật dòng danh sách tại chỗ. Vắng (tin hệ thống, thẻ cuộc gọi...) = tải lại. */
+  readonly preview?: ConnectSignalPreview;
+}
+
+/** Dòng xem trước của tin mới trong tín hiệu tới nhân viên (cùng chữ với cột xem trước của hội thoại). */
+export interface ConnectSignalPreview {
+  readonly excerpt: string;
+  readonly senderType: 'staff' | 'customer';
+  readonly senderId: string | null;
+  readonly hasAttachments: boolean;
+  /** Lúc gửi (ISO). */
+  readonly at: string;
+  /** Tin có @nhắc người nhận tín hiệu này. */
+  readonly mentionsMe: boolean;
 }
 
 /** Payload của `connect.message.sent` (outbox). */
@@ -155,6 +174,8 @@ export interface ConnectMessageSentPayload {
   /** Không ai phụ trách: báo mọi người có các quyền này. */
   readonly recipientPermissions: readonly string[];
   readonly deepLink: string;
+  /** Chữ xem trước của danh sách khi khác `excerpt` (tin tự xoá: "Tin nhắn tự xoá", không lộ nội dung ở danh sách). Vắng = `excerpt`. */
+  readonly listPreview?: string;
   /** `call`: thẻ cuộc gọi NHỠ (gọi thoại/video với khách). Thông báo nhân viên dùng tiêu đề "Cuộc gọi nhỡ từ <khách>". Vắng = tin thường. */
   readonly messageKind?: 'call';
 }

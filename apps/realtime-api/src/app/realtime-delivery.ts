@@ -18,8 +18,8 @@ import {
   type WorkspaceChatSignal,
 } from '@enterprise-platform/contracts-realtime';
 import { ASSISTANT_SOURCE_EVENTS, CONNECT_MESSAGE_EVENT, RealtimeAssistantDelivery } from './realtime-assistant';
-import { RealtimeGateway, tenantRoom } from './realtime.gateway';
-import { connectDeliveries } from './realtime-connect';
+import { RealtimeGateway, tenantRoom, userRoom } from './realtime.gateway';
+import { ConnectAudienceMemory, connectDeliveries, isStructuralConnectChange, staffSignalEnvelopes, type ConnectDeliveries } from './realtime-connect';
 import { CONNECT_EVENT_TYPES } from '@enterprise-platform/contracts-connect';
 import { procedureRoom } from './realtime-procedure-rooms';
 
@@ -54,7 +54,38 @@ export class RealtimeDeliveryHandler {
     private readonly withActiveTenant: (tenantId: string, operation: () => Promise<void>) => Promise<void>,
     /** Trợ lý máy tính: nhận THÊM một bản của thông báo/chat; mọi lỗi của nó bị nuốt, không ảnh hưởng việc giao cho web. */
     private readonly assistant?: RealtimeAssistantDelivery,
+    /**
+     * ERP Connect: nhân viên THẤY ĐƯỢC một hội thoại khách (`platform-connect/staff-audience`). Có thì tín hiệu `connect.staff.changed` kèm mã hội thoại chỉ đi tới
+     * những người này; vắng / lỗi / null thì quay về bản không mã tới cả công ty như cũ.
+     */
+    private readonly connectAudience?: (tenantId: string, conversationId: string) => Promise<readonly string[] | null>,
+    private readonly audienceMemory = new ConnectAudienceMemory(),
   ) {}
+
+  /** Tín hiệu Connect tới nhân viên: theo từng người thấy được hội thoại; không tính được thì bản không mã tới phòng công ty. */
+  private async deliverConnectStaff(event: IntegrationEventEnvelope, deliveries: ConnectDeliveries): Promise<void> {
+    const signal = deliveries.staffSignal;
+    if (!signal || !deliveries.staff) return;
+    let audience: readonly string[] | null = null;
+    try {
+      audience = this.connectAudience ? await this.connectAudience(event.tenantId, signal.conversationId) : null;
+    } catch {
+      audience = null;
+    }
+    if (!audience) {
+      await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), deliveries.staff);
+      return;
+    }
+    const structural = isStructuralConnectChange(signal.change);
+    const previous = this.audienceMemory.swap(event.tenantId, signal.conversationId, audience);
+    // Tin mới, đã đọc: chỉ người đang thấy. Đổi thành viên/phụ trách: thêm người thấy ở lần trước (họ đã biết mã) để danh sách của họ bỏ dòng.
+    const recipients = [...audience, ...deliveries.extraStaff, ...(structural ? (previous ?? []) : [])];
+    await forEachBounded(staffSignalEnvelopes(event, signal, recipients, deliveries.mentioned), FANOUT_CONCURRENCY, (envelope) =>
+      this.gateway.emitRoomEvent(userRoom(event.tenantId, envelope.userId), envelope),
+    );
+    // Chưa biết ai thấy ở lần trước (tiến trình mới chạy): người vừa mất quyền chỉ còn bản không mã của cả công ty để tải lại.
+    if (structural && previous === undefined) await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), deliveries.staff);
+  }
 
   async handle(event: IntegrationEventEnvelope): Promise<void> {
     if (event.version !== 1) {
@@ -205,11 +236,11 @@ export class RealtimeDeliveryHandler {
       return;
     }
     if ((CONNECT_EVENT_TYPES as readonly string[]).includes(event.type)) {
-      // ERP Connect: khách nhận qua phòng RIÊNG của từng người (không bao giờ phòng tenant); nhân viên nhận tín hiệu id qua phòng tenant.
+      // ERP Connect: khách nhận qua phòng RIÊNG của từng người (không bao giờ phòng tenant); nhân viên thấy được hội thoại nhận qua phòng riêng, kèm mã hội thoại.
       const deliveries = connectDeliveries(event);
       await this.withActiveTenant(event.tenantId, async () => {
         await forEachBounded(deliveries.customers, FANOUT_CONCURRENCY, (delivery) => this.gateway.emitRoomEvent(delivery.room, delivery.event));
-        if (deliveries.staff) await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), deliveries.staff);
+        await this.deliverConnectStaff(event, deliveries);
       });
       // Tin khách nhắn cũng báo trợ lý máy tính của nhân viên được nhận (tin khách không lên chuông). Không bao giờ ném lỗi.
       if (event.type === CONNECT_MESSAGE_EVENT) await this.assistant?.handle(event);

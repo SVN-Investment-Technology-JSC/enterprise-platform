@@ -21,6 +21,11 @@
       "import": "./src/staff-notify.ts",
       "default": "./src/staff-notify.ts"
     },
+    "./staff-audience": {
+      "types": "./src/staff-audience.ts",
+      "import": "./src/staff-audience.ts",
+      "default": "./src/staff-audience.ts"
+    },
     "./push": {
       "types": "./src/push.ts",
       "import": "./src/push.ts",
