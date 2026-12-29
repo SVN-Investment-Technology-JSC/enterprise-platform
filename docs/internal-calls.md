@@ -639,7 +639,7 @@ Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
 
 ## Thông báo tin nhắn chat: một thông báo mỗi cuộc, và gỡ khi đã đọc ở máy khác
 
-Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án vẫn dùng thẻ theo tin (`ep-chat:<messageId>`).
+Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án dùng thẻ theo LUỒNG `ep-chat-w:<threadId>` (từ 29/12; trước đó theo tin `ep-chat:<messageId>`); tin bị xoá chỉ thay thông báo khi là tin mới nhất của luồng (`latest` trong `workspace.chat-message.deleted`). Tin khách ERP Connect: `ep-chat-x:connect:<conversationId>`.
 
 - **Thu hồi tin** (`type: 'chat.recalled'`, thông báo thường kèm `data.tag`): chỉ gửi khi tin bị thu hồi là tin MỚI NHẤT của cuộc; đã có tin mới hơn thì không gửi gì (khỏi đè thông báo của tin mới).
 - **Đã đọc ở thiết bị khác** (`core.chat.conversation-read`, ghi cùng giao dịch với `markRead`/`markAllRead`, tối đa 30 cuộc mỗi sự kiện): worker gửi tới CÁC THIẾT BỊ FCM CỦA CHÍNH NGƯỜI ĐỌC gói im lặng, mỗi cuộc một gói, gộp trong 10 giây theo (người, cuộc):
@@ -649,3 +649,13 @@ Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-c
   - Android: DATA-ONLY, `priority: high`, `ttl` 10 phút, `collapseKey: chat-read:<id>`. Bộ xử lý nền của app gỡ thông báo theo `tag` (`NotificationManager.cancel(tag, id)` / `cancelByTag`).
   - iOS: `apns-push-type: background`, `apns-priority: 5`, `content-available: 1`, `apns-collapse-id: ep-chat-r:<id>`. App gỡ thông báo đã hiện bằng `UNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers:)` với định danh = `apns-collapse-id` của thông báo tin (`ep-chat-c:<id>`) hoặc theo `thread-id`.
   - Không có thông báo nào để gỡ thì app bỏ qua. Web Push không cần gói này (trang tự đóng thông báo khi mở).
+  - Nhân viên đọc hội thoại KHÁCH (ERP Connect, `connect.conversation.changed` kèm `change: 'read'`, `actorType: 'staff'`): cùng gói `chat.read`, `tag: ep-chat-x:connect:<id>`.
+- **Số trên biểu tượng app** (29/12): gói hiển thị mang tổng chưa đọc thật của người nhận: iOS `aps.badge`, Android `data.badge` (chuỗi số). Nhân viên = chat nội bộ + tin khách
+  trong "Của tôi" (cùng luật chấm đỏ của web: cuộc tắt thông báo chỉ tính tin nhắc tên, đánh dấu chưa đọc tính 1; chưa tính khách chia sẻ theo đơn vị). Khách = tổng chưa đọc của
+  khách ở doanh nghiệp đó. Không tính được thì iOS hiện 1 như trước.
+- **Cuộc đã tắt thông báo** (29/12): người tắt (không được @nhắc) không nhận banner nhưng nhận gói IM LẶNG chỉ đổi số:
+  ```json
+  { "type": "chat.badge", "module": "chat", "badge": "<n>", "conversationId": "<id>", "targetId": "<id>", "tag": "<thẻ của cuộc>" }
+  ```
+  Android data-only ưu tiên cao (app đặt số); iOS `apns-push-type: alert`, `apns-priority: 5`, `aps: { badge: n }` (không âm, không banner). Chat nội bộ: người nhận lấy từ
+  `silentUserIds` của `core.chat.message`; chat khách: `connectStaffPushAudience`.

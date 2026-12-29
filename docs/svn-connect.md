@@ -40,10 +40,12 @@ Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /custom
 ```
 
 - Module: `packages/platform/connect` (gắn vào `apps/api`), hợp đồng `packages/contracts/connect`, giao diện `packages/features/connect`.
-- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên nhận tín hiệu `connect.staff.changed`
-  (chỉ id) qua phòng tenant. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
+- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên THẤY ĐƯỢC hội thoại nhận tín hiệu
+  `connect.staff.changed` (kèm `conversationId`, `preview` của tin mới, `preview.mentionsMe` tính cả `@all`) qua phòng riêng từng người; không tính được người thấy thì bản không
+  mã qua phòng tenant. Người ĐƯỢC BÁO tin (cùng luật thông báo đẩy) có thêm `alert: 'message' | 'call'`: web báo cả tin ở "Chờ nhận" (Hộp thư chung) và cuộc gọi nhỡ. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
 - Thông báo nhân viên: `connect.message.sent`, `connect.conversation.assigned`, `connect.customer.registered` trong catalog (module `chat`, nhóm "Khách hàng"), deep link `/connect/<id>` → `/customers?conversation=<id>`.
-  Tin nhân viên gửi cho khách không tạo chuông.
+  Tin nhân viên gửi cho khách không tạo chuông. Thông báo đẩy/trợ lý/toast (29/12): tin và cuộc gọi nhỡ của khách; trong NHÓM khách cả tin của đồng nghiệp (như nhóm nội bộ),
+  chỉ thành viên đang trong nhóm; tắt thông báo thì chỉ gói đổi số (trừ khi được @nhắc, kể cả `@all`); đọc ở máy này thì gói `chat.read` (`ep-chat-x:connect:<id>`) gỡ ở điện thoại.
 
 ## 3. Luồng
 
