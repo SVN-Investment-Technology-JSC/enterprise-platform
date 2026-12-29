@@ -37,6 +37,10 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
     const actual = jest.requireActual('../../../chat/src/lib/location/location-backend') as Record<string, unknown>;
     return { LocationBackendProvider: actual.LocationBackendProvider, useChannelLocationBackend: actual.useChannelLocationBackend, locationRequest: actual.locationRequest, startLiveIfNeeded: actual.startLiveIfNeeded };
   })(),
+  // Tóm tắt tin chưa đọc của Trợ lý: ngoài ChatProvider thì không có (kiểm riêng ở unread-summary.spec.tsx).
+  useChatUnreadRenderer: () => undefined,
+  maskLongNumbers: (text: string) => text,
+  reminderTitleFromMessage: (text: string) => text,
   ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
   chatDayLabel: (iso: string) => `ngày ${iso.slice(0, 10)}`,
   replyPreviewOf: (m: { id: string; senderId: string; body: string }, attachmentId?: string | null) => ({ id: m.id, senderId: m.senderId, excerpt: m.body, isDeleted: false, ...(attachmentId ? { attachmentId } : {}) }),
