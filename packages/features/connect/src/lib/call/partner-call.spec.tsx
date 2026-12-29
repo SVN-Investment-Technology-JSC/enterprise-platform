@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 import type { CallState } from '@enterprise-platform/contracts-realtime';
+// shared-ui nạp bằng require ở đầu tệp, kiểu nhập tĩnh: `require`/`import(...)` trong thân hàm thì Nx coi là nạp lười và chặn mọi import tĩnh của gói.
+import type * as SharedUiModule from '@enterprise-platform/shared-ui';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
 const mockSocket = jest.fn();
@@ -15,7 +17,7 @@ jest.mock('@enterprise-platform/feature-chat/call-room', () => ({
 }));
 
 // Nạp sau khi đã giả lập (jest.mock được kéo lên đầu tệp).
-const { publishRealtimeEvent } = require('@enterprise-platform/shared-ui') as typeof import('@enterprise-platform/shared-ui');
+const { publishRealtimeEvent, publishRealtimeStatus } = require('@enterprise-platform/shared-ui') as typeof SharedUiModule;
 const { PartnerCallHost, partnerCallEvents, readPartnerCallSignal, usePartnerCallStarter } = require('./partner-call') as typeof import('./partner-call');
 const { partnerCallApi } = require('./customer-call-api') as typeof import('./customer-call-api');
 const { resetPartnerCacheForTest } = require('../partner-api') as typeof import('../partner-api');
@@ -108,7 +110,6 @@ describe('Cuộc gọi phía khách trong ERP (tài khoản ERP là khách của
   });
 
   it('khung đối tác: socket ERP nối lại giữa cuộc gọi thì gửi nhịp tim ngay (resync) qua đường connect-partner', async () => {
-    const { publishRealtimeStatus } = require('@enterprise-platform/shared-ui') as typeof import('@enterprise-platform/shared-ui');
     const { CustomerCallController } = require('./customer-call-controller') as typeof import('./customer-call-controller');
     const resync = jest.spyOn(CustomerCallController.prototype, 'resync').mockResolvedValue(undefined);
     const pickup = jest.spyOn(CustomerCallController.prototype, 'pickup').mockResolvedValue(undefined);
