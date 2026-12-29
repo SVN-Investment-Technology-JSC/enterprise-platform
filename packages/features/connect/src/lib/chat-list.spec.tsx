@@ -185,6 +185,22 @@ describe('Connect trong danh sách chat nội bộ', () => {
     expect(onItems.mock.calls[1][0].map((i: { unreadCount: number }) => i.unreadCount)).toEqual([3, 1]);
   });
 
+  it('bấm ảnh / tên khách ở đầu khung mở "Thông tin khách" như chat nội bộ; bấm lại là đóng', async () => {
+    staffApi.capabilities.mockResolvedValue(caps());
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.labels.mockResolvedValue([]);
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const name = await within(thread).findByRole('button', { name: /^Xem thông tin khách/ });
+    fireEvent.click(name);
+    await screen.findByRole('complementary', { name: 'Thông tin khách' });
+    expect(name.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(name);
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());
+  });
+
   it('nút Thông tin khách mở cột thông tin dạng ngăn trượt ngay trong khung (có Giao trao đổi, Chuyển phụ trách, Tạo nhóm); Esc / bấm ra ngoài là đóng', async () => {
     staffApi.capabilities.mockResolvedValue(caps({ canManageGroups: true }));
     staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));

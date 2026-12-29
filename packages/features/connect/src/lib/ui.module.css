@@ -99,6 +99,12 @@ button.tag { cursor: pointer; }
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); min-width: 0; min-height: 56px; background: var(--paper); }
 .who { flex: 1; min-width: 0; display: grid; }
+/* Ảnh + tên ở đầu khung là một nút mở cột thông tin (như chat nội bộ). */
+.identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 2px 6px 2px 2px; margin: -2px 0; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.identity[data-static] { cursor: default; }
+.identity:not([data-static]):hover, .identity[aria-expanded='true'] { background: var(--brand-soft); }
+.identity:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.topbar[data-tight] .identity { gap: 8px; padding-right: 2px; }
 .who b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back { display: none; }

@@ -438,6 +438,31 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
             ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} aria-label="Mở lại" onClick={() => run(staffApi.setStatus(id, 'open'))}><RotateCcw size={15} /> Mở lại</button>
             : <button type="button" className={`${ui.icon} ${ui.iconMuted}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => run(staffApi.setStatus(id, 'open'))}><RotateCcw size={16} /></button> }
         : null;
+  // Bấm ảnh / tên ở đầu khung: mở "Thông tin khách" (nhóm: thông tin nhóm), như bấm tên ở chat nội bộ.
+  const canInfo = Boolean(detail && caps);
+  const nameNode = (
+    <>
+      <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
+      <span className={ui.who}>
+        <b title={realName ? `${title} (${realName})` : title}>{title}</b>
+        <span>{sub}</span>
+      </span>
+    </>
+  );
+  const identity = canInfo ? (
+    <button
+      type="button"
+      className={ui.identity}
+      aria-label={`Xem thông tin ${group ? 'nhóm' : 'khách'} ${title}`}
+      aria-expanded={info}
+      title={info ? 'Ẩn thông tin' : group ? 'Xem thông tin nhóm' : 'Xem thông tin khách'}
+      onClick={() => setInfo((value) => !value)}
+    >
+      {nameNode}
+    </button>
+  ) : (
+    <span className={ui.identity} data-static="">{nameNode}</span>
+  );
   const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => {
     if (tight) {
       // Khung hẹp: chỉ ảnh + tên + Gọi thoại + "⋯"; các nút phụ vào menu (cùng nhãn với nút ở khung rộng).
@@ -453,11 +478,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         <>
           <div className={ui.topbar} ref={headRef} data-tight="">
             <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
-            <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
-            <div className={ui.who}>
-              <b title={realName ? `${title} (${realName})` : title}>{title}</b>
-              <span>{sub}</span>
-            </div>
+            {identity}
             {canCall ? <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => startCall('voice')}><Phone size={18} /></button> : null}
             <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label={HEADER_MORE_LABEL} title="Thêm" aria-haspopup="menu" aria-expanded={more.open} onClick={(e) => more.toggle(e.currentTarget, items)}><MoreHorizontal size={18} /></button>
             {more.menu}
@@ -474,11 +495,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     return (
       <div className={ui.topbar} ref={headRef}>
         <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
-        <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
-        <div className={ui.who}>
-          <b title={realName ? `${title} (${realName})` : title}>{title}</b>
-          <span>{sub}</span>
-        </div>
+        {identity}
         {status?.button(false)}
         {canCall ? (
           <>
