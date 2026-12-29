@@ -15,6 +15,7 @@ import {
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
 import { readQuoteVolumes } from './postgres-quote-volume.store.js';
 import type { TestinghubInbound } from './testinghub-inbound.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 const SYSTEM = 'testinghub';
 /** Khoá advisory của job: hai worker cùng chạy thì một bên bỏ lượt. */
@@ -97,8 +98,7 @@ export class TestinghubSync {
   async run(tenantId: string): Promise<TestinghubSyncResult | null> {
     if (tenantId.toLowerCase() !== this.config.tenantId) return null;
     const pool = await this.database.pool(tenantId);
-    const ready = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.external_sync_state') IS NOT NULL AS ready`);
-    if (ready.rows[0]?.ready !== true) return null;
+    if (!(await schemaReady(pool, `SELECT to_regclass('crm_schema.external_sync_state') IS NOT NULL AS ready`))) return null;
     const lock = await pool.connect();
     try {
       const locked = await lock.query<{ ok: boolean }>(`SELECT pg_try_advisory_lock(hashtext($1)) AS ok`, [LOCK_KEY]);
