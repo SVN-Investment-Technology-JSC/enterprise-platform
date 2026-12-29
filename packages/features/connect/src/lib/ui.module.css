@@ -22,7 +22,8 @@
   --me: #3e74e2; --them: #212b39; --shade: rgba(0, 0, 0, 0.35); color-scheme: dark;
 }
 .root *, .root *::before, .root *::after { box-sizing: border-box; }
-.root button { font: inherit; }
+/* Độ ưu tiên thấp (:where): nút trong khung dùng font của khung, nhưng nút của chat nội bộ có cỡ chữ riêng (vd. thẻ vị trí) vẫn giữ cỡ của nó. */
+:where(.root) button { font: inherit; }
 /* Viền nét cho nút/liên kết khi đi bằng bàn phím; ô nhập chữ (ô soạn tin...) tự có cách báo đang gõ, không kẻ thêm khung xanh. */
 .root :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--brand); outline-offset: 2px; }
 
