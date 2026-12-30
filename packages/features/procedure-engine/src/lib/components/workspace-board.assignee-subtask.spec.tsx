@@ -106,6 +106,8 @@ describe('Người được giao đầu việc (không giữ vai RACI nào) th�
     // Chỉ đầu việc của mình có nút Xong; việc của Trần Văn B thì không.
     expect(done).toHaveLength(1);
     fireEvent.click(done[0] as HTMLElement);
+    expect(baseProps.onCompleteSubtask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý, đã xong' }));
     expect(baseProps.onCompleteSubtask).toHaveBeenCalledWith('inst-1', 'st-1');
     // Người nhận việc không huỷ / phân rã lại được.
     expect(screen.queryByRole('button', { name: 'Bỏ' })).toBeNull();
@@ -122,6 +124,8 @@ describe('Người được giao đầu việc (không giữ vai RACI nào) th�
     const done = within(panel).getAllByRole('button', { name: 'Xong' });
     expect(done).toHaveLength(1);
     fireEvent.click(done[0] as HTMLElement);
+    expect(baseProps.onCompleteSubtask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý, đã xong' }));
     expect(baseProps.onCompleteSubtask).toHaveBeenCalledWith('inst-1', 'st-1');
   });
 

@@ -102,6 +102,7 @@ import { BusinessPlanService } from './application/business-plan.service.js';
 import { CRM_BUSINESS_PLAN_STORE, type BusinessPlanStore } from './application/business-plan-store.port.js';
 import { PostgresBusinessPlanStore } from './infrastructure/postgres-business-plan.store.js';
 import { BusinessPlansController } from './presentation/business-plans.controller.js';
+import { BusinessPlanProcessController } from './presentation/business-plan-process.controller.js';
 import { CrmTaskService } from './application/crm-task.service.js';
 import { CRM_TASK_STORE, type CrmTaskStore } from './application/crm-task-store.port.js';
 import { PostgresCrmTaskStore } from './infrastructure/postgres-crm-task.store.js';
@@ -143,6 +144,10 @@ import {
   OpportunitiesController,
 } from './presentation/opportunities.controller.js';
 import { ContractService } from './application/contract.service.js';
+import { CRM_CONTRACT_PROCESS_STORE, type ContractProcessStore } from './application/contract-process-store.port.js';
+import { ContractProcessService } from './application/contract-process.service.js';
+import { PostgresContractProcessStore } from './infrastructure/postgres-contract-process.store.js';
+import { ContractProcessController } from './presentation/contract-process.controller.js';
 import {
   CRM_CONTRACT_STORE,
   CRM_SALES_SETTINGS_STORE,
@@ -282,9 +287,11 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     ApprovalSettingsController,
     ApprovalFlowsController,
     BusinessPlansController,
+    BusinessPlanProcessController,
     TasksController,
     InternalInstancesController,
     ContractsController,
+    ContractProcessController,
     SalesOrdersController,
     ReceivablesController,
     WarrantyController,
@@ -518,9 +525,9 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     },
     {
       provide: ApprovalProgressService,
-      useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService) =>
-        new ApprovalProgressService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
-      inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService],
+      useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService, plans: BusinessPlanService) =>
+        new ApprovalProgressService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, procedures, flows, { CONTRACT: contracts, ORDER: orders }, plans),
+      inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService, BusinessPlanService],
     },
     // Duyệt tại chỗ báo giá đang chạy ở Quy trình.
     {
@@ -540,10 +547,10 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     },
     {
       provide: ApprovalWaitingService,
-      useFactory: (quotes: QuoteService, contracts: ContractService, orders: SalesOrderService, procedures: ProcedureActionableReader, reportingLines: ReportingLineReader) =>
+      useFactory: (quotes: QuoteService, contracts: ContractService, orders: SalesOrderService, procedures: ProcedureActionableReader, reportingLines: ReportingLineReader, plans: BusinessPlanService) =>
         // Người đến lượt duyệt ngoài phạm vi vẫn đọc được khối "đang chờ ai" của đúng báo giá đó.
-        new ApprovalWaitingService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
-      inject: [QuoteService, ContractService, SalesOrderService, CRM_PROCEDURE_CLIENT, REPORTING_LINE_READER],
+        new ApprovalWaitingService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines, plans),
+      inject: [QuoteService, ContractService, SalesOrderService, CRM_PROCEDURE_CLIENT, REPORTING_LINE_READER, BusinessPlanService],
     },
     {
       provide: QuoteService,
@@ -691,6 +698,14 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
       useFactory: (database: CrmDatabase, balances: OrderBalanceReader) => new PostgresSalesOrderStore(database, balances),
       inject: [CrmDatabase, CRM_ORDER_BALANCE_READER],
     },
+    // Bước chuẩn bị hợp đồng, người ký theo cấu hình công ty.
+    store(CRM_CONTRACT_PROCESS_STORE, (database) => new PostgresContractProcessStore(database)),
+    {
+      provide: ContractProcessService,
+      useFactory: (processStore: ContractProcessStore, organization: HttpOrganizationScope) =>
+        new ContractProcessService(processStore, organization),
+      inject: [CRM_CONTRACT_PROCESS_STORE, ORGANIZATION_DIRECTORY],
+    },
     {
       provide: ContractService,
       useFactory: (
@@ -701,8 +716,9 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         dispatcher: IntegrationDispatcher,
         quotes: QuoteStore,
         approvals: ObjectApprovalService,
-      ) => new ContractService(contracts, customers, catalog, scopes, dispatcher, undefined, quotes, approvals),
-      inject: [CRM_CONTRACT_STORE, CRM_CUSTOMER_STORE, CRM_CATALOG_READER, CrmDataScopeService, CRM_INTEGRATION_DISPATCHER, CRM_QUOTE_STORE, ObjectApprovalService],
+        process: ContractProcessService,
+      ) => new ContractService(contracts, customers, catalog, scopes, dispatcher, undefined, quotes, approvals, process),
+      inject: [CRM_CONTRACT_STORE, CRM_CUSTOMER_STORE, CRM_CATALOG_READER, CrmDataScopeService, CRM_INTEGRATION_DISPATCHER, CRM_QUOTE_STORE, ObjectApprovalService, ContractProcessService],
     },
     {
       provide: SalesOrderService,

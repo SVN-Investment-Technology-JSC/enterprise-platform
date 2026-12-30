@@ -187,9 +187,12 @@ import type {
   BusinessPlanDecisionRequest,
   BusinessPlanDetail,
   BusinessPlanDeviationSettings,
+  BusinessPlanProcessSettings,
+  BusinessPlanReopenRequest,
   SaveBusinessPlanRequest,
 } from '@enterprise-platform/contracts-crm';
 import type { CreateDocumentTypeRequest, UpdateDocumentTypeRequest } from '@enterprise-platform/contracts-crm';
+import type { CompleteContractStepRequest, ContractProcessSettings, ReopenContractStepRequest } from '@enterprise-platform/contracts-crm';
 import type {
   AddOpportunityPromotionRequest,
   AddQuoteDocumentReferenceRequest,
@@ -554,6 +557,16 @@ export const saveBusinessPlan = (id: string, versionNo: number, body: SaveBusine
 export type BusinessPlanAction = 'submit' | 'approve' | 'reject';
 export const businessPlanAction = (id: string, versionNo: number, action: BusinessPlanAction, body: BusinessPlanDecisionRequest) =>
   send<BusinessPlanDetail>('POST', `${planPath(id, versionNo)}/${action}`, body);
+export const reopenBusinessPlan = (id: string, versionNo: number, body: BusinessPlanReopenRequest) =>
+  send<BusinessPlanDetail>('POST', `${planPath(id, versionNo)}/reopen`, body);
+export const loadBusinessPlanApprovalWaiting = (id: string, versionNo: number) =>
+  request<{ waiting: ApprovalWaiting | null }>(`${planPath(id, versionNo)}/approval-waiting`, { cache: 'no-store' }).then((value) => value.waiting ?? null);
+export const loadBusinessPlanApprovalProgress = (id: string, versionNo: number) =>
+  request<{ progress: ApprovalProgress | null }>(`${planPath(id, versionNo)}/approval-progress`, { cache: 'no-store' }).then((value) => value.progress ?? null);
+/** Quy định của công ty về phương án kinh doanh (Cấu hình → Quy trình bán hàng). */
+export const loadBusinessPlanProcess = () => request<BusinessPlanProcessSettings>('/sales-process/business-plan', { cache: 'no-store' });
+export const saveBusinessPlanProcess = (body: BusinessPlanProcessSettings) =>
+  send<BusinessPlanProcessSettings>('PUT', '/sales-process/business-plan', body);
 export const loadBusinessPlanSettings = () =>
   request<BusinessPlanDeviationSettings>('/quote-approval/business-plan-settings', { cache: 'no-store' });
 export const saveBusinessPlanSettings = (body: BusinessPlanDeviationSettings) =>
@@ -571,6 +584,13 @@ export const updateContract = (id: string, body: Partial<SaveContractRequest>) =
   send<ContractDetail>('PATCH', `/contracts/${encodeURIComponent(id)}`, body);
 export const savePaymentTerms = (id: string, body: SavePaymentTermsRequest) =>
   send<ContractDetail>('PUT', `/contracts/${encodeURIComponent(id)}/payment-terms`, body);
+// Các bước chuẩn bị hợp đồng và người ký (Cấu hình → Quy trình bán hàng)
+export const loadContractProcessSettings = () => request<ContractProcessSettings>('/sales-process/contract', { cache: 'no-store' });
+export const saveContractProcessSettings = (body: ContractProcessSettings) => send<ContractProcessSettings>('PUT', '/sales-process/contract', body);
+export const completeContractStep = (id: string, stepId: string, body: CompleteContractStepRequest) =>
+  send<ContractDetail>('POST', `/contracts/${encodeURIComponent(id)}/process-steps/${encodeURIComponent(stepId)}/complete`, body);
+export const reopenContractStep = (id: string, stepId: string, body: ReopenContractStepRequest) =>
+  send<ContractDetail>('POST', `/contracts/${encodeURIComponent(id)}/process-steps/${encodeURIComponent(stepId)}/reopen`, body);
 export type ContractAction = 'confirm' | 'cancel' | 'complete' | 'liquidate';
 export const contractAction = (id: string, action: ContractAction, body: ContractActionRequest) =>
   send<ContractDetail>('POST', `/contracts/${encodeURIComponent(id)}/${action}`, body);

@@ -1,12 +1,13 @@
 /**
  * @jest-environment jsdom
  */
-import type { BusinessPlanDetail } from '@enterprise-platform/contracts-crm';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS, type BusinessPlanDetail, type QuoteBusinessPlanGate } from '@enterprise-platform/contracts-crm';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { fixtureDetail, fixtureVersion } from '../quote-layout/quote-layout.fixtures';
 import { BusinessPlanPanel } from './business-plan-panel';
-import { QuoteApprovalPanels } from './quote-approval';
+import { clearBusinessPlanProcessCache } from './business-plan-process';
+import { ApprovalCheckCallout, QuoteApprovalPanels } from './quote-approval';
 import { PLAN_IN_PROCEDURE_MESSAGE, isPlanConflict, isPlanInProcedure, planConflictMessage } from './business-plan.model';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -57,17 +58,30 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   toast: { success: (...args: unknown[]) => mockToast.success(...args), error: (...args: unknown[]) => mockToast.error(...args) },
 }));
 
-const mockApi = { businessPlanAction: jest.fn(), getBusinessPlan: jest.fn(), saveBusinessPlan: jest.fn() };
+const mockApi = {
+  businessPlanAction: jest.fn(),
+  getBusinessPlan: jest.fn(),
+  saveBusinessPlan: jest.fn(),
+  reopenBusinessPlan: jest.fn(),
+  loadBusinessPlanProcess: jest.fn(),
+  loadBusinessPlanApprovalWaiting: jest.fn(),
+  loadBusinessPlanApprovalProgress: jest.fn(),
+};
 jest.mock('../crm-api', () => ({
   businessPlanAction: (...args: unknown[]) => mockApi.businessPlanAction(...args),
   getBusinessPlan: (...args: unknown[]) => mockApi.getBusinessPlan(...args),
   saveBusinessPlan: (...args: unknown[]) => mockApi.saveBusinessPlan(...args),
+  reopenBusinessPlan: (...args: unknown[]) => mockApi.reopenBusinessPlan(...args),
+  loadBusinessPlanProcess: (...args: unknown[]) => mockApi.loadBusinessPlanProcess(...args),
+  loadBusinessPlanApprovalWaiting: (...args: unknown[]) => mockApi.loadBusinessPlanApprovalWaiting(...args),
+  loadBusinessPlanApprovalProgress: (...args: unknown[]) => mockApi.loadBusinessPlanApprovalProgress(...args),
 }));
 
+let mockWriter = false;
 jest.mock('../crm-context', () => ({
   ...jest.requireActual('../crm-context'),
   useCrm: () => ({
-    capabilities: { ...jest.requireActual('@enterprise-platform/contracts-crm').CRM_NO_CAPABILITIES, canRead: true, canApproveQuote: true, canViewQuoteCost: true },
+    capabilities: { ...jest.requireActual('@enterprise-platform/contracts-crm').CRM_NO_CAPABILITIES, canRead: true, canApproveQuote: true, canViewQuoteCost: true, canWriteQuote: mockWriter },
     people: [],
     currentUserId: 'tn',
   }),
@@ -102,6 +116,11 @@ function pendingPlan(): BusinessPlanDetail {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockWriter = false;
+  clearBusinessPlanProcessCache();
+  mockApi.loadBusinessPlanProcess.mockResolvedValue(DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS);
+  mockApi.loadBusinessPlanApprovalWaiting.mockResolvedValue(null);
+  mockApi.loadBusinessPlanApprovalProgress.mockResolvedValue(null);
   window.location.hash = '#quotes/q1';
 });
 
@@ -151,6 +170,8 @@ describe('Duyệt PAKD ở khối duyệt đầu trang (P3C7-06, D3-30)', () => 
     expect(mockApi.businessPlanAction).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Chi phí vận chuyển quá cao' } });
     fireEvent.click(screen.getByRole('button', { name: /Từ chối phương án/ }));
+    expect(mockApi.businessPlanAction).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý từ chối phương án' }));
     await waitFor(() => expect(mockApi.businessPlanAction).toHaveBeenCalledWith('q1', 1, 'reject', { version: 4, reason: 'Chi phí vận chuyển quá cao' }));
     expect(mockToast.success).toHaveBeenCalledWith('Đã từ chối phương án kinh doanh.');
     expect(reload).toHaveBeenCalled();
@@ -162,6 +183,7 @@ describe('Duyệt PAKD ở khối duyệt đầu trang (P3C7-06, D3-30)', () => 
     const reload = jest.fn();
     renderPanels(fixtureDetail(fixtureVersion(), { businessPlan: pendingPlan() }), reload);
     fireEvent.click(screen.getByRole('button', { name: /Duyệt phương án/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý duyệt phương án' }));
     expect(await screen.findByText(message)).toBeTruthy();
     await waitFor(() => expect(reload).toHaveBeenCalled());
     // Không phải xung đột phiên bản: không tải lại PAKD theo kiểu "người khác vừa sửa".
@@ -195,5 +217,108 @@ describe('planConflictMessage với PLAN_IN_PROCEDURE', () => {
     expect(isPlanConflict({ statusCode: 409, code: 'STALE_VERSION' })).toBe(true);
     expect(planConflictMessage({ statusCode: 409, code: 'PLAN_IN_PROCEDURE' }, 'x')).toBe(PLAN_IN_PROCEDURE_MESSAGE);
     expect(planConflictMessage({ statusCode: 409, code: 'STALE_VERSION' }, 'x')).toContain('vừa được người khác thay đổi');
+  });
+});
+
+const gate = (patch: Partial<QuoteBusinessPlanGate> = {}): QuoteBusinessPlanGate => ({ mode: 'OPTIONAL', required: false, blocker: null, flowName: null, approvedVersionNo: null, ...patch });
+const draftPlan = (patch: Partial<BusinessPlanDetail> = {}): BusinessPlanDetail => ({ ...pendingPlan(), status: 'DRAFT', editable: true, submittedAt: null, submittedBy: null, ...patch });
+const panel = async (businessPlan: BusinessPlanDetail | null, businessPlanGate?: QuoteBusinessPlanGate) => {
+  const view = render(<BusinessPlanPanel detail={fixtureDetail(fixtureVersion({ status: 'DRAFT' }), { businessPlan, businessPlanGate })} />);
+  await act(async () => undefined);
+  return view;
+};
+
+describe('PAKD theo quy định của công ty', () => {
+  beforeEach(() => {
+    mockWriter = true;
+  });
+
+  it('chưa cấu hình: như cũ, không có dòng đối ngoại, không xét lợi nhuận tối thiểu', async () => {
+    await panel(draftPlan());
+    expect(screen.getByRole('button', { name: 'Trình duyệt phương án' })).toBeTruthy();
+    expect(screen.queryByText(/đối ngoại/)).toBeNull();
+    expect(screen.queryByText(/lợi nhuận tối thiểu/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Lập lại phương án' })).toBeNull();
+  });
+
+  it('không dùng PAKD: chưa lập thì ẩn hẳn, đã có thì chỉ xem', async () => {
+    const empty = await panel(null, gate({ mode: 'OFF' }));
+    expect(empty.container.textContent).toBe('');
+    empty.unmount();
+    await panel(draftPlan(), gate({ mode: 'OFF' }));
+    expect(screen.getByRole('region', { name: 'Phương án kinh doanh' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Trình duyệt phương án|Lưu phương án/ })).toBeNull();
+  });
+
+  it('có mức tối thiểu và loại đối ngoại thì hiện đảm bảo hay không và tổng đối ngoại', async () => {
+    mockApi.loadBusinessPlanProcess.mockResolvedValue({
+      ...DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS,
+      minMarginPercent: 40,
+      costKinds: [...DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS.costKinds, { code: 'GIFT', label: 'Quà tặng', treatment: 'EXTERNAL', active: true }],
+    });
+    await panel(draftPlan({ lines: [{ id: 'l1', lineNo: 1, kind: 'GIFT', description: null, amount: 7 }] }));
+    expect(screen.getByText('Trong đó chi phí đối ngoại')).toBeTruthy();
+    expect(screen.getByText(/Không đảm bảo lợi nhuận tối thiểu 40%/)).toBeTruthy();
+  });
+
+  it('trình duyệt: bấm chỉ mở hộp nêu doanh thu và luồng, đồng ý mới gọi API', async () => {
+    mockApi.businessPlanAction.mockResolvedValue(pendingPlan());
+    await panel(draftPlan(), gate({ flowName: 'Duyệt PAKD lớn' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trình duyệt phương án' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Duyệt PAKD lớn');
+    expect(dialog.textContent).toContain('Lợi nhuận');
+    expect(dialog.textContent).toContain('bị khoá');
+    expect(mockApi.businessPlanAction).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Trình duyệt' }));
+    await waitFor(() => expect(mockApi.businessPlanAction).toHaveBeenCalledWith('q1', 1, 'submit', { version: 4 }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('lập lại PAKD đã duyệt: bắt buộc lý do, đồng ý mới gọi API', async () => {
+    mockApi.reopenBusinessPlan.mockResolvedValue(draftPlan());
+    await panel(draftPlan({ status: 'APPROVED', editable: false, reopenable: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lập lại phương án' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('phải được duyệt lại');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lập lại' }));
+    expect(await within(dialog).findByText('Ghi lý do lập lại phương án.')).toBeTruthy();
+    expect(mockApi.reopenBusinessPlan).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Đổi nhà thầu' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lập lại' }));
+    await waitFor(() => expect(mockApi.reopenBusinessPlan).toHaveBeenCalledWith('q1', 1, { version: 4, reason: 'Đổi nhà thầu' }));
+  });
+});
+
+describe('Chờ ai duyệt PAKD và chặn trình báo giá', () => {
+  it('hiện tên người đang chờ và thanh tiến trình của luồng', async () => {
+    mockApi.loadBusinessPlanApprovalWaiting.mockResolvedValue({ source: 'PROCEDURE', stepName: 'Giám đốc duyệt', approvers: [{ userId: null, label: 'Lê Văn C' }] });
+    mockApi.loadBusinessPlanApprovalProgress.mockResolvedValue({
+      flowName: 'Duyệt PAKD lớn',
+      status: 'running',
+      branchLabel: null,
+      steps: [{ name: 'Giám đốc duyệt', assignee: 'Giám đốc', state: 'current' }],
+    });
+    renderPanels(fixtureDetail(fixtureVersion(), { businessPlan: pendingPlan() }));
+    expect(await screen.findByRole('region', { name: 'Tiến trình duyệt theo quy trình' })).toBeTruthy();
+    expect(screen.getAllByText(/Lê Văn C/).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Duyệt phương án/ })).toBeNull();
+  });
+
+  it('bị chặn bởi quy định PAKD: nói việc phải làm, không hứa được duyệt ngay', () => {
+    const open = jest.fn();
+    render(
+      <ApprovalCheckCallout
+        detail={fixtureDetail(fixtureVersion({ status: 'DRAFT' }), {
+          approvalCheck: [],
+          businessPlanGate: gate({ mode: 'REQUIRED', required: true, blocker: 'Lập và trình duyệt phương án kinh doanh trước.' }),
+        })}
+        onOpenBusinessPlan={open}
+      />,
+    );
+    expect(screen.getByText(/trình duyệt phương án kinh doanh trước/)).toBeTruthy();
+    expect(screen.queryByText(/được duyệt ngay/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở Phương án kinh doanh' }));
+    expect(open).toHaveBeenCalled();
   });
 });

@@ -8,7 +8,7 @@ import {
   type TenderPartner,
   type TenderProfile,
 } from '@enterprise-platform/contracts-crm';
-import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { formatDateTime, Popconfirm, toast } from '@enterprise-platform/shared-ui';
 import { FileSignature, Gavel, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { StatusPill } from '../components/crm-ui';
@@ -341,14 +341,19 @@ export function TenderPanel({
         {can('submit') ? (
           <div className={styles.toolbar}>
             {can('submit') ? (
-              <button
-                type="button"
-                className={styles.buttonPrimary}
-                disabled={busy}
-                onClick={() => void runAction(() => tenderPlanAction(id, 'submit', { version: profile.version }), DONE.submit)}
+              <Popconfirm
+                title="Trình duyệt phương án chào thầu?"
+                description={`Gói thầu ${profile.packageName}. Trong lúc chờ duyệt không sửa được kịch bản, liên danh và đối tác.`}
+                okText="Đồng ý trình duyệt"
+                cancelText="Huỷ"
+                okType="primary"
+                placement="bottom-start"
+                onConfirm={() => runAction(() => tenderPlanAction(id, 'submit', { version: profile.version }), DONE.submit).then(() => undefined)}
               >
-                <Send size={14} /> Trình duyệt phương án
-              </button>
+                <button type="button" className={styles.buttonPrimary} disabled={busy}>
+                  <Send size={14} /> Trình duyệt phương án
+                </button>
+              </Popconfirm>
             ) : null}
           </div>
         ) : null}

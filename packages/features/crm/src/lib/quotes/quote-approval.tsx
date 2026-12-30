@@ -7,7 +7,9 @@
 import { QUOTE_STATUS_LABELS, type ApprovalWaiting, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
-import { ApprovalWaitingText, waitingNames } from '../approval-flows/approval-waiting';
+import { ApprovalProgressStrip, useBusinessPlanApprovalProgress } from '../approval-flows/approval-flow-progress';
+import { withCurrentAssignee } from '../approval-flows/approval-flow.model';
+import { ApprovalWaitingText, useBusinessPlanApprovalWaiting, waitingNames } from '../approval-flows/approval-waiting';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { businessPlanAction } from '../crm-api';
 import { useCrm } from '../crm-context';
@@ -30,6 +32,7 @@ export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waitin
     detail.approvalCheck,
     waitingNames(waiting, people)?.short,
     detail.approvalFlow ? 'flow' : capabilities.isTenantAdmin ? 'admin' : undefined,
+    detail.businessPlanGate?.required ? { status: detail.businessPlan?.status ?? null, fromVersionNo: detail.businessPlanGate.approvedVersionNo, outdated: !!detail.businessPlanGate.blocker } : undefined,
   );
   return (
     <div className={local.progress}>
@@ -42,17 +45,39 @@ export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waitin
  * Trước khi gửi duyệt (phiên bản Nháp): báo giá có phải duyệt không và vì sao. Chỉ là thông tin; việc duyệt nằm ở
  * `QuoteApprovalPanels` ngay dưới đầu trang.
  */
-export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
+export function ApprovalCheckCallout({ detail, onOpenBusinessPlan }: { detail: QuoteDetail; onOpenBusinessPlan?: () => void }) {
   const { capabilities } = useCrm();
   if (detail.version.status !== 'DRAFT') return null;
+  // Quy định PAKD đang chặn trình duyệt: nói việc phải làm, không hứa "được duyệt ngay".
+  const blocker = detail.businessPlanGate?.blocker;
+  const blocked = blocker ? (
+    <Callout
+      tone="warning"
+      role="status"
+      title="Chưa trình duyệt được báo giá"
+      actions={
+        onOpenBusinessPlan ? (
+          <button type="button" className={styles.buttonGhost} onClick={onOpenBusinessPlan}>
+            {OPEN_BUSINESS_PLAN_LABEL}
+          </button>
+        ) : undefined
+      }
+    >
+      {blocker}
+    </Callout>
+  ) : null;
   // Có luồng duyệt Hoạt động thì luồng quyết định ai duyệt (kể cả khi không vượt ngưỡng): báo rõ để người lập biết trước.
   if (detail.approvalFlow) {
     return (
-      <Callout tone="info" role="status" title={`Báo giá sẽ được duyệt theo quy trình “${detail.approvalFlow.name}”.`}>
-        Người duyệt do quy trình quyết định theo điều kiện của báo giá.
-      </Callout>
+      <>
+        {blocked}
+        <Callout tone="info" role="status" title={`Báo giá sẽ được duyệt theo quy trình “${detail.approvalFlow.name}”.`}>
+          Người duyệt do quy trình quyết định theo điều kiện của báo giá.
+        </Callout>
+      </>
     );
   }
+  if (blocked) return blocked;
   if (!detail.approvalCheck) return null;
   // Chưa có luồng Hoạt động thì máy chủ duyệt thẳng khi quản trị viên tenant trình, dù có lý do cần duyệt.
   return detail.approvalCheck.length ? (
@@ -135,6 +160,9 @@ export function QuoteApprovalPanels({
   const isCurrent = version.versionNo === detail.currentVersion;
   const awaiting = detail.awaitingMyApproval ?? null;
   const names = waitingNames(waiting, people);
+  const planWaiting = useBusinessPlanApprovalWaiting(detail);
+  const planProgress = useBusinessPlanApprovalProgress(detail);
+  const planNames = waitingNames(planWaiting, people);
   const panels: ReactNode[] = [];
 
   // Báo giá.
@@ -208,7 +236,7 @@ export function QuoteApprovalPanels({
     const pending = plan.status === 'PENDING';
     const viaProcedure = planMine?.mode === 'PROCEDURE';
     const href = procedureHrefOf(planMine, currentReturnPath(detail.id));
-    const direct = !viaProcedure && planActions(plan, capabilities, currentUserId).includes('approve');
+    const direct = !viaProcedure && planWaiting?.source !== 'PROCEDURE' && planActions(plan, capabilities, currentUserId).includes('approve');
     async function decide(action: QuoteDecision, comment: string) {
       if (!plan) return;
       try {
@@ -230,7 +258,9 @@ export function QuoteApprovalPanels({
         canDecide={Boolean(href) || direct}
         procedureHref={viaProcedure ? href : undefined}
         submitted={submittedText(nameOf(plan.submittedBy), plan.submittedAt)}
-        waitingOn={planWaitingOn(planMine, href)}
+        waitingOn={
+          !planMine && planWaiting && planNames ? <ApprovalWaitingText waiting={planWaiting} names={planNames} /> : planWaitingOn(planMine, href)
+        }
         reasons={
           pending
             ? planReasons([...(detail.approvalCheck ?? []), ...version.approvalReasons]).map((reason) => reason.message)
@@ -278,6 +308,10 @@ export function QuoteApprovalPanels({
         }
       />,
     );
+  }
+
+  if (planProgress?.steps.length) {
+    panels.push(<ApprovalProgressStrip key="plan-progress" progress={withCurrentAssignee(planProgress, planNames?.short)} />);
   }
 
   if (!panels.length) return null;

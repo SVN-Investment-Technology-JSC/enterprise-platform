@@ -6,6 +6,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { CalendarClock, SkipForward, UsersRound } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import { errorMessage, skipStage, updateStageAssignee } from '../crm-api';
 import { useCrm } from '../crm-context';
 import {
@@ -76,6 +77,9 @@ export function StagePlanPanel({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [savingStage, setSavingStage] = useState<string>();
   const [skipping, setSkipping] = useState<OpportunityStagePlanItem>();
+  /** Đổi người trên dòng, giao hàng loạt: chờ người dùng đồng ý. */
+  const [pendingAssign, setPendingAssign] = useState<{ item: OpportunityStagePlanItem; userId: string }>();
+  const [confirmingBulk, setConfirmingBulk] = useState(false);
   const open = opportunity.stageInfo.semantic === 'OPEN';
   const items = plan?.items;
   const rows = useMemo<PlanRow[]>(() => (items ?? []).map((item) => ({ ...item, rowId: item.stage.id })), [items]);
@@ -91,7 +95,7 @@ export function StagePlanPanel({
         onPlan(await updateStageAssignee(opportunity.id, item.stage.id, { assigneeUserId: userId || null }));
         toast.success(userId ? `Đã giao giai đoạn ${item.stage.name}.` : `Đã bỏ người đảm nhận giai đoạn ${item.stage.name}.`);
       } catch (cause) {
-        toast.error(errorMessage(cause, 'Không đổi được người đảm nhận.'));
+        throw new Error(errorMessage(cause, 'Không đổi được người đảm nhận.'));
       } finally {
         setSavingStage(undefined);
       }
@@ -156,7 +160,7 @@ export function StagePlanPanel({
               disabled={savingStage === row.stage.id || bulkBusy}
               aria-label={`Người đảm nhận giai đoạn ${row.stage.name}`}
               onChange={(next) => {
-                if (next !== (value ?? '')) void assignOne(row, next);
+                if (next !== (value ?? '')) setPendingAssign({ item: row, userId: next });
               }}
             />
           ) : (
@@ -229,7 +233,7 @@ export function StagePlanPanel({
             <input type="checkbox" checked={overwrite} disabled={bulkBusy} onChange={(event) => setOverwrite(event.target.checked)} />
             Ghi đè cả giai đoạn đã có người
           </label>
-          <button type="button" className={styles.buttonPrimary} disabled={!targets.length || bulkBusy} onClick={() => void assignAll()}>
+          <button type="button" className={styles.buttonPrimary} disabled={!targets.length || bulkBusy} onClick={() => setConfirmingBulk(true)}>
             {bulkBusy ? 'Đang giao…' : bulkUser ? `Giao ${targets.length} giai đoạn` : 'Giao'}
           </button>
         </div>
@@ -259,6 +263,28 @@ export function StagePlanPanel({
             toast.success('Đã cập nhật người đảm nhận.');
           }}
         />
+      ) : null}
+      {pendingAssign ? (
+        <ConfirmDecision
+          title={pendingAssign.userId ? 'Giao giai đoạn?' : 'Bỏ người đảm nhận?'}
+          subtitle={pendingAssign.item.stage.name}
+          confirmLabel={pendingAssign.userId ? 'Đồng ý giao' : 'Đồng ý bỏ'}
+          onClose={() => setPendingAssign(undefined)}
+          onConfirm={() => assignOne(pendingAssign.item, pendingAssign.userId)}
+        >
+          <p className={styles.muted}>
+            {pendingAssign.userId
+              ? `Giao giai đoạn ${pendingAssign.item.stage.name} cho ${personName(people, pendingAssign.userId)}.`
+              : `Giai đoạn ${pendingAssign.item.stage.name} sẽ chưa có người đảm nhận.`}
+          </p>
+        </ConfirmDecision>
+      ) : null}
+      {confirmingBulk ? (
+        <ConfirmDecision title={`Giao ${targets.length} giai đoạn?`} confirmLabel="Đồng ý giao" onClose={() => setConfirmingBulk(false)} onConfirm={assignAll}>
+          <p className={styles.muted}>
+            Giao cho {personName(people, bulkUser)}: {targets.map((item) => item.stage.name).join(', ')}.
+          </p>
+        </ConfirmDecision>
       ) : null}
       {skipping ? (
         <SkipStageDialog

@@ -1,4 +1,5 @@
 import type { ObjectApprovalInfo } from './approval-flow.js';
+import type { ContractSigner, ContractSignerMode, ContractStepProgress } from './contract-process.js';
 /**
  * Hợp đồng bán hàng, giá khung và đợt thanh toán (GĐ4).
  *
@@ -273,6 +274,11 @@ export interface ContractOrderRef {
 export interface ContractDetail extends ContractSummary {
   /** Tình trạng duyệt theo Quy trình duyệt của Kinh doanh; rỗng khi không có luồng và chưa từng trình. */
   readonly approval?: ObjectApprovalInfo | null;
+  /** Các bước chuẩn bị hợp đồng công ty đã cấu hình; vắng hoặc rỗng là không dùng. */
+  readonly processSteps?: readonly ContractStepProgress[];
+  /** Cách ghi người ký lúc xác nhận; vắng là không ghi. */
+  readonly signerMode?: ContractSignerMode;
+  readonly signer?: ContractSigner | null;
   /**
    * Chỉ xem: bản ghi thấy được nhờ phạm vi xem theo nhánh (Phân quyền → Phạm vi xem), ngoài phạm vi ghi của người gọi.
    * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
@@ -404,6 +410,8 @@ export interface ContractActionRequest {
   readonly reason?: string | null;
   /** Chỉ khi xác nhận: ngày ký thực tế; bỏ trống thì giữ ngày đã ghi, chưa có thì lấy hôm nay. */
   readonly signedDate?: string | null;
+  /** Chỉ khi xác nhận: người ký phía công ty (theo `ContractProcessSettings.signerMode`). */
+  readonly signer?: { readonly name: string; readonly title?: string | null; readonly authorization?: string | null } | null;
 }
 
 /** Một dòng thiếu tồn khi giữ hàng (Q4: giữ tất cả hoặc không), trả kèm lỗi 409. */

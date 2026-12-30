@@ -3,14 +3,17 @@ import {
   BUSINESS_PLAN_APPROVAL_REASON,
   BUSINESS_PLAN_DEVIATION_REASON,
   BUSINESS_PLAN_LINES_MAX,
+  businessPlanCostKindLabel,
   type BusinessPlanCostKind,
+  type BusinessPlanCostKindDef,
   type BusinessPlanCostLineInput,
   type BusinessPlanDetail,
+  type BusinessPlanFigures,
   type BusinessPlanStatus,
   type CrmCapabilities,
   type QuoteApprovalReason,
 } from '@enterprise-platform/contracts-crm';
-import { parseNumber } from '../pricing/pricing.model';
+import { formatPercent, parseNumber } from '../pricing/pricing.model';
 
 /** Logic thuần của khối Phương án kinh doanh (PAKD) trong trình soạn báo giá. Server kiểm lại mọi thao tác. */
 
@@ -20,6 +23,54 @@ export const BUSINESS_PLAN_STATUS_TONE: Readonly<Record<BusinessPlanStatus, 'neu
   APPROVED: 'success',
   REJECTED: 'danger',
 };
+
+/** Lựa chọn loại chi phí của một dòng: loại đang bật, cộng loại dòng đang có (đã tắt vẫn hiện tên và giữ được). */
+export function costKindOptions(kinds: readonly BusinessPlanCostKindDef[], current?: BusinessPlanCostKind): { value: string; label: string }[] {
+  const options = kinds.filter((kind) => kind.active).map((kind) => ({ value: kind.code, label: kind.label }));
+  if (current && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: `${businessPlanCostKindLabel(kinds, current)} (đã tắt)` });
+  }
+  return options;
+}
+
+/** Loại của dòng mới: loại "chi phí thường" đang bật đứng cuối danh sách (mặc định là "Chi phí khác"); không có loại bật thì rỗng. */
+export function newLineKind(kinds: readonly BusinessPlanCostKindDef[]): BusinessPlanCostKind | undefined {
+  const active = kinds.filter((kind) => kind.active);
+  return ([...active].reverse().find((kind) => kind.treatment === 'COST') ?? active[0])?.code;
+}
+
+/** Tổng chi phí đối ngoại của các dòng; `undefined` khi công ty không có loại đối ngoại và không dòng nào tính là đối ngoại. */
+export function externalCostTotal(
+  drafts: readonly PlanLineDraft[],
+  kinds: readonly BusinessPlanCostKindDef[],
+): number | undefined {
+  const codes = new Set(kinds.filter((kind) => kind.treatment === 'EXTERNAL').map((kind) => kind.code));
+  const total = draftTotal(drafts.filter((draft) => codes.has(draft.kind)));
+  return total > 0 || kinds.some((kind) => kind.active && kind.treatment === 'EXTERNAL') ? total : undefined;
+}
+
+/**
+ * "Đảm bảo / Không đảm bảo lợi nhuận tối thiểu X%"; rỗng khi công ty chưa đặt mức hoặc không tính được tỷ suất. Chưa có đồng giá vốn,
+ * chi phí nào (`totalCost` = 0) thì `ok` rỗng: chưa kết luận được, cùng cách tính với điều kiện của luồng duyệt.
+ */
+export function minMarginVerdict(
+  marginPercent: number | null | undefined,
+  minMarginPercent: number | null | undefined,
+  totalCost?: number,
+): { readonly ok: boolean | null; readonly text: string } | undefined {
+  if (minMarginPercent === null || minMarginPercent === undefined || marginPercent === null || marginPercent === undefined) return undefined;
+  if (totalCost === 0) return { ok: null, text: 'Chưa nhập chi phí nào nên chưa biết có đảm bảo lợi nhuận tối thiểu hay không' };
+  const ok = marginPercent >= minMarginPercent;
+  return { ok, text: `${ok ? 'Đảm bảo' : 'Không đảm bảo'} lợi nhuận tối thiểu ${formatPercent(minMarginPercent)}` };
+}
+
+/** Số liệu PAKD theo tổng chi phí đang nhập; tỷ suất đang rỗng (thiếu giá vốn, không có doanh thu) thì vẫn rỗng. */
+export function draftFigures(saved: BusinessPlanFigures, extraCostTotal: number): BusinessPlanFigures {
+  const totalCost = saved.goodsCost + extraCostTotal;
+  const profit = saved.revenue - totalCost;
+  const marginPercent = saved.marginPercent === null || saved.revenue <= 0 ? null : Math.round((profit / saved.revenue) * 10_000) / 100;
+  return { ...saved, extraCostTotal, totalCost, profit, marginPercent };
+}
 
 /** Một dòng chi phí đang nhập: số tiền giữ dạng chữ để người dùng gõ tự do. */
 export interface PlanLineDraft {

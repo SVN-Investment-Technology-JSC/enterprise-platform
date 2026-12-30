@@ -64,7 +64,7 @@ import { compareQuoteVersions, costLine, isCostMissing, quoteTotals } from '../d
 import { computeNearestSuperiorUserIds } from '../domain/reporting-line.js';
 import { assertOwnerInScope, canViewQuoteCost, requireSalesWriter } from './crm-access.js';
 import type { OpportunityService } from './opportunity.service.js';
-import type { QuoteBusinessPlans } from './business-plan.service.js';
+import type { PlanSubmissionCheck, QuoteBusinessPlans } from './business-plan.service.js';
 import type { AwaitingApprovalReader } from './crm-task.service.js';
 import type { PlanAttachment } from './business-plan-store.port.js';
 import type { CrmActor } from './crm-actor.js';
@@ -314,6 +314,9 @@ export class QuoteService {
         ? maskCostReasons((await this.evaluate(actor, detail.id, version, false)).reasons, costVisible)
         : null;
     const businessPlan = this.plans ? await this.plans.detail(actor, detail.id, version) : null;
+    // Chỉ là thông tin cho màn xem: không đọc được thì bỏ qua, lệnh gửi duyệt vẫn tự kiểm lại.
+    const submittable = version.status === 'DRAFT' && version.versionNo === detail.currentVersion;
+    const businessPlanGate = await this.plans?.gate?.(actor.tenantId, detail.id, version, submittable).catch(() => undefined);
     // Chỉ phiên bản hiện tại đang chờ (báo giá Chờ duyệt hoặc PAKD trình riêng đang chờ) mới cần hỏi.
     const pending = version.status === 'PENDING' || businessPlan?.status === 'PENDING';
     const awaitingMyApproval =
@@ -327,6 +330,7 @@ export class QuoteService {
       approvalCheck,
       approvalFlow: flow ? { id: flow.flowId, name: flow.name, showDiagram: flow.showDiagram } : null,
       businessPlan,
+      ...(businessPlanGate ? { businessPlanGate } : {}),
       awaitingMyApproval,
     };
   }
@@ -1111,7 +1115,7 @@ export class QuoteService {
     if (quote.version.validUntil && quote.version.validUntil < this.today()) {
       throw new CrmConflictError('QUOTE_EXPIRED', 'Báo giá đã quá hạn hiệu lực; vui lòng đổi hạn trước khi gửi duyệt.');
     }
-    const { reasons, attachment } = await this.evaluate(actor, id, quote.version, true);
+    const { reasons, attachment, approvedPlan } = await this.evaluate(actor, id, quote.version, true);
     // Có luồng duyệt Hoạt động (Quy trình duyệt trong Kinh doanh): luồng quyết định, kể cả khi không vượt ngưỡng (nhánh
     // không có bước duyệt nào là duyệt thẳng). Chưa có luồng thì giữ cách cũ theo ngưỡng.
     const flow = (await this.settings.activeFlow?.(actor.tenantId, 'QUOTE')) ?? null;
@@ -1127,6 +1131,7 @@ export class QuoteService {
           procedure: null,
           approvalRequested: null,
           approvedNote: reasons.length ? 'Quản trị viên gửi duyệt, duyệt thẳng' : null,
+          ...(approvedPlan ? { requiredPlan: approvedPlan } : {}),
         },
         actor.userId,
       );
@@ -1166,6 +1171,7 @@ export class QuoteService {
           deepLink: quoteDeepLink(id),
         },
         businessPlan: attachment,
+        ...(approvedPlan ? { requiredPlan: approvedPlan } : {}),
       },
       actor.userId,
     );
@@ -1257,7 +1263,7 @@ export class QuoteService {
     quoteId: string,
     version: QuoteVersion,
     forSubmit: boolean,
-  ): Promise<{ reasons: QuoteApprovalReason[]; attachment: PlanAttachment | null }> {
+  ): Promise<{ reasons: QuoteApprovalReason[]; attachment: PlanAttachment | null; approvedPlan?: PlanSubmissionCheck['approvedPlan'] }> {
     const settings = await this.settings.approvalSettings(actor.tenantId);
     const reasons = evaluateQuoteApproval({
       settings,
@@ -1268,7 +1274,7 @@ export class QuoteService {
     });
     // PAKD (P2D-04, P2D-05): PAKD đang soạn cần duyệt cùng báo giá; lệch PAKD đã duyệt gần nhất thì buộc trình lại.
     const plan = this.plans ? await this.plans.check(actor.tenantId, quoteId, version, forSubmit) : null;
-    return { reasons: [...reasons, ...(plan?.reasons ?? [])], attachment: plan?.attachment ?? null };
+    return { reasons: [...reasons, ...(plan?.reasons ?? [])], attachment: plan?.attachment ?? null, approvedPlan: plan?.approvedPlan };
   }
 
   private async decide(

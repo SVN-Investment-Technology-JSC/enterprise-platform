@@ -89,6 +89,8 @@ export const FULFILLMENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   'return-cancelled': 'Kho huỷ phiếu nhập trả',
   'return-settled': 'Kho không lập phiếu nhập trả',
   'return-reversed': 'Kho đảo phiếu nhập trả (cần xử lý tay)',
+  'step-complete': 'Xong bước chuẩn bị',
+  'step-reopen': 'Mở lại bước chuẩn bị',
 };
 
 export type ContractUiAction = 'edit' | 'confirm' | 'cancel' | 'complete' | 'liquidate';

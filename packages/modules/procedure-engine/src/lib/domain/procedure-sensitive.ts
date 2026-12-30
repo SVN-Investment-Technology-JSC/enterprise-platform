@@ -23,7 +23,17 @@ export function isEngagedInInstance(instance: ProcedureInstance, actor: Procedur
  * Thuộc tính điều kiện duyệt của Bán hàng mang giá vốn, biên (mã trường ở `APPROVAL_FLOW_FIELDS` của contracts CRM). Chỉ áp cho hồ sơ do
  * Bán hàng mở (`sourceType` bắt đầu bằng `crm_`), để không đụng thuộc tính cùng mã do người dùng tự đặt ở quy trình khác.
  */
-export const COST_ATTRIBUTE_CODES: ReadonlySet<string> = new Set(['bien_loi_nhuan', 'thieu_gia_von']);
+export const COST_ATTRIBUTE_CODES: ReadonlySet<string> = new Set([
+  'bien_loi_nhuan',
+  'thieu_gia_von',
+  // Phương án kinh doanh: lợi nhuận, tỷ suất và chi phí.
+  'loi_nhuan',
+  'ty_suat_pakd',
+  'pakd_dat_toi_thieu',
+  'tong_chi_phi_pakd',
+  'chi_phi_doi_ngoai',
+  'ty_le_doi_ngoai',
+]);
 
 /** Hồ sơ cũ (gửi trước khi có dấu `restricted`) nhận biết dòng giá vốn theo nhãn, lý do theo nội dung. */
 const COST_LABEL = /giá vốn|lợi nhuận|tổng chi phí/i;

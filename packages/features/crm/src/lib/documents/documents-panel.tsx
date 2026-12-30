@@ -1,10 +1,11 @@
 'use client';
 
 import type { CrmDocument, CrmDocumentDetail, CrmDocumentEntityType, CrmDocumentFolder, CrmDocumentType } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { Download, Eye, FileArchive, FileImage, FileText, FileVideo, FolderPlus, Lock, LockOpen, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import {
   deleteDocument,
   errorMessage,
@@ -244,9 +245,19 @@ export function DocumentsPanel({
           <>
             {row.currentVersionNo ? <IconAction label="Xem trước" icon={<Eye size={15} />} onClick={() => openPreview(row)} /> : null}
             {row.currentVersionNo ? <IconAction label="Tải xuống" icon={<Download size={15} />} onClick={() => void openDownload(row.id)} /> : null}
-            {actions.lock ? <IconAction label="Khoá" icon={<Lock size={15} />} onClick={() => void act(() => lockDocument(row.id), 'Đã khoá tài liệu.')} /> : null}
+            {actions.lock ? (
+              <IconAction
+                label="Khoá"
+                icon={<Lock size={15} />}
+                confirm={{ title: 'Khoá tài liệu này?', description: 'Khoá rồi thì người khác không sửa được tài liệu.', okText: 'Đồng ý khoá', onConfirm: () => act(() => lockDocument(row.id), 'Đã khoá tài liệu.') }}
+              />
+            ) : null}
             {actions.unlock ? (
-              <IconAction label="Mở khoá" icon={<LockOpen size={15} />} onClick={() => void act(() => unlockDocument(row.id), 'Đã mở khoá tài liệu.')} />
+              <IconAction
+                label="Mở khoá"
+                icon={<LockOpen size={15} />}
+                confirm={{ title: 'Mở khoá tài liệu này?', description: 'Mở khoá thì người có quyền sửa được tài liệu.', okText: 'Đồng ý mở khoá', onConfirm: () => act(() => unlockDocument(row.id), 'Đã mở khoá tài liệu.') }}
+              />
             ) : null}
             {actions.remove ? (
               <IconAction
@@ -450,6 +461,7 @@ function DocumentDetailDrawer({
   const [saving, setSaving] = useState(false);
   const [versioning, setVersioning] = useState(false);
   const [preview, setPreview] = useState<PreviewState>();
+  const [pendingAudience, setPendingAudience] = useState<CrmDocument['audience']>();
 
   const load = useCallback(
     () =>
@@ -580,14 +592,32 @@ function DocumentDetailDrawer({
                   </button>
                 ) : null}
                 {actions?.lock ? (
-                  <button type="button" className={styles.buttonGhost} onClick={() => void run(() => lockDocument(id), 'Đã khoá tài liệu.')}>
-                    <Lock size={15} /> Khoá tài liệu
-                  </button>
+                  <Popconfirm
+                    title="Khoá tài liệu này?"
+                    description="Khoá rồi thì người khác không sửa được tài liệu."
+                    okText="Đồng ý khoá"
+                    cancelText="Huỷ"
+                    okType="primary"
+                    onConfirm={() => run(() => lockDocument(id), 'Đã khoá tài liệu.')}
+                  >
+                    <button type="button" className={styles.buttonGhost}>
+                      <Lock size={15} /> Khoá tài liệu
+                    </button>
+                  </Popconfirm>
                 ) : null}
                 {actions?.unlock ? (
-                  <button type="button" className={styles.buttonGhost} onClick={() => void run(() => unlockDocument(id), 'Đã mở khoá tài liệu.')}>
-                    <LockOpen size={15} /> Mở khoá
-                  </button>
+                  <Popconfirm
+                    title="Mở khoá tài liệu này?"
+                    description="Mở khoá thì người có quyền sửa được tài liệu."
+                    okText="Đồng ý mở khoá"
+                    cancelText="Huỷ"
+                    okType="primary"
+                    onConfirm={() => run(() => unlockDocument(id), 'Đã mở khoá tài liệu.')}
+                  >
+                    <button type="button" className={styles.buttonGhost}>
+                      <LockOpen size={15} /> Mở khoá
+                    </button>
+                  </Popconfirm>
                 ) : null}
               </div>
             </div>
@@ -598,12 +628,12 @@ function DocumentDetailDrawer({
               <Field label="Loại tài liệu">
                 <SearchableSelect options={typeOptions} value={typeId} placeholder="Chọn loại tài liệu" clearable disabled={!editable} onChange={setTypeId} />
               </Field>
-              <Field label="Đối tượng xem" help="Đổi là lưu ngay.">
+              <Field label="Đối tượng xem" help="Đổi xong xác nhận là lưu.">
                 <SearchableSelect
                   options={audienceOptions}
                   value={detail.audience}
                   disabled={!actions?.audience}
-                  onChange={(value) => value && value !== detail.audience && void run(() => setDocumentAudience(id, value as CrmDocument['audience']), 'Đã đổi đối tượng xem.')}
+                  onChange={(value) => value && value !== detail.audience && setPendingAudience(value as CrmDocument['audience'])}
                 />
               </Field>
               <Field label="Mô tả" wide>
@@ -622,6 +652,17 @@ function DocumentDetailDrawer({
           </>
         )}
       </CrmDialog>
+      {pendingAudience ? (
+        <ConfirmDecision
+          title="Đổi đối tượng xem?"
+          subtitle={detail?.name}
+          confirmLabel="Đồng ý đổi"
+          onClose={() => setPendingAudience(undefined)}
+          onConfirm={() => run(() => setDocumentAudience(id, pendingAudience), 'Đã đổi đối tượng xem.')}
+        >
+          <p className={styles.muted}>Đối tượng xem mới: {audienceOptions.find((option) => option.value === pendingAudience)?.label}.</p>
+        </ConfirmDecision>
+      ) : null}
       {versioning && detail ? (
         <NewVersionDialog
           document={detail}

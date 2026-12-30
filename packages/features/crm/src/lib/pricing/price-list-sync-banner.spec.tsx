@@ -50,7 +50,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const syncButton = () => screen.getByRole('button', { name: /Đồng bộ|Đang đồng bộ/ }) as HTMLButtonElement;
+const syncButton = () => screen.getByRole('button', { name: /^(Đồng bộ|Đang đồng bộ…)$/ }) as HTMLButtonElement;
+/** Bấm Đồng bộ rồi đồng ý ở hộp xác nhận. */
+const syncAndAgree = async () => {
+  fireEvent.click(syncButton());
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Đồng ý đồng bộ' })));
+};
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -107,6 +112,8 @@ describe('Thông báo đồng bộ bảng giá (C1)', () => {
     await screen.findByText('Bảng giá mặc định cần được đồng bộ với Kho');
     const button = syncButton();
     fireEvent.click(button);
+    expect(mockApi.syncCatalog).not.toHaveBeenCalled();
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Đồng ý đồng bộ' })));
     fireEvent.click(button);
     fireEvent.click(button);
     expect(mockApi.syncCatalog).toHaveBeenCalledTimes(1);
@@ -122,7 +129,7 @@ describe('Thông báo đồng bộ bảng giá (C1)', () => {
     window.addEventListener(PRICE_LISTS_CHANGED_EVENT, changed);
     const { container } = render(<PriceListSyncBanner canManage />);
     await screen.findByText('Chưa có bảng giá mặc định');
-    fireEvent.click(syncButton());
+    await syncAndAgree();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalled());
     const message = mockToast.success.mock.calls[0][0] as string;
     expect(message).toContain('thêm 7');
@@ -139,11 +146,11 @@ describe('Thông báo đồng bộ bảng giá (C1)', () => {
     mockApi.syncCatalog.mockRejectedValueOnce({ statusCode: 502, message: 'Không đọc được danh mục Kho. Vui lòng thử lại sau.' }).mockResolvedValueOnce(RESULT);
     render(<PriceListSyncBanner canManage />);
     await screen.findByText('Bảng giá mặc định cần được đồng bộ với Kho');
-    fireEvent.click(syncButton());
+    await syncAndAgree();
     expect((await screen.findByRole('alert')).textContent).toBe('Không đọc được danh mục Kho. Vui lòng thử lại sau.');
     expect(screen.getByText('Bảng giá mặc định cần được đồng bộ với Kho')).toBeTruthy();
     expect(syncButton().disabled).toBe(false);
-    fireEvent.click(syncButton());
+    await syncAndAgree();
     await waitFor(() => expect(mockApi.syncCatalog).toHaveBeenCalledTimes(2));
   });
 });

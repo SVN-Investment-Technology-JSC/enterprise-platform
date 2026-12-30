@@ -212,7 +212,7 @@ export function describeCondition(kind: ApprovalFlowKind, condition: ApprovalFlo
   if (!field) return 'Trường không còn dùng được';
   const op = APPROVAL_FLOW_OPERATOR_LABELS[condition.op] ?? condition.op;
   const unit = field.unit === '%' ? '%' : '';
-  const format = (value: unknown) => (typeof value === 'number' ? (field.type === 'money' ? money(value) : `${plain(value)}${unit}`) : '…');
+  const format = (value: unknown) => (typeof value === 'number' ? (field.type === 'money' || field.unit === 'đ' ? money(value) : `${plain(value)}${unit}`) : '…');
   if (field.type === 'boolean') return `${field.label}: ${condition.value === true ? 'Có' : condition.value === false ? 'Không' : '…'}`;
   if (field.type === 'select' || field.type === 'org') {
     const codes = Array.isArray(condition.value) ? condition.value : typeof condition.value === 'string' && condition.value ? [condition.value] : [];

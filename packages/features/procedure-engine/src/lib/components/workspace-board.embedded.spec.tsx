@@ -177,10 +177,12 @@ describe('WorkspaceBoard ở chế độ embedded (drawer ngoài module)', () =>
     } as unknown as ProcedureInstance;
     render(<WorkspaceBoard {...baseProps} onAction={onAction} instances={[waiting]} embedded />);
     expect(screen.getByText(/Chưa tới lượt bạn/)).toBeTruthy();
-    // Một nút ở đầu hồ sơ (cần xác nhận) và một nút ngay trong khung chờ (bấm là gửi).
+    // Một nút ở đầu hồ sơ và một nút ngay trong khung chờ; cả hai đều hỏi lại trước khi gửi.
     const buttons = screen.getAllByRole('button', { name: 'Hoàn duyệt' });
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[1] as HTMLElement);
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý hoàn duyệt' }));
     expect(onAction).toHaveBeenCalledWith('inst-1', 'withdraw', undefined, undefined, undefined);
   });
 
@@ -222,11 +224,13 @@ describe('WorkspaceBoard ở chế độ embedded (drawer ngoài module)', () =>
     expect(screen.getByText(/Bạn còn hoàn duyệt được bước này/)).toBeTruthy();
     expect(screen.getByText(/Bạn còn hoàn duyệt được bước “Kế toán trưởng duyệt”/)).toBeTruthy();
 
-    // Nút trên dòng bước vừa xong gửi thẳng withdraw, không mở popup xem lại bước.
+    // Nút trên dòng bước vừa xong hỏi lại rồi gửi withdraw, không mở popup xem lại bước.
     const timelineButton = screen
       .getByText(/Bạn còn hoàn duyệt được bước này/)
       .parentElement?.querySelector('button') as HTMLElement;
     fireEvent.click(timelineButton);
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý hoàn duyệt' }));
     expect(onAction).toHaveBeenCalledWith('inst-1', 'withdraw', undefined, undefined, undefined);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -238,6 +242,8 @@ describe('WorkspaceBoard ở chế độ embedded (drawer ngoài module)', () =>
       .getByText(/Bạn còn hoàn duyệt được bước “Kế toán trưởng duyệt”/)
       .parentElement?.querySelector('button') as HTMLElement;
     fireEvent.click(panelButton);
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý hoàn duyệt' }));
     expect(onAction).toHaveBeenCalledWith('inst-1', 'withdraw', undefined, undefined, undefined);
   });
 

@@ -282,6 +282,9 @@ async function renderList(onOpenFlow = jest.fn()) {
 }
 const rowOf = (section: HTMLElement, name: string) => within(section).getByText(name).closest('tr') as HTMLElement;
 
+/** Đồng ý ở hộp xác nhận vừa mở. */
+const agree = () => fireEvent.click(screen.getByRole('button', { name: /^Đồng ý/ }));
+
 describe('Danh sách Quy trình duyệt', () => {
   it('liệt kê tên, đối tượng, trạng thái, phiên bản, người theo dõi, cập nhật', async () => {
     const { section } = await renderList();
@@ -310,9 +313,11 @@ describe('Danh sách Quy trình duyệt', () => {
   it('công tắc đổi trạng thái gọi API; lỗi (thiếu sót sơ đồ) báo bằng thông báo', async () => {
     const { section } = await renderList();
     fireEvent.click(within(rowOf(section, 'Duyệt báo giá chuẩn')).getByRole('switch', { name: 'Tạm dừng luồng Duyệt báo giá chuẩn' }));
+    agree();
     await waitFor(() => expect(mockApi.setApprovalFlowStatus).toHaveBeenCalledWith('f1', 'PAUSED'));
     mockApi.setApprovalFlowStatus.mockRejectedValueOnce({ message: 'Chưa dùng được luồng này: chưa chọn người duyệt.' });
     fireEvent.click(within(rowOf(section, 'Bản nháp đơn hạn mức')).getByRole('switch', { name: 'Kích hoạt luồng Bản nháp đơn hạn mức' }));
+    agree();
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Chưa dùng được luồng này: chưa chọn người duyệt.'));
   });
 
@@ -389,10 +394,12 @@ describe('Danh sách Quy trình duyệt', () => {
     const { section } = await renderList();
     expect(await screen.findByText(BY_FLOW)).toBeTruthy();
     fireEvent.click(within(rowOf(section, 'Duyệt công nợ')).getByRole('switch'));
+    agree();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã tạm dừng luồng.'));
 
     mockApi.listApprovalBindings.mockResolvedValue([quoteBinding()]);
     fireEvent.click(await within(section).findByRole('switch', { name: 'Tạm dừng luồng Duyệt báo giá chuẩn' }));
+    agree();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(PAUSED_TOAST));
     expect(await screen.findByText(BY_THRESHOLD)).toBeTruthy();
   });
@@ -446,6 +453,7 @@ describe('Trình thiết kế sơ đồ', () => {
   it('luồng đang Hoạt động: sửa cần quyền kích hoạt; Tạm dừng gọi API', async () => {
     await renderDesigner();
     fireEvent.click(screen.getByRole('button', { name: /Tạm dừng/ }));
+    agree();
     await waitFor(() => expect(mockApi.setApprovalFlowStatus).toHaveBeenCalledWith('f1', 'PAUSED'));
     expect(await screen.findByText('Tạm dừng', { selector: 'span' })).toBeTruthy();
   });
@@ -454,6 +462,7 @@ describe('Trình thiết kế sơ đồ', () => {
     mockApi.listApprovalBindings.mockResolvedValue([quoteBinding()]);
     await renderDesigner();
     fireEvent.click(screen.getByRole('button', { name: /Tạm dừng/ }));
+    agree();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(PAUSED_TOAST));
   });
 
@@ -603,6 +612,7 @@ describe('Trình thiết kế sơ đồ', () => {
     expect(await screen.findByText('Chưa kích hoạt được, cần hoàn thiện:')).toBeTruthy();
     mockApi.setApprovalFlowStatus.mockRejectedValueOnce({ message: 'Chưa dùng được luồng này: chưa chọn người duyệt.' });
     fireEvent.click(screen.getByRole('button', { name: /Kích hoạt/ }));
+    agree();
     await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Chưa dùng được luồng này: chưa chọn người duyệt.'));
   });
 });

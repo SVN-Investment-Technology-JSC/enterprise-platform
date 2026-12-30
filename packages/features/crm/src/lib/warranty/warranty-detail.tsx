@@ -390,9 +390,18 @@ export function WarrantyDetail({
           actions.some((action) => ['receive', 'reject', 'sync', 'close'].includes(action)) ? (
             <>
               {actions.includes('sync') ? (
-                <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => run(() => warrantyAction(item.id, 'sync-documents', { revision }), 'Đã gửi lại chứng từ.')}>
-                  <RefreshCw size={14} /> Gửi lại chứng từ
-                </button>
+                <Popconfirm
+                  title="Gửi lại chứng từ?"
+                  description="Các chứng từ đang chờ hoặc gửi lỗi được gửi lại sang Kho, Tài chính."
+                  okText="Đồng ý gửi lại"
+                  cancelText="Huỷ"
+                  okType="primary"
+                  onConfirm={() => run(() => warrantyAction(item.id, 'sync-documents', { revision }), 'Đã gửi lại chứng từ.').then(() => undefined)}
+                >
+                  <button type="button" className={styles.buttonGhost} disabled={busy}>
+                    <RefreshCw size={14} /> Gửi lại chứng từ
+                  </button>
+                </Popconfirm>
               ) : null}
               <ActionMenu actions={menu} />
               {actions.includes('close') ? (
@@ -409,16 +418,23 @@ export function WarrantyDetail({
                 </Popconfirm>
               ) : null}
               {actions.includes('receive') ? (
-                <button
-                  type="button"
-                  className={styles.buttonPrimary}
-                  disabled={busy}
-                  onClick={() =>
-                    run(() => warrantyAction(item.id, 'receive', { revision }), 'Đã gửi nhập trả về kho cách ly; yêu cầu sang Đang kiểm định khi Kho ghi nhận.')
+                <Popconfirm
+                  title="Nhận hàng về kho cách ly?"
+                  description="Gửi Kho yêu cầu nhập trả hàng bảo hành vào kho cách ly."
+                  okText="Đồng ý nhận hàng"
+                  cancelText="Huỷ"
+                  okType="primary"
+                  placement="bottom-end"
+                  onConfirm={() =>
+                    run(() => warrantyAction(item.id, 'receive', { revision }), 'Đã gửi nhập trả về kho cách ly; yêu cầu sang Đang kiểm định khi Kho ghi nhận.').then(
+                      () => undefined,
+                    )
                   }
                 >
-                  Nhận hàng về kho cách ly
-                </button>
+                  <button type="button" className={styles.buttonPrimary} disabled={busy}>
+                    Nhận hàng về kho cách ly
+                  </button>
+                </Popconfirm>
               ) : null}
             </>
           ) : null

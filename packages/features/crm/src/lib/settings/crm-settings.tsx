@@ -12,6 +12,7 @@ import {
   Settings2,
   SlidersHorizontal,
   Tags,
+  Route,
   Workflow,
 } from 'lucide-react';
 import { DiscountPoliciesPage } from '../pricing/discount-policies-page';
@@ -25,6 +26,7 @@ import { PipelineSettings } from './pipeline-settings';
 import { PromotionSettings } from './promotion-settings';
 import { QuoteFormSettings } from './quote-form-settings';
 import { SalesOrganizationSettings } from './sales-organization-settings';
+import { SalesProcessSettingsPage } from './sales-process-settings';
 import { SettingsGuardProvider, useSettingsGuard } from './settings-kit';
 import local from './settings.module.scss';
 import { SETTINGS_GROUPS, settingsTab, settingsTabAllowed, type CrmSettingsTab } from './settings.model';
@@ -41,6 +43,7 @@ const TAB_ICONS: Readonly<Record<CrmSettingsTab, LucideIcon>> = {
   'quote-preview': Calculator,
   'quote-forms': FileStack,
   'sales-organizations': Building2,
+  'sales-process': Route,
   'approval-flows': Workflow,
 };
 
@@ -136,6 +139,8 @@ function SettingsContent({ tab, itemId, onOpenFlow }: { tab: CrmSettingsTab; ite
       return <QuoteFormSettings />;
     case 'sales-organizations':
       return <SalesOrganizationSettings />;
+    case 'sales-process':
+      return <SalesProcessSettingsPage />;
     case 'promotions':
       return <PromotionSettings />;
     default:

@@ -1,10 +1,11 @@
 'use client';
 
 import {
-  BUSINESS_PLAN_COST_KIND_LABELS,
   BUSINESS_PLAN_STATUS_LABELS,
   BUSINESS_PLAN_DEVIATION_MODE_LABELS,
   BUSINESS_PLAN_LINES_MAX,
+  businessPlanCostKindLabel,
+  type BusinessPlanCostKindDef,
   type BusinessPlanDetail,
   type QuoteDetail,
 } from '@enterprise-platform/contracts-crm';
@@ -12,17 +13,23 @@ import { SearchableSelect, VnNumberInput, formatDateTime, toast } from '@enterpr
 import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Field, StatusPill } from '../components/crm-ui';
-import { businessPlanAction, getBusinessPlan, saveBusinessPlan } from '../crm-api';
-import { labelOptions, useCrm } from '../crm-context';
+import { businessPlanAction, getBusinessPlan, reopenBusinessPlan, saveBusinessPlan } from '../crm-api';
+import { useCrm } from '../crm-context';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney, personName } from '../sales.model';
 import styles from '../sales.module.scss';
-import { Callout, DataTable, FlowList, IconAction, MoneyCell, NUMERIC_COLUMN, actionsColumn, type DataColumn, type FlowEntry } from '../ui';
+import { Callout, ConfirmDecision, DataTable, FlowList, IconAction, MoneyCell, NUMERIC_COLUMN, actionsColumn, type DataColumn, type FlowEntry } from '../ui';
 import local from './quote-workspace.module.scss';
+import { useBusinessPlanProcess } from './business-plan-process';
 import {
   BUSINESS_PLAN_STATUS_TONE,
   buildPlanLines,
   copySourceVersion,
+  costKindOptions,
+  externalCostTotal,
+  minMarginVerdict,
+  newLineKind,
+  draftFigures,
   draftTotal,
   draftsFromPlan,
   isPlanConflict,
@@ -34,7 +41,6 @@ import {
   type PlanLineDraft,
 } from './business-plan.model';
 
-const KIND_OPTIONS = labelOptions(BUSINESS_PLAN_COST_KIND_LABELS);
 let draftSeq = 0;
 const newKey = () => `new-${(draftSeq += 1)}`;
 
@@ -42,7 +48,8 @@ const newKey = () => `new-${(draftSeq += 1)}`;
  * Khối "Phương án kinh doanh" của phiên bản báo giá đang xem: dòng chi phí, tổng doanh thu, giá vốn, chi phí, lợi
  * nhuận, trạng thái duyệt và các vòng duyệt; lưu và trình duyệt. Duyệt, từ chối PAKD (trực tiếp hoặc qua Quy trình)
  * nằm ở khối duyệt dưới đầu trang báo giá (`QuoteApprovalPanels`), không ở đây. Người không có quyền xem giá vốn chỉ
- * thấy doanh thu và tiền hàng. `version` của PAKD chống ghi đè: 409 thì tải lại và báo.
+ * thấy doanh thu và tiền hàng. `version` của PAKD chống ghi đè: 409 thì tải lại và báo. Loại chi phí, mức lợi nhuận tối
+ * thiểu theo Quy trình bán hàng của công ty; công ty không dùng PAKD thì ẩn, PAKD đã lập trước đó chỉ xem.
  */
 export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; onChanged?: () => void }) {
   const { capabilities, people, currentUserId } = useCrm();
@@ -52,6 +59,11 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [confirming, setConfirming] = useState<'submit' | 'reopen' | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+  const settings = useBusinessPlanProcess();
+  const mode = detail.businessPlanGate?.mode ?? settings.mode;
+  const off = mode === 'OFF';
 
   function adopt(next: BusinessPlanDetail | null | undefined) {
     setPlan(next);
@@ -63,6 +75,7 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
   useEffect(() => {
     adopt(detail.businessPlan);
     setError(undefined);
+    setConfirming(null);
   }, [detail.businessPlan, versionNo]);
 
   // Lập, sửa PAKD cần xem được giá vốn: không xem được thì danh sách chi phí rỗng, lưu lại sẽ xoá mất dữ liệu (server cũng chặn).
@@ -119,37 +132,67 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
   const create = (copyFromVersionNo?: number) =>
     run(() => saveBusinessPlan(detail.id, versionNo, { copyFromVersionNo: copyFromVersionNo ?? null, lines: copyFromVersionNo ? undefined : [] }), 'Đã lập phương án kinh doanh.');
 
+  /** Mở hộp xác nhận trình duyệt; dòng đang nhập chưa hợp lệ thì báo ngay, không mở hộp. */
+  function askSubmit() {
+    if (plan && planDirty(plan, drafts, note)) {
+      const built = buildPlanLines(drafts);
+      if (!built.ok) return setError(built.message);
+    }
+    setError(undefined);
+    setConfirming('submit');
+  }
+
+  /** Lỗi của một quyết định: tải lại khi cần rồi ném để hộp xác nhận giữ mở. */
+  async function fail(cause: unknown, fallback: string): Promise<never> {
+    const message = planConflictMessage(cause, fallback);
+    if (isPlanConflict(cause)) await reload();
+    if (isPlanInProcedure(cause)) onChanged?.();
+    throw new Error(message);
+  }
+
   /** Trình duyệt; phải lưu thay đổi đang soạn trước, để server duyệt đúng số đang thấy. */
-  async function submit(): Promise<boolean> {
-    if (!plan) return false;
+  async function submit(): Promise<void> {
+    if (!plan) return;
     let version = plan.version;
     if (planDirty(plan, drafts, note)) {
       const built = buildPlanLines(drafts);
-      if (!built.ok) {
-        setError(built.message);
-        return false;
-      }
-      setBusy(true);
+      if (!built.ok) throw new Error(built.message);
       try {
         const saved = await saveBusinessPlan(detail.id, versionNo, { version, note: note.trim() || null, lines: built.lines });
+        adopt(saved);
         version = saved.version;
       } catch (cause) {
-        const message = planConflictMessage(cause, 'Không lưu được phương án kinh doanh.');
-        setError(message);
-        toast.error(message);
-        if (isPlanConflict(cause)) await reload();
-        setBusy(false);
-        return false;
+        await fail(cause, 'Không lưu được phương án kinh doanh.');
       }
-      setBusy(false);
     }
-    return run(() => businessPlanAction(detail.id, versionNo, 'submit', { version }), 'Đã trình duyệt phương án kinh doanh.');
+    try {
+      adopt(await businessPlanAction(detail.id, versionNo, 'submit', { version }));
+    } catch (cause) {
+      await fail(cause, 'Không trình duyệt được phương án kinh doanh.');
+    }
+    toast.success('Đã trình duyệt phương án kinh doanh.');
+    onChanged?.();
+  }
+
+  /** Đưa PAKD đã duyệt về đang soạn; bắt buộc ghi lý do. */
+  async function reopen(): Promise<void> {
+    if (!plan) return;
+    const reason = reopenReason.trim();
+    if (!reason) throw new Error('Ghi lý do lập lại phương án.');
+    try {
+      adopt(await reopenBusinessPlan(detail.id, versionNo, { version: plan.version, reason }));
+    } catch (cause) {
+      await fail(cause, 'Không lập lại được phương án kinh doanh.');
+    }
+    toast.success('Đã mở lại phương án để sửa. Sửa xong thì trình duyệt lại.');
+    onChanged?.();
   }
 
   if (plan === undefined) return null;
 
   // Chưa lập PAKD.
   if (plan === null) {
+    if (off) return null;
     const canCreate = write && isCurrent && detail.version.status === 'DRAFT';
     return (
       <section className={local.block} aria-label="Phương án kinh doanh">
@@ -174,12 +217,19 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
   }
 
   // Duyệt, từ chối ở khối duyệt đầu trang; ở đây chỉ còn lưu và trình duyệt.
-  const actions = planActions(plan, capabilities, currentUserId).filter((action) => action === 'save' || action === 'submit');
+  const actions = off ? [] : planActions(plan, capabilities, currentUserId).filter((action) => action === 'save' || action === 'submit');
   const editing = actions.includes('save');
   const dirty = planDirty(plan, drafts, note);
   const total = editing ? draftTotal(drafts) : plan.figures?.extraCostTotal ?? 0;
-  const shown = plan.figures;
+  // Đang sửa dở: lợi nhuận tính theo số đang nhập, không theo số đã lưu.
+  const shown = plan.figures && dirty ? draftFigures(plan.figures, total) : plan.figures;
   const deviation = plan.deviation;
+  const rows = editing ? drafts : draftsFromPlan(plan);
+  const external = externalCostTotal(rows, settings.costKinds);
+  const verdict = costVisible ? minMarginVerdict(shown?.marginPercent, settings.minMarginPercent, shown?.totalCost) : undefined;
+  const canReopen = !off && write && plan.reopenable === true;
+  const defaultKind = newLineKind(settings.costKinds);
+  const flowName = detail.businessPlanGate?.flowName;
 
   return (
     <section className={local.block} aria-label="Phương án kinh doanh">
@@ -209,10 +259,10 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
             tableId="crm.quote.business-plan.lines"
             aria-label="Dòng chi phí"
             rowKey="key"
-            columns={planColumns(editing, (key, patch) => setDrafts((list) => list.map((item) => (item.key === key ? { ...item, ...patch } : item))), (key) =>
+            columns={planColumns(settings.costKinds, editing, (key, patch) => setDrafts((list) => list.map((item) => (item.key === key ? { ...item, ...patch } : item))), (key) =>
               setDrafts((list) => list.filter((item) => item.key !== key)),
             )}
-            rows={editing ? drafts : draftsFromPlan(plan)}
+            rows={rows}
             clientSort
             noun="dòng chi phí"
             empty={{ title: 'Chưa có dòng chi phí' }}
@@ -222,8 +272,8 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
               <button
                 type="button"
                 className={styles.buttonGhost}
-                disabled={busy || drafts.length >= BUSINESS_PLAN_LINES_MAX}
-                onClick={() => setDrafts((list) => [...list, { key: newKey(), kind: 'OTHER', description: '', amount: '' }])}
+                disabled={busy || !defaultKind || drafts.length >= BUSINESS_PLAN_LINES_MAX}
+                onClick={() => defaultKind && setDrafts((list) => [...list, { key: newKey(), kind: defaultKind, description: '', amount: '' }])}
               >
                 <Plus size={14} /> Thêm dòng chi phí
               </button>
@@ -247,7 +297,8 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
         {costVisible && shown ? (
           <>
             <TotalRow label="Giá vốn hàng" value={formatMoney(shown.goodsCost)} />
-            <TotalRow label="Tổng chi phí của phương án" value={formatMoney(editing ? total : shown.extraCostTotal)} />
+            <TotalRow label="Tổng chi phí của phương án" value={formatMoney(shown.extraCostTotal)} />
+            {external === undefined ? null : <TotalRow label="Trong đó chi phí đối ngoại" value={formatMoney(external)} />}
             <TotalRow label="Tổng giá vốn và chi phí" value={formatMoney(shown.totalCost)} />
             <TotalRow
               grand
@@ -257,16 +308,34 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
           </>
         ) : null}
       </dl>
+      {verdict ? (
+        <Callout tone={verdict.ok ? 'success' : 'warning'} role="status">
+          {verdict.text}
+        </Callout>
+      ) : null}
 
-      {actions.length ? (
+      {actions.length || canReopen ? (
         <div className={local.actionsRow}>
+          {canReopen ? (
+            <button
+              type="button"
+              className={styles.buttonGhost}
+              disabled={busy}
+              onClick={() => {
+                setReopenReason('');
+                setConfirming('reopen');
+              }}
+            >
+              Lập lại phương án
+            </button>
+          ) : null}
           {actions.includes('save') ? (
             <button type="button" className={styles.buttonGhost} disabled={busy || !dirty} onClick={() => void save()}>
               Lưu phương án
             </button>
           ) : null}
           {actions.includes('submit') ? (
-            <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void submit()}>
+            <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={askSubmit}>
               Trình duyệt phương án
             </button>
           ) : null}
@@ -280,6 +349,38 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
         </>
       ) : null}
 
+      {confirming === 'submit' ? (
+        <ConfirmDecision
+          title="Trình duyệt phương án kinh doanh?"
+          subtitle={`${detail.code} · phiên bản ${plan.quoteVersionNo}`}
+          confirmLabel="Trình duyệt"
+          onClose={() => setConfirming(null)}
+          onConfirm={submit}
+        >
+          <dl className={local.totals}>
+            <TotalRow label="Tổng doanh thu" value={formatMoney(plan.visibleFigures.revenue)} />
+            {costVisible && shown ? <TotalRow label="Lợi nhuận" value={formatMoney(shown.profit)} /> : null}
+          </dl>
+          <p>{flowName ? `Phương án được duyệt theo luồng “${flowName}”.` : 'Phương án được duyệt theo cách công ty đang đặt cho phương án kinh doanh.'}</p>
+          <p className={styles.muted}>
+            {dirty ? 'Thay đổi chưa lưu được lưu trước khi trình. ' : ''}Trình xong thì phương án bị khoá, không sửa được trong lúc chờ duyệt.
+          </p>
+        </ConfirmDecision>
+      ) : null}
+      {confirming === 'reopen' ? (
+        <ConfirmDecision
+          title="Lập lại phương án kinh doanh?"
+          subtitle={`${detail.code} · phiên bản ${plan.quoteVersionNo}`}
+          confirmLabel="Lập lại"
+          onClose={() => setConfirming(null)}
+          onConfirm={reopen}
+        >
+          <p>Phương án đã duyệt trở về Đang soạn và phải được duyệt lại.</p>
+          <Field label="Lý do" required wide>
+            <textarea className={styles.textarea} rows={3} maxLength={2000} value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} />
+          </Field>
+        </ConfirmDecision>
+      ) : null}
     </section>
   );
 }
@@ -310,6 +411,7 @@ function TotalRow({ label, value, grand }: { label: string; value: string; grand
 
 /** Cột bảng dòng chi phí; đang sửa thì mỗi ô là ô nhập, sửa theo `key` (không theo vị trí, vì bảng sắp xếp được). */
 function planColumns(
+  kinds: readonly BusinessPlanCostKindDef[],
   editing: boolean,
   patch: (key: string, change: Partial<PlanLineDraft>) => void,
   remove: (key: string) => void,
@@ -318,19 +420,19 @@ function planColumns(
     {
       title: 'Loại',
       dataIndex: 'kind',
-      width: 200,
-      sortValue: (row) => BUSINESS_PLAN_COST_KIND_LABELS[row.kind],
+      width: 180,
+      sortValue: (row) => businessPlanCostKindLabel(kinds, row.kind),
       render: (_: unknown, row) =>
         editing ? (
-          <SearchableSelect options={KIND_OPTIONS} height={38} value={row.kind} clearable={false} onChange={(value) => patch(row.key, { kind: value as PlanLineDraft['kind'] })} />
+          <SearchableSelect options={costKindOptions(kinds, row.kind)} height={38} value={row.kind} clearable={false} onChange={(value) => patch(row.key, { kind: value })} />
         ) : (
-          BUSINESS_PLAN_COST_KIND_LABELS[row.kind]
+          businessPlanCostKindLabel(kinds, row.kind)
         ),
     },
     {
       title: 'Diễn giải',
       dataIndex: 'description',
-      width: 280,
+      width: 180,
       render: (_: unknown, row) =>
         editing ? (
           <input
@@ -347,7 +449,7 @@ function planColumns(
     {
       title: 'Số tiền',
       dataIndex: 'amount',
-      width: 170,
+      width: 150,
       ...NUMERIC_COLUMN,
       sortValue: (row) => Number(row.amount) || 0,
       render: (_: unknown, row) =>

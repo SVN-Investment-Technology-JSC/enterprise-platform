@@ -1,4 +1,5 @@
-import { buildPlanLines, copySourceVersion, draftTotal, planActions, planConflictMessage, planDirty, planReasons } from './business-plan.model';
+import { DEFAULT_BUSINESS_PLAN_COST_KINDS } from '@enterprise-platform/contracts-crm';
+import { buildPlanLines, copySourceVersion, costKindOptions, draftFigures, draftTotal, externalCostTotal, minMarginVerdict, newLineKind, planActions, planConflictMessage, planDirty, planReasons } from './business-plan.model';
 
 const draft = (amount: string, kind: 'DISCOUNT' | 'OTHER' = 'OTHER', description = '') => ({ key: amount, kind, description, amount });
 const admin = { isTenantAdmin: false, canWriteQuote: true, canApproveQuote: false };
@@ -52,5 +53,40 @@ describe('business-plan.model', () => {
     expect(planConflictMessage({ statusCode: 409, message: 'x' }, 'f')).toContain('vừa được người khác thay đổi');
     expect(planConflictMessage({ statusCode: 400, message: 'Sai' }, 'f')).toBe('Sai');
     expect(planConflictMessage({}, 'f')).toBe('f');
+  });
+});
+
+describe('loại chi phí và lợi nhuận tối thiểu theo cấu hình', () => {
+  const kinds = [
+    ...DEFAULT_BUSINESS_PLAN_COST_KINDS,
+    { code: 'OLD', label: 'Loại cũ', treatment: 'COST', active: false },
+  ] as const;
+
+  it('loại đã tắt chỉ có ở dòng đang dùng nó', () => {
+    expect(costKindOptions(kinds).map((option) => option.value)).not.toContain('OLD');
+    expect(costKindOptions(kinds, 'OLD')).toContainEqual({ value: 'OLD', label: 'Loại cũ (đã tắt)' });
+  });
+
+  it('chưa cấu hình: dòng mới là Chi phí khác, không có đối ngoại, không xét mức tối thiểu', () => {
+    expect(newLineKind(DEFAULT_BUSINESS_PLAN_COST_KINDS)).toBe('OTHER');
+    expect(externalCostTotal([{ key: '1', kind: 'OTHER', description: '', amount: '10' }], DEFAULT_BUSINESS_PLAN_COST_KINDS)).toBeUndefined();
+    expect(minMarginVerdict(5, null)).toBeUndefined();
+  });
+
+  it('đang nhập: lợi nhuận, tỷ suất theo số đang gõ; thiếu giá vốn thì tỷ suất vẫn rỗng', () => {
+    const saved = { grossAmount: 1000, revenue: 1000, goodsCost: 200, discountAmount: 0, extraCostTotal: 0, totalCost: 200, profit: 800, marginPercent: 80, discountPercent: 0 };
+    expect(draftFigures(saved, 750)).toMatchObject({ extraCostTotal: 750, totalCost: 950, profit: 50, marginPercent: 5 });
+    expect(draftFigures({ ...saved, marginPercent: null }, 750).marginPercent).toBeNull();
+  });
+
+  it('mức tối thiểu: bằng mức là đảm bảo', () => {
+    expect(minMarginVerdict(10, 10)).toEqual({ ok: true, text: 'Đảm bảo lợi nhuận tối thiểu 10%' });
+    expect(minMarginVerdict(9, 10)?.ok).toBe(false);
+    expect(minMarginVerdict(null, 10)).toBeUndefined();
+  });
+
+  it('mức tối thiểu: chưa nhập chi phí nào thì chưa kết luận, không báo đảm bảo', () => {
+    expect(minMarginVerdict(100, 10, 0)?.ok).toBeNull();
+    expect(minMarginVerdict(100, 10, 0)?.text).toContain('Chưa nhập chi phí nào');
   });
 });

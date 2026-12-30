@@ -1,9 +1,11 @@
 import { ORG_ATTRIBUTE_PREFIX, type ApprovalFlow, type ApprovalFlowKind } from '@enterprise-platform/contracts-crm';
 import { NO_VALUE_CODE, orgAttributeCode } from '../domain/approval-flow-compile.js';
+import { computeBusinessPlan, costTreatmentOf, meetsMinMargin } from '../domain/business-plan.js';
 import type { OrganizationDirectory } from '../application/organization-scope.port.js';
 import type { StartProcedureInstance } from '../application/quote-store.port.js';
 import type { CrmDatabase } from './crm.database.js';
 import { APPROVAL_FLOW_KEY_PREFIX } from './postgres-approval-flow.store.js';
+import { CRM_BUSINESS_PLAN_SOURCE_TYPE, PostgresBusinessPlanStore } from './postgres-business-plan.store.js';
 import { CRM_QUOTE_SOURCE_TYPE } from './postgres-quote.store.js';
 import { toNumber } from './sql-helpers.js';
 
@@ -31,6 +33,7 @@ export const CRM_ORDER_APPROVAL_SOURCE_TYPE = 'crm_order_approval';
 export function approvalFlowKindOfSource(sourceType: string): ApprovalFlowKind | undefined {
   if (sourceType === CRM_QUOTE_SOURCE_TYPE) return 'QUOTE';
   if (sourceType === 'crm_order_credit') return 'ORDER_CREDIT';
+  if (sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) return 'BUSINESS_PLAN';
   if (sourceType === CRM_CONTRACT_APPROVAL_SOURCE_TYPE) return 'CONTRACT';
   if (sourceType === CRM_ORDER_APPROVAL_SOURCE_TYPE) return 'ORDER';
   return undefined;
@@ -53,7 +56,7 @@ function putMembership(
 }
 
 /**
- * Giá trị các trường điều kiện của luồng duyệt, đọc từ dữ liệu đang lưu lúc tạo hồ sơ (báo giá hoặc yêu cầu duyệt hạn
+ * Giá trị các trường điều kiện của luồng duyệt, đọc từ dữ liệu đang lưu lúc tạo hồ sơ (báo giá, PAKD hoặc yêu cầu duyệt hạn
  * mức đã khoá sửa nên cho cùng kết quả khi thử lại). Mã trường khớp `APPROVAL_FLOW_FIELDS`; Quy trình chỉ giữ giá trị
  * mà điều kiện nào đó dùng tới.
  */
@@ -77,6 +80,11 @@ export async function loadApprovalFlowAttributes(
   if (kind === 'QUOTE') {
     const row = (
       await pool.query<{
+        quote_id: string;
+        version_no: number;
+        gross_amount: string;
+        discount_amount: string;
+        est_cost: string;
         owner_user_id: string;
         created_by: string | null;
         group_id: string | null;
@@ -92,7 +100,8 @@ export async function loadApprovalFlowAttributes(
         any_free: boolean | null;
         any_cost_unknown: boolean | null;
       }>(
-        `SELECT q.owner_user_id, q.created_by, c.group_id, v.quote_type_id, v.total_amount, v.net_amount, v.shipping_amount, v.margin_percent, v.discount_percent,
+        `SELECT v.quote_id, v.version_no, v.gross_amount, v.discount_amount, v.est_cost,
+                q.owner_user_id, q.created_by, c.group_id, v.quote_type_id, v.total_amount, v.net_amount, v.shipping_amount, v.margin_percent, v.discount_percent,
                 (jsonb_array_length(COALESCE(v.approval_reasons, '[]'::jsonb)) > 0) AS has_reasons,
                 (SELECT max(l.discount_percent) FROM crm_schema.quote_lines l WHERE l.version_id = v.id) AS max_line_discount,
                 (SELECT bool_or(l.overridden) FROM crm_schema.quote_lines l WHERE l.version_id = v.id) AS any_overridden,
@@ -123,6 +132,88 @@ export async function loadApprovalFlowAttributes(
     put(values, 'co_ghi_de_gia', flag(row.any_overridden === true));
     put(values, 'thieu_gia_von', flag(row.any_cost_unknown === true));
     put(values, 'vuot_nguong_chinh_sach', flag(row.has_reasons === true));
+    // PAKD: của phiên bản này; chưa lập thì giữ chi phí của PAKD đã duyệt gần nhất, tính như lúc gửi duyệt báo giá.
+    const plans = new PostgresBusinessPlanStore(database);
+    const process = await plans.processSettings(tenantId);
+    const plan =
+      process.mode === 'OFF'
+        ? undefined
+        : ((await plans.findByVersion(tenantId, row.quote_id, row.version_no)) ??
+          (await plans.latestApproved(tenantId, row.quote_id, row.version_no)));
+    put(values, 'co_pakd', flag(!!plan));
+    if (plan) {
+      const figures = computeBusinessPlan(
+        {
+          grossAmount: Number(row.gross_amount),
+          quoteDiscountAmount: Number(row.discount_amount),
+          revenue: Number(row.net_amount) + Number(row.shipping_amount),
+          goodsCost: Number(row.est_cost),
+          costMissing: row.any_cost_unknown === true,
+        },
+        plan.lines,
+        process.costKinds,
+      );
+      const meets = meetsMinMargin(figures.marginPercent, process.minMarginPercent, figures.totalCost);
+      put(values, 'ty_suat_pakd', figures.marginPercent === null ? undefined : number(figures.marginPercent));
+      put(values, 'pakd_dat_toi_thieu', meets === null ? undefined : flag(meets));
+    }
+  } else if (kind === 'BUSINESS_PLAN') {
+    // `sourceId` là id vòng duyệt: số liệu lấy từ bản chụp của vòng, dòng chi phí từ PAKD đang khoá.
+    const row = (
+      await pool.query<{
+        plan_id: string;
+        owner_user_id: string;
+        created_by: string | null;
+        group_id: string | null;
+        quote_type_id: string | null;
+        revenue: string;
+        profit: string;
+        margin_percent: string | null;
+        discount_percent: string;
+        extra_cost_total: string;
+        any_cost_unknown: boolean | null;
+      }>(
+        `SELECT r.plan_id, q.owner_user_id, p.created_by, c.group_id, v.quote_type_id, r.revenue, r.profit, r.margin_percent,
+                r.discount_percent, r.extra_cost_total,
+                (SELECT bool_or(l.material_kind <> 'SERVICE' AND l.est_unit_cost IS NULL)
+                   FROM crm_schema.quote_lines l WHERE l.version_id = v.id) AS any_cost_unknown
+           FROM crm_schema.business_plan_rounds r
+           JOIN crm_schema.business_plans p ON p.id = r.plan_id
+           JOIN crm_schema.quote_versions v ON v.id = p.quote_version_id
+           JOIN crm_schema.quotes q ON q.id = r.quote_id
+           JOIN crm_schema.customers c ON c.id = q.customer_id
+          WHERE r.id = $1`,
+        [sourceId],
+      )
+    ).rows[0];
+    if (!row) return {};
+    ownerUserId = row.owner_user_id;
+    creatorUserId = row.created_by ?? row.owner_user_id;
+    const process = await new PostgresBusinessPlanStore(database).processSettings(tenantId);
+    const lines = (
+      await pool.query<{ kind: string; amount: string }>(`SELECT kind, amount FROM crm_schema.business_plan_lines WHERE plan_id = $1`, [
+        row.plan_id,
+      ])
+    ).rows;
+    const external = lines
+      .filter((line) => costTreatmentOf(process.costKinds, line.kind) === 'EXTERNAL')
+      .reduce((total, line) => total + Math.round(Number(line.amount)), 0);
+    const revenue = Number(row.revenue);
+    const costMissing = row.any_cost_unknown === true;
+    const margin = costMissing ? null : toNumber(row.margin_percent);
+    const meets = meetsMinMargin(margin, process.minMarginPercent, revenue - Number(row.profit));
+    put(values, 'doanh_thu', money(revenue));
+    // Kiểu `number` vì lợi nhuận có thể âm.
+    put(values, 'loi_nhuan', number(Number(row.profit)));
+    put(values, 'ty_suat_pakd', margin === null ? undefined : number(margin));
+    put(values, 'pakd_dat_toi_thieu', meets === null ? undefined : flag(meets));
+    put(values, 'tong_chi_phi_pakd', money(Number(row.extra_cost_total)));
+    put(values, 'chi_phi_doi_ngoai', money(external));
+    put(values, 'ty_le_doi_ngoai', revenue > 0 ? number((external / revenue) * 100) : undefined);
+    put(values, 'ty_le_chiet_khau', number(Number(row.discount_percent)));
+    put(values, 'thieu_gia_von', flag(costMissing));
+    put(values, 'loai_bao_gia', choiceOrNone(row.quote_type_id));
+    put(values, 'nhom_khach_hang', choiceOrNone(row.group_id));
   } else if (kind === 'CONTRACT') {
     const row = (
       await pool.query<{
@@ -183,7 +274,7 @@ export async function loadApprovalFlowAttributes(
     put(values, 'nhom_khach_hang', choiceOrNone(row.group_id));
     put(values, 'cong_no_hien_tai', money(balance));
     put(values, 'vuot_han_muc', flag(row.credit_limit !== null && balance + total > Number(row.credit_limit)));
-  } else {
+  } else if (kind === 'ORDER_CREDIT') {
     const row = (
       await pool.query<{
         owner_user_id: string;

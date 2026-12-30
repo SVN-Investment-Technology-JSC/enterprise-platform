@@ -4,8 +4,10 @@ import {
   type BusinessPlanCostLine,
   type BusinessPlanDeviationSettings,
   type BusinessPlanFigures,
+  type BusinessPlanProcessSettings,
   type BusinessPlanRound,
   type BusinessPlanStatus,
+  DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS,
 } from '@enterprise-platform/contracts-crm';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -18,7 +20,8 @@ import type {
   PlanProcedureStart,
   PlanRoundLink,
 } from '../application/business-plan-store.port.js';
-import { normalizeDeviationSettings } from '../domain/business-plan.js';
+import { parseStoredBusinessPlanProcessSettings } from '../domain/business-plan-process.js';
+import { normalizeDeviationSettings, PLAN_APPROVED_LOCKED_MESSAGE } from '../domain/business-plan.js';
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError } from '../domain/crm.error.js';
 import { isUuid } from '../domain/fields.js';
 import { QUOTE_PROCEDURE_REVERSED_REASON } from '../domain/quote.js';
@@ -33,6 +36,8 @@ export const BUSINESS_PLAN_AUDIT_ENTITY = 'business_plan';
 export const CRM_BUSINESS_PLAN_SOURCE_TYPE = 'crm_business_plan';
 /** Khoá cấu hình so lệch PAKD trong `crm_schema.settings`. */
 export const BUSINESS_PLAN_SETTING_KEY = 'business-plan.deviation';
+/** Khoá quy định của công ty về PAKD (Cấu hình → Quy trình bán hàng) trong `crm_schema.settings`. */
+export const BUSINESS_PLAN_PROCESS_SETTING_KEY = 'business-plan.process';
 
 const STALE = () =>
   new CrmConflictError('STALE_VERSION', 'Phương án kinh doanh vừa được người khác cập nhật. Vui lòng tải lại rồi thao tác lại.');
@@ -205,7 +210,7 @@ export class PostgresBusinessPlanStore implements BusinessPlanStore {
           'PLAN_LOCKED',
           locked.status === 'PENDING'
             ? 'Phương án kinh doanh đang chờ duyệt, chưa sửa được.'
-            : 'Phương án kinh doanh đã được duyệt, không sửa được.',
+            : PLAN_APPROVED_LOCKED_MESSAGE,
         );
       }
       await client.query(
@@ -319,13 +324,57 @@ export class PostgresBusinessPlanStore implements BusinessPlanStore {
   }
 
   async saveDeviationSettings(tenantId: string, settings: BusinessPlanDeviationSettings, actorId: string): Promise<void> {
+    await this.saveSetting(tenantId, BUSINESS_PLAN_SETTING_KEY, settings, actorId);
+  }
+
+  async processSettings(tenantId: string): Promise<BusinessPlanProcessSettings> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown }>(`SELECT value FROM crm_schema.settings WHERE key = $1`, [
+      BUSINESS_PLAN_PROCESS_SETTING_KEY,
+    ]);
+    return result.rows[0] ? parseStoredBusinessPlanProcessSettings(result.rows[0].value) : DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS;
+  }
+
+  async saveProcessSettings(tenantId: string, settings: BusinessPlanProcessSettings, actorId: string): Promise<void> {
+    await this.saveSetting(tenantId, BUSINESS_PLAN_PROCESS_SETTING_KEY, settings, actorId);
+  }
+
+  private async saveSetting(tenantId: string, key: string, value: unknown, actorId: string): Promise<void> {
     const pool = await this.database.pool(tenantId);
     await pool.query(
       `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
                                        updated_at = now(), updated_by = EXCLUDED.updated_by`,
-      [BUSINESS_PLAN_SETTING_KEY, JSON.stringify(settings), actorId],
+      [key, JSON.stringify(value), actorId],
     );
+  }
+
+  reopen(tenantId: string, planId: string, expectedVersion: number, reason: string, actorId: string): Promise<void> {
+    return this.database.transaction(tenantId, async (client) => {
+      const locked = await lockPlan(client, planId, expectedVersion);
+      assertQuoteDraft(locked.quote_status);
+      if (locked.status !== 'APPROVED') {
+        throw new CrmConflictError('PLAN_NOT_APPROVED', 'Chỉ lập lại được phương án kinh doanh đã duyệt. Vui lòng tải lại.');
+      }
+      // Vòng cũ giữ nguyên trong lịch sử; lần trình sau mở vòng mới nên kết quả Quy trình đến trễ của vòng cũ bị bỏ qua.
+      await client.query(
+        `UPDATE crm_schema.business_plans
+            SET status = 'DRAFT', version = version + 1, decided_at = NULL, decided_by = NULL, decision_reason = NULL,
+                updated_at = now(), updated_by = $2
+          WHERE id = $1`,
+        [planId, actorId],
+      );
+      await writeAuditLog(client, {
+        entityType: BUSINESS_PLAN_AUDIT_ENTITY,
+        entityId: planId,
+        fromStatus: 'APPROVED',
+        toStatus: 'DRAFT',
+        action: 'reopen',
+        actorId,
+        reason,
+        metadata: { quoteId: locked.quote_id, versionNo: locked.version_no, round: locked.current_round_no },
+      });
+    });
   }
 }
 
@@ -347,6 +396,20 @@ export async function attachPlanToQuoteSubmit(
     throw new CrmConflictError('PLAN_LOCKED', 'Trạng thái phương án kinh doanh đã thay đổi. Vui lòng tải lại rồi thao tác lại.');
   }
   await openRound(client, locked, attachment.figures, 'QUOTE', actorId);
+}
+
+/**
+ * Báo giá bắt buộc có PAKD đã duyệt: khoá và kiểm lại trong transaction gửi duyệt, để PAKD không bị lập lại hay thu hồi
+ * xen giữa lúc service đọc và lúc ghi.
+ */
+export async function assertPlanStillApproved(
+  client: CrmSqlClient,
+  plan: { readonly planId: string; readonly expectedVersion: number },
+): Promise<void> {
+  const locked = await lockPlan(client, plan.planId, plan.expectedVersion);
+  if (locked.status !== 'APPROVED') {
+    throw new CrmConflictError('PLAN_REQUIRED', 'Trạng thái phương án kinh doanh đã thay đổi. Vui lòng tải lại rồi thao tác lại.');
+  }
 }
 
 /**

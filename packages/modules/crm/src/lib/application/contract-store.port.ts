@@ -2,6 +2,7 @@ import type {
   ContractDetail,
   ContractLine,
   ContractQuotePreview,
+  ContractSigner,
   ContractStatus,
   ContractSummary,
   ContractType,
@@ -54,6 +55,13 @@ export interface ContractRecord {
 
 export type ContractLineRecord = ContractLine;
 
+/** Phần thêm ghi cùng transaction xác nhận. */
+export interface ContractConfirmExtra {
+  readonly signer: ContractSigner | null;
+  /** Bước bắt buộc: kiểm lại là vẫn còn đánh dấu xong. */
+  readonly requiredSteps: readonly { readonly stepId: string; readonly name: string }[];
+}
+
 /** Phần đầu hợp đồng lập từ báo giá; `value` rỗng là lấy tổng phiên bản khách chấp nhận. */
 export type ContractQuoteRecord = Omit<ContractRecord, 'value'> & { readonly value: number | null };
 
@@ -91,6 +99,8 @@ export interface ContractStore {
     terms: readonly PaymentTermDraft[] | undefined,
     actorId: string,
     changes: readonly CrmFieldChange[],
+    /** Bước chuẩn bị phải làm lại vì lần sửa này. */
+    resetStepIds?: readonly string[],
   ): Promise<void>;
   /** Thay toàn bộ đợt thanh toán của hợp đồng Nháp. */
   savePaymentTerms(
@@ -100,9 +110,18 @@ export interface ContractStore {
     terms: readonly PaymentTermDraft[],
     actorId: string,
     changes: readonly CrmFieldChange[],
+    resetStepIds?: readonly string[],
   ): Promise<void>;
   /** Nháp → Hiệu lực, ghi phần giữ hàng (rỗng khi không có dòng cần giữ). */
-  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string, signedDate?: string | null): Promise<void>;
+  confirm(
+    tenantId: string,
+    id: string,
+    revision: number,
+    reservation: ReservedStock | null,
+    actorId: string,
+    signedDate?: string | null,
+    extra?: ContractConfirmExtra,
+  ): Promise<void>;
   /** Huỷ, hoàn thành, thanh lý. Huỷ thì xếp lệnh nhả phần đang giữ (cả phần đơn đang dùng). */
   transition(tenantId: string, id: string, revision: number, transition: ContractTransition, actorId: string): Promise<void>;
   /** Số lần giữ hàng hiện tại (cho khoá chống lặp). */

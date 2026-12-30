@@ -35,7 +35,7 @@ dữ liệu đã che. Người lập không có quyền xem vẫn thấy "cần 
 | Đơn bán, đợt giao (`estUnitCost`, `actualCost`) | `CrmCostRedactionInterceptor` |
 | Tổng quan, báo cáo bán hàng | `SalesDashboardService`, `SalesReportService` |
 | Việc cần xử lý của CRM | `CrmTaskService` |
-| Hồ sơ Quy trình do Bán hàng mở | `redactSensitiveForActor` ở Quy trình: bỏ thuộc tính `bien_loi_nhuan`, `thieu_gia_von` và dòng giá vốn, lợi nhuận, biên của thông tin nguồn (dòng có `restricted: 'cost'`; hồ sơ cũ nhận biết theo nhãn). Che cả người khởi tạo và người duyệt |
+| Hồ sơ Quy trình do Bán hàng mở | `redactSensitiveForActor` ở Quy trình: bỏ thuộc tính `bien_loi_nhuan`, `thieu_gia_von`, `loi_nhuan`, `ty_suat_pakd`, `pakd_dat_toi_thieu`, `tong_chi_phi_pakd`, `chi_phi_doi_ngoai`, `ty_le_doi_ngoai` và dòng giá vốn, lợi nhuận, biên của thông tin nguồn (dòng có `restricted: 'cost'`; hồ sơ cũ nhận biết theo nhãn). Che cả người khởi tạo và người duyệt |
 | Kho: mọi câu trả lời của API | `InventoryCostRedactionInterceptor` (che theo tên trường) |
 | Kho: hồ sơ liên kết (`/v1/linkable/resolve`, dùng cho Workspace) | `withoutCostFields` bỏ dòng giá nhập |
 | Mobile | Dựa vào dữ liệu và cờ server trả (`costHidden`, `costVisible`, `canViewQuoteCost`, `canReadCost`, `canWriteCost`), không tự suy quyền |

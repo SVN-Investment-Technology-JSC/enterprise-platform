@@ -297,6 +297,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0046-price-history-indexes', path: 'tenant/crm/0046-price-history-indexes.sql' },
     { version: '0047-quote-volume-readings', path: 'tenant/crm/0047-quote-volume-readings.sql' },
     { version: '0048-quote-review', path: 'tenant/crm/0048-quote-review.sql' },
+    { version: '0049-configurable-sales-process', path: 'tenant/crm/0049-configurable-sales-process.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },

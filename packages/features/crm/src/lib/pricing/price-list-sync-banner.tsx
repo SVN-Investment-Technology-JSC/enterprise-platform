@@ -6,6 +6,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, loadCatalogSyncStatus, syncCatalog } from '../crm-api';
 import styles from '../sales.module.scss';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import local from './pricing.module.scss';
 import { syncResultMessage } from './pricing.model';
 
@@ -43,6 +44,7 @@ export function PriceListSyncBanner({ canManage }: { canManage: boolean }) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string>();
   // Chặn bấm hai lần thật nhanh (state chưa kịp cập nhật) để chỉ gửi một yêu cầu.
+  const [confirming, setConfirming] = useState(false);
   const inFlight = useRef(false);
 
   const refresh = useCallback(() => {
@@ -90,9 +92,14 @@ export function PriceListSyncBanner({ canManage }: { canManage: boolean }) {
         <strong>{SYNC_REASON_TEXT[reason]}</strong>
         <span className={local.syncBannerHint}>{reason === 'NO_DEFAULT' ? ' Đồng bộ để tạo bảng giá mặc định từ danh mục Kho.' : ' Danh mục Kho đã đổi kể từ lần đồng bộ trước.'}</span>
       </span>
-      <button type="button" className={styles.buttonPrimary} disabled={syncing} aria-busy={syncing || undefined} onClick={() => void sync()}>
+      <button type="button" className={styles.buttonPrimary} disabled={syncing} aria-busy={syncing || undefined} onClick={() => setConfirming(true)}>
         <RefreshCw size={14} aria-hidden="true" /> {syncing ? 'Đang đồng bộ…' : 'Đồng bộ'}
       </button>
+      {confirming ? (
+        <ConfirmDecision title="Đồng bộ bảng giá mặc định với Kho?" confirmLabel="Đồng ý đồng bộ" onClose={() => setConfirming(false)} onConfirm={() => void sync()}>
+          <p className={styles.muted}>Bảng giá mặc định được cập nhật theo danh mục Kho: thêm, sửa, xoá dòng giá.</p>
+        </ConfirmDecision>
+      ) : null}
       {error ? (
         <p role="alert" className={local.syncBannerError}>
           {error}

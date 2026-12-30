@@ -2,10 +2,11 @@
 
 import { OBJECT_APPROVAL_STATUS_LABELS, procedureInstanceHref, type ApprovalObjectKind, type ObjectApprovalInfo } from '@enterprise-platform/contracts-crm';
 import { ExternalLink, Undo2 } from 'lucide-react';
+import { useState } from 'react';
 import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
 import { crmReturnPath, PROCEDURE_ACTION_LABEL } from '../tasks/tasks.model';
-import { Callout } from '../ui';
+import { Callout, ConfirmDecision } from '../ui';
 import { ObjectApprovalFlowProgress } from './approval-flow-progress';
 import { ApprovalWaitingText, useObjectApprovalWaiting, waitingNames } from './approval-waiting';
 
@@ -27,6 +28,7 @@ export function ObjectApprovalCard({
   approval,
   canWrite,
   busy,
+  submitBlocker,
   onSubmit,
   onWithdraw,
 }: {
@@ -35,9 +37,13 @@ export function ObjectApprovalCard({
   approval: ObjectApprovalInfo | null | undefined;
   canWrite: boolean;
   busy: boolean;
-  onSubmit: () => void;
-  onWithdraw: () => void;
+  /** Vì sao chưa trình duyệt được: khoá nút Trình duyệt và hiện câu này. */
+  submitBlocker?: string;
+  /** Chỉ gọi sau khi người dùng đồng ý ở hộp xác nhận; ném lỗi thì hộp giữ mở. */
+  onSubmit: () => void | Promise<unknown>;
+  onWithdraw: () => void | Promise<unknown>;
 }) {
+  const [asking, setAsking] = useState<'submit' | 'withdraw'>();
   const { people } = useCrm();
   const waiting = useObjectApprovalWaiting(kind, id, approval);
   const names = waitingNames(waiting, people);
@@ -67,7 +73,7 @@ export function ObjectApprovalCard({
         actions={
           <>
             {approval.canSubmit ? (
-              <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={onSubmit}>
+              <button type="button" className={styles.buttonPrimary} disabled={busy || !!submitBlocker} onClick={() => setAsking('submit')}>
                 Trình duyệt
               </button>
             ) : null}
@@ -77,7 +83,7 @@ export function ObjectApprovalCard({
               </a>
             ) : null}
             {approval.status === 'PENDING' && canWrite ? (
-              <button type="button" className={styles.buttonGhost} disabled={busy} onClick={onWithdraw}>
+              <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setAsking('withdraw')}>
                 <Undo2 size={14} /> Thu hồi
               </button>
             ) : null}
@@ -89,6 +95,7 @@ export function ObjectApprovalCard({
             Đang chờ: <ApprovalWaitingText waiting={waiting} names={names} />.
           </p>
         ) : null}
+        {approval.canSubmit && submitBlocker ? <p style={{ margin: 0 }}>{submitBlocker}</p> : null}
         {approval.status === 'REJECTED'
           ? `Sửa ${noun} rồi trình duyệt lại.`
           : approval.status === 'PENDING'
@@ -96,6 +103,18 @@ export function ObjectApprovalCard({
             : undefined}
       </Callout>
       <ObjectApprovalFlowProgress kind={kind} id={id} instanceId={approval.instanceId} status={approval.status} assignee={names?.short} />
+      {asking === 'submit' ? (
+        <ConfirmDecision title={`Trình duyệt ${noun}?`} confirmLabel="Đồng ý trình duyệt" onClose={() => setAsking(undefined)} onConfirm={onSubmit}>
+          <p className={styles.muted}>
+            Gửi {noun} đi duyệt theo quy trình {flow}. Trong lúc chờ duyệt không sửa được {noun}.
+          </p>
+        </ConfirmDecision>
+      ) : null}
+      {asking === 'withdraw' ? (
+        <ConfirmDecision title="Thu hồi lần trình duyệt?" confirmLabel="Đồng ý thu hồi" danger onClose={() => setAsking(undefined)} onConfirm={onWithdraw}>
+          <p className={styles.muted}>Người duyệt không xử lý được nữa. Sửa {noun} xong thì trình duyệt lại.</p>
+        </ConfirmDecision>
+      ) : null}
     </div>
   );
 }

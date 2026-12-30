@@ -51,6 +51,9 @@ beforeEach(() => {
   mockCapabilities = APPROVER;
 });
 
+/** Đồng ý ở hộp xác nhận vừa mở. */
+const agree = () => fireEvent.click(screen.getByRole('button', { name: /^Đồng ý/ }));
+
 describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () => {
   it('người duyệt: số liệu dư nợ, giá trị đơn, hạn mức và Duyệt / Từ chối cạnh nhau', () => {
     render(<OrderCreditCallout detail={order()} onDecided={jest.fn()} />);
@@ -67,6 +70,7 @@ describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () =>
     const decided = jest.fn();
     const { unmount } = render(<OrderCreditCallout detail={order()} onDecided={decided} />);
     fireEvent.click(screen.getByRole('button', { name: /Duyệt vượt hạn mức/ }));
+    agree();
     await waitFor(() => expect(mockDecide).toHaveBeenCalledWith('o1', 'approve', {}));
     expect(decided).toHaveBeenCalledWith(next);
     unmount();
@@ -74,6 +78,7 @@ describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () =>
     render(<OrderCreditCallout detail={order()} onDecided={decided} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Khách thanh toán tuần sau' } });
     fireEvent.click(screen.getByRole('button', { name: /Duyệt vượt hạn mức/ }));
+    agree();
     await waitFor(() => expect(mockDecide).toHaveBeenLastCalledWith('o1', 'approve', { reason: 'Khách thanh toán tuần sau' }));
   });
 
@@ -85,6 +90,7 @@ describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () =>
     expect(mockDecide).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Nợ quá hạn' } });
     fireEvent.click(screen.getByRole('button', { name: /Từ chối/ }));
+    agree();
     await waitFor(() => expect(mockDecide).toHaveBeenCalledWith('o1', 'reject', { reason: 'Nợ quá hạn' }));
     expect(await screen.findByText('Đơn đã được duyệt trước đó.')).toBeTruthy();
   });

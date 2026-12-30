@@ -5,6 +5,7 @@ import {
   CONTRACT_STATUSES,
   CONTRACT_TYPES,
   DEFAULT_VAT_RATE,
+  type CompleteContractStepRequest,
   type ContractActionRequest,
   type ContractDetail,
   type ContractLine,
@@ -14,6 +15,7 @@ import {
   type ContractType,
   type CrmPage,
   type CrmStockShortage,
+  type ReopenContractStepRequest,
   type SaveContractLineRequest,
   type SaveContractRequest,
   type SavePaymentTermsRequest,
@@ -33,12 +35,14 @@ import {
   requiredText,
 } from '../domain/fields.js';
 import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
+import { parseContractSigner } from '../domain/contract-process.js';
 import { assertPaymentTermsBalanced, normalizePaymentTerms } from '../domain/payment-terms.js';
 import { assertOwnerInScope } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { ObjectApprovalService } from './object-approval.service.js';
 import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { QuoteStore } from './quote-store.port.js';
+import { assertContractStepsDone, type ContractProcessService } from './contract-process.service.js';
 import type { ContractLineRecord, ContractRecord, ContractStore } from './contract-store.port.js';
 import type { IntegrationDispatcher } from './fulfillment.port.js';
 import { flagMissingMaterials, MaterialPresence } from './material-presence.js';
@@ -119,6 +123,8 @@ export class ContractService {
     private readonly quotes?: Pick<QuoteStore, 'getQuote'>,
     /** Duyệt hợp đồng theo Quy trình duyệt của Kinh doanh; rỗng thì hợp đồng không qua duyệt như trước. */
     private readonly approvals?: ObjectApprovalService,
+    /** Bước chuẩn bị hợp đồng, người ký theo cấu hình công ty; rỗng thì không áp dụng. */
+    private readonly process?: ContractProcessService,
   ) {
     this.presence = new MaterialPresence(catalog);
   }
@@ -153,7 +159,7 @@ export class ContractService {
     const detail = await this.contracts.getContract(actor.tenantId, access.read, id);
     if (!detail) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
     const shown = await this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, detail));
-    return branchOnlyOwner(access, detail.ownerUserId) ? { ...shown, readOnly: true } : shown;
+    return this.withProcess(actor, branchOnlyOwner(access, detail.ownerUserId) ? { ...shown, readOnly: true } : shown);
   }
 
   /**
@@ -168,7 +174,28 @@ export class ContractService {
       await this.scopes.assertNotBranchOnly(actor, 'crm.order', (read) => this.contracts.getContract(actor.tenantId, read, id));
       throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
     }
-    return this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, detail));
+    return this.withProcess(actor, await this.withApproval(actor, await this.withMaterialFlags(actor.tenantId, detail)));
+  }
+
+  private async withProcess(actor: CrmActor, detail: ContractDetail): Promise<ContractDetail> {
+    return this.process ? this.process.decorate(actor, detail) : detail;
+  }
+
+  /**
+   * Đánh dấu xong một bước. Đọc theo phạm vi xem: người được giao bước (kế toán, pháp chế) không cần quyền ghi hợp đồng;
+   * quyền làm bước kiểm ở `ContractProcessService`.
+   */
+  async completeStep(actor: CrmActor, id: string, stepId: string, request: CompleteContractStepRequest): Promise<ContractDetail> {
+    if (!this.process) throw new CrmNotFoundError();
+    await this.process.complete(actor, await this.view(actor, id), stepId, request?.note);
+    return this.view(actor, id);
+  }
+
+  /** Mở lại bước đã xong (phải ghi lý do). */
+  async reopenStep(actor: CrmActor, id: string, stepId: string, request: ReopenContractStepRequest): Promise<ContractDetail> {
+    if (!this.process) throw new CrmNotFoundError();
+    await this.process.reopen(actor, await this.view(actor, id), stepId, request?.reason, () => this.invalidateApproval(actor, id));
+    return this.view(actor, id);
   }
 
   /** Kèm tình trạng duyệt (Quy trình duyệt của Kinh doanh); lỗi đọc không chặn màn hợp đồng. */
@@ -187,6 +214,7 @@ export class ContractService {
     const current = await this.get(actor, id);
     if (current.status !== 'DRAFT') throw new CrmConflictError('CONTRACT_NOT_DRAFT', 'Chỉ trình duyệt được hợp đồng ở trạng thái Nháp.');
     assertPaymentTermsBalanced(current.paymentTerms, current.value);
+    assertContractStepsDone(current, ['SUBMIT'], 'trình duyệt');
     await this.approvals.submit(actor, 'CONTRACT', { id: current.id, code: current.code });
     return this.get(actor, id);
   }
@@ -325,6 +353,7 @@ export class ContractService {
       ...(request?.lines === undefined ? [] : contractLineChanges(current.lines, lines)),
     ];
     await this.invalidateApproval(actor, id);
+    const reset = await this.resetSteps(actor);
     await this.contracts.updateContract(
       actor.tenantId,
       id,
@@ -334,6 +363,7 @@ export class ContractService {
       terms,
       actor.userId,
       changes,
+      ...reset,
     );
     return this.get(actor, id);
   }
@@ -347,7 +377,8 @@ export class ContractService {
     }
     const terms = normalizePaymentTerms(request?.terms, current.value);
     await this.invalidateApproval(actor, id);
-    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId, paymentTermChanges(current.paymentTerms, terms));
+    const changes = paymentTermChanges(current.paymentTerms, terms);
+    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId, changes, ...(await this.resetSteps(actor)));
     return this.get(actor, id);
   }
 
@@ -357,6 +388,12 @@ export class ContractService {
    */
   private async invalidateApproval(actor: CrmActor, id: string): Promise<void> {
     await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
+  }
+
+  /** Tham số thêm cho lệnh ghi: các bước phải làm lại, xoá trong cùng transaction với lần sửa. */
+  private async resetSteps(actor: CrmActor): Promise<[] | [string[]]> {
+    const ids = (await this.process?.resetStepIds(actor.tenantId)) ?? [];
+    return ids.length ? [ids] : [];
   }
 
   /** Nháp → Hiệu lực (T4-04): kiểm thời hạn, đợt thanh toán rồi ghi. Không giữ hàng ở Kho (việc của đơn bán). */
@@ -372,9 +409,13 @@ export class ContractService {
       throw new CrmConflictError('CONTRACT_EXPIRED', 'Hợp đồng đã quá ngày kết thúc; vui lòng sửa thời hạn trước khi xác nhận.');
     }
     assertPaymentTermsBalanced(current.paymentTerms, current.value);
+    assertContractStepsDone(current, ['SUBMIT', 'CONFIRM'], 'xác nhận hợp đồng');
+    const signer = parseContractSigner(current.signerMode ?? 'OFF', request?.signer);
+    const requiredSteps = (current.processSteps ?? []).filter((step) => step.gate !== 'NONE');
     // Ngày ký ghi lúc xác nhận: người dùng chọn; không chọn thì giữ ngày đã nhập, chưa có thì hôm nay.
     const signedDate = optionalDate(request?.signedDate, 'ngày ký') ?? current.signedDate ?? today;
-    await this.contracts.confirm(actor.tenantId, id, revision, null, actor.userId, signedDate);
+    const extra = signer || requiredSteps.length ? [{ signer, requiredSteps }] as const : ([] as const);
+    await this.contracts.confirm(actor.tenantId, id, revision, null, actor.userId, signedDate, ...extra);
     return this.get(actor, id);
   }
 

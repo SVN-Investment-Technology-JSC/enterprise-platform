@@ -340,6 +340,9 @@ const title = () => document.querySelector('[data-block-type="title"]')?.textCon
 const afterColumnValue = (panel: HTMLElement) =>
   (within(panel).getByText('Chèn sau').closest('label')?.querySelector('[data-select-value]') as HTMLElement | null)?.getAttribute('data-select-value');
 
+/** Đồng ý ở hộp xác nhận vừa mở. */
+const agree = () => fireEvent.click(screen.getByRole('button', { name: /^Đồng ý/ }));
+
 describe('previewLayoutChoice (P3C4-03)', () => {
   const snapshot = titled('BẢN CHỤP');
 
@@ -822,6 +825,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     await screen.findByText('Thông tin chung');
     fireEvent.change(screen.getByLabelText('Mã báo giá'), { target: { value: 'BG-MOI' } });
     fireEvent.click(button('Trình duyệt'));
+    agree();
     await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'submit', { revision: 4 }));
     expect(mockApi.updateQuoteVersion.mock.invocationCallOrder[0]).toBeLessThan(mockApi.quoteAction.mock.invocationCallOrder[0]);
     expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ code: 'BG-MOI' }));
@@ -832,6 +836,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     renderEditor(fixtureDetail());
     await screen.findByText('Thông tin chung');
     fireEvent.click(button('Trình duyệt'));
+    agree();
     await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'submit', { revision: 3 }));
     expect(mockApi.updateQuoteVersion).not.toHaveBeenCalled();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã trình duyệt, đang chờ duyệt.'));
@@ -842,6 +847,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     renderEditor(fixtureDetail());
     await screen.findByText('Thông tin chung');
     fireEvent.click(button('Trình duyệt'));
+    agree();
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Báo giá được duyệt ngay, có thể gửi khách.'));
     expect(mockToast.success).not.toHaveBeenCalledWith('Đã trình duyệt, đang chờ duyệt.');
   });
@@ -852,6 +858,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     await screen.findByText('Thông tin chung');
     fireEvent.change(screen.getByLabelText('Mã báo giá'), { target: { value: 'BG-TRUNG' } });
     fireEvent.click(button('Trình duyệt'));
+    agree();
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
     expect(mockApi.quoteAction).not.toHaveBeenCalled();
   });
@@ -867,6 +874,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     await waitFor(() => expect(mockApi.listQuoteCustomFields).toHaveBeenCalled());
     fireEvent.change(screen.getByLabelText('Mã báo giá'), { target: { value: 'BG-MOI' } });
     fireEvent.click(button('Trình duyệt'));
+    agree();
     await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalled());
     expect(mockToast.error).not.toHaveBeenCalledWith(expect.stringContaining('Điều khoản thanh toán'));
   });
@@ -1795,6 +1803,8 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     expect(mockApi.quoteAction).not.toHaveBeenCalled();
     fireEvent.change(within(panel).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Giá thấp quá' } });
     fireEvent.click(within(panel).getByRole('button', { name: /Từ chối duyệt/ }));
+    expect(mockApi.quoteAction).not.toHaveBeenCalled();
+    agree();
     await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'reject', { revision: 3, reason: 'Giá thấp quá' }));
     // Sau khi từ chối: khối duyệt hiện lý do từ chối cho người lập.
     const rejected = await screen.findByRole('region', { name: /bị từ chối/ });
@@ -1807,6 +1817,7 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     renderEditor(fixtureDetail(fixtureVersion({ status: 'PENDING' })));
     const panel = await approvalPanel();
     fireEvent.click(within(panel).getByRole('button', { name: /Duyệt báo giá/ }));
+    agree();
     await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'approve', { revision: 3, reason: undefined }));
     expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
   });
@@ -1830,6 +1841,7 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     expect(screen.queryByRole('tab', { name: /^Liên quan/ })).toBeNull();
 
     fireEvent.click(await within(panel).findByRole('button', { name: /Duyệt báo giá/ }));
+    agree();
     await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     // Chỉ một thông báo: câu thứ hai sẽ che mất kết quả duyệt.
     expect(mockToast.success.mock.calls).toEqual([['Đã duyệt báo giá.']]);
@@ -1855,6 +1867,7 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     const button = await within(panel).findByRole('button', { name });
     if (action === 'reject') fireEvent.change(within(panel).getByRole('textbox'), { target: { value: 'Giá thấp.' } });
     fireEvent.click(button);
+    agree();
     await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     expect(mockToast.success.mock.calls).toEqual([[message]]);
   });
@@ -1872,6 +1885,7 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     render(<QuoteEditor quoteId="q1" onBack={back} onOpenCustomer={jest.fn()} onOpenOpportunity={jest.fn()} />);
     const panel = await approvalPanel();
     fireEvent.click(await within(panel).findByRole('button', { name: /Duyệt báo giá/ }));
+    agree();
     await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     expect(mockToast.success.mock.calls).toEqual([[QUOTE_APPROVER_LEFT_TEXT]]);
   });
@@ -2544,6 +2558,7 @@ describe('Người đang đến lượt duyệt ngoài phạm vi dữ liệu', (
     expect(screen.queryByRole('button', { name: detail.customerName })).toBeNull();
     expect(screen.queryByRole('tab', { name: /Liên quan|Tài liệu/ })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt báo giá/ }));
+    agree();
     await waitFor(() => expect(onBack).toHaveBeenCalled());
     expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
     expect(mockToast.success).not.toHaveBeenCalledWith(QUOTE_APPROVER_LEFT_TEXT);

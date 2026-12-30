@@ -14,7 +14,7 @@ import { ApprovalPanel, type ApprovalPanelProps } from '../ui';
 
 export type ProcedureQuoteApprovalProps = Omit<
   ApprovalPanelProps,
-  'state' | 'canDecide' | 'procedureHref' | 'note' | 'onApprove' | 'onReject'
+  'state' | 'canDecide' | 'procedureHref' | 'note' | 'onApprove' | 'onReject' | 'decisionKey'
 > & {
   readonly instanceId: string;
   readonly procedureHref: string;
@@ -98,6 +98,8 @@ export function ProcedureQuoteApproval({
       state="pending"
       canDecide
       note={options?.blocker ?? undefined}
+      // Bước hoặc vai đổi trong lúc hộp xác nhận đang mở thì bắt xác nhận lại, không duyệt nhầm bước khác.
+      decisionKey={JSON.stringify([instanceId, options?.stepId, options?.roleStage])}
       procedureHref={inline ? undefined : procedureHref}
       onApprove={inline && options?.canApprove ? decide('approve') : undefined}
       onReject={inline && options?.canReject ? decide('reject') : undefined}

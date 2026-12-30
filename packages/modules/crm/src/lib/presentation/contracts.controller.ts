@@ -1,10 +1,12 @@
 import type {
+  CompleteContractStepRequest,
   ContractActionRequest,
   ContractDetail,
   ContractListQuery,
   ContractQuotePreview,
   ContractSummary,
   CrmPage,
+  ReopenContractStepRequest,
   SaveContractRequest,
   SavePaymentTermsRequest,
 } from '@enterprise-platform/contracts-crm';
@@ -59,6 +61,27 @@ export class ContractsController {
     @Body() payload: Payload<SavePaymentTermsRequest>,
   ): Promise<ContractDetail> {
     return runCrm(() => this.contracts.savePaymentTerms(crmActor(request), id, body(payload)));
+  }
+
+  /** Đánh dấu xong một bước chuẩn bị hợp đồng (người được giao bước, hoặc quyền ghi hợp đồng). */
+  @Post('contracts/:id/process-steps/:stepId/complete')
+  completeStep(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Param('stepId') stepId: string,
+    @Body() payload: Payload<CompleteContractStepRequest>,
+  ): Promise<ContractDetail> {
+    return runCrm(() => this.contracts.completeStep(crmActor(request), id, stepId, body(payload)));
+  }
+
+  @Post('contracts/:id/process-steps/:stepId/reopen')
+  reopenStep(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Param('stepId') stepId: string,
+    @Body() payload: Payload<ReopenContractStepRequest>,
+  ): Promise<ContractDetail> {
+    return runCrm(() => this.contracts.reopenStep(crmActor(request), id, stepId, body(payload)));
   }
 
   /** `confirm`, `cancel`, `complete`, `liquidate`, `submit-approval` (trình duyệt), `withdraw-approval` (thu hồi). */

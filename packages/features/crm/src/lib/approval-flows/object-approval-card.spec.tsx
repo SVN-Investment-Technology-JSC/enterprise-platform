@@ -63,7 +63,9 @@ describe('ObjectApprovalCard', () => {
     render(<ObjectApprovalCard {...props} approval={info()} />);
     expect(screen.getByText('Cần trình duyệt trước khi xác nhận hợp đồng (quy trình “Duyệt hợp đồng”)')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Trình duyệt' }));
-    expect(props.onSubmit).toHaveBeenCalled();
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý trình duyệt' }));
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
     expect(mockProgress).not.toHaveBeenCalled();
   });
 
@@ -72,7 +74,11 @@ describe('ObjectApprovalCard', () => {
     expect(screen.getByText(/Chờ duyệt: hợp đồng đang được duyệt/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Trình duyệt' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Thu hồi/ }));
-    expect(props.onWithdraw).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem lại' }));
+    expect(props.onWithdraw).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Thu hồi/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý thu hồi' }));
+    expect(props.onWithdraw).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(mockProgress).toHaveBeenCalledWith('CONTRACT', 'k1'));
     expect(await screen.findByText('Đang chờ Trần Bình (Tổng giám đốc duyệt)')).toBeTruthy();
   });

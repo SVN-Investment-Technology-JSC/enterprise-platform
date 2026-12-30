@@ -216,6 +216,8 @@ export interface QuoteSubmission {
   readonly approvalRequested: Omit<CrmQuoteApprovalRequestedPayload, 'mode'> | null;
   /** PAKD đang soạn đính vào hồ sơ duyệt: khoá và mở vòng duyệt trong cùng transaction (chỉ khi `PENDING`). */
   readonly businessPlan?: PlanAttachment | null;
+  /** Báo giá bắt buộc PAKD: PAKD đã duyệt của phiên bản, kiểm lại trong transaction. */
+  readonly requiredPlan?: { readonly planId: string; readonly expectedVersion: number } | null;
 }
 
 export interface QuoteTransition {

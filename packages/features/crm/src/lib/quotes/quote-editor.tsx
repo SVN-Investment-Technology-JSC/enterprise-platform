@@ -284,6 +284,10 @@ export function QuoteEditor({
     setDetailsMissing([]);
   }, [viewing]);
 
+  // Công ty không dùng PAKD và phiên bản chưa có PAKD: ẩn cả tab.
+  const planHidden = detail?.businessPlanGate?.mode === 'OFF' && !detail.businessPlan;
+  const planBlocker = detail?.businessPlanGate?.blocker ?? undefined;
+
   /** Sang tab Phương án kinh doanh rồi cuộn tới. */
   const openBusinessPlan = useCallback(() => {
     setSection('plan');
@@ -906,14 +910,16 @@ export function QuoteEditor({
     </Card>
   );
 
+  const activeSection: QuoteSectionTab = planHidden && section === 'plan' ? 'promotions' : section;
+
   const sectionTabs = (
     <Card className={local.sectionsCard} aria-label="Thông tin thêm của báo giá">
       <TabBar<QuoteSectionTab>
         aria-label="Thông tin thêm của báo giá"
-        value={section}
+        value={activeSection}
         onChange={setSection}
         tabs={[
-          { id: 'plan', label: 'Phương án kinh doanh' },
+          { id: 'plan', label: 'Phương án kinh doanh', hidden: planHidden },
           { id: 'promotions', label: 'Khuyến mãi', count: version.promotions?.length || undefined },
           // Tài liệu chưa mở theo phạm vi xem theo nhánh: báo giá chỉ xem thì ẩn.
           { id: 'documents', label: 'Tài liệu', hidden: detail.readOnly === true },
@@ -922,9 +928,9 @@ export function QuoteEditor({
           { id: 'history', label: 'Lịch sử', count: detail.history.length || undefined },
         ]}
       />
-      <div role="tabpanel" id={section === 'plan' ? BUSINESS_PLAN_SECTION_ID : `quote-section-${section}`} aria-label={sectionLabel(section)} className={local.tabPanel}>
-        {section === 'plan' ? <BusinessPlanPanel detail={detail} onChanged={() => void load(viewing)} /> : null}
-        {section === 'promotions' ? (
+      <div role="tabpanel" id={activeSection === 'plan' ? BUSINESS_PLAN_SECTION_ID : `quote-section-${activeSection}`} aria-label={sectionLabel(activeSection)} className={local.tabPanel}>
+        {activeSection === 'plan' ? <BusinessPlanPanel detail={detail} onChanged={() => void load(viewing)} /> : null}
+        {activeSection === 'promotions' ? (
           <QuotePromotionsPanel
             quoteId={detail.id}
             opportunityId={detail.opportunityId}
@@ -935,14 +941,14 @@ export function QuoteEditor({
             onSaved={() => void load(viewing)}
           />
         ) : null}
-        {section === 'documents' && !detail.readOnly ? (
+        {activeSection === 'documents' && !detail.readOnly ? (
           <div className={local.stack}>
             <DocumentsPanel entityType="quote" entityId={detail.id} showTitle onCountChange={volume.refresh} />
             <QuoteVolumeFilesBlock volume={volume} />
             <QuoteDocumentReferences quoteId={detail.id} canWrite={capabilities.isTenantAdmin || capabilities.canWriteDocument} />
           </div>
         ) : null}
-        {section === 'related' ? (
+        {activeSection === 'related' ? (
           <div className={local.relatedGrid}>
             <section aria-label="Người theo dõi">
               <h3 className={local.blockTitle}>Người theo dõi</h3>
@@ -964,7 +970,7 @@ export function QuoteEditor({
             />
           </div>
         ) : null}
-        {section === 'history' ? <QuoteHistory detail={detail} waiting={waiting} /> : null}
+        {activeSection === 'history' ? <QuoteHistory detail={detail} waiting={waiting} /> : null}
       </div>
     </Card>
   );
@@ -976,7 +982,7 @@ export function QuoteEditor({
           sent={version.status==='SENT' && actions.includes('revise')} run={run}
           importSlot={importSlot} onImportReady={setImportReady} />
       ) : null}
-      <ApprovalCheckCallout detail={detail} />
+      <ApprovalCheckCallout detail={detail} onOpenBusinessPlan={planHidden ? undefined : openBusinessPlan} />
       <TestinghubErrorCallout link={detail.external} />
       {conversion}
       <QuoteSellerSection
@@ -1003,15 +1009,18 @@ export function QuoteEditor({
         emptyText={editable ? 'Chưa có dòng nào.' : 'Không có dòng nào.'}
         extra={
           editable ? (
-            <button
-              type="button"
-              className={styles.buttonGhost}
-              disabled={busy}
-              title="Tính lại theo bảng giá, chính sách và giá vốn hiện tại"
-              onClick={() => void act('recalculate')}
+            <Popconfirm
+              title="Tính lại giá?"
+              description="Đơn giá các dòng được tính lại theo bảng giá, chính sách và giá vốn hiện tại."
+              okText="Đồng ý tính lại"
+              cancelText="Huỷ"
+              okType="primary"
+              onConfirm={() => act('recalculate').then(() => undefined)}
             >
-              <RotateCw size={14} aria-hidden="true" /> Tính lại giá
-            </button>
+              <button type="button" className={styles.buttonGhost} disabled={busy} title="Tính lại theo bảng giá, chính sách và giá vốn hiện tại">
+                <RotateCw size={14} aria-hidden="true" /> Tính lại giá
+              </button>
+            </Popconfirm>
           ) : undefined
         }
         discount={{
@@ -1107,12 +1116,18 @@ export function QuoteEditor({
               dirty={dirty}
               busy={busy}
               canSave={editable && dirty}
-              canSubmit={actions.includes('submit') && version.lines.length > 0}
-              submitHint={actions.includes('submit') ? 'Báo giá chưa có dòng hàng.' : undefined}
+              canSubmit={actions.includes('submit') && version.lines.length > 0 && !planBlocker}
+              submitHint={actions.includes('submit') ? (version.lines.length ? planBlocker : 'Báo giá chưa có dòng hàng.') : undefined}
               canSend={actions.includes('send')}
               onCancel={discardChanges}
               onSave={() => void saveGeneral()}
-              onSubmit={() => void saveThen('submit')}
+              submitSummary={
+                <p className={styles.muted}>
+                  {detail.code} · phiên bản {version.versionNo} · tổng cộng <strong>{formatMoney(version.totals.totalAmount)}</strong>
+                  {dirty ? ' (theo bản đã lưu)' : ''}.
+                </p>
+              }
+              onSubmit={() => saveThen('submit')}
               onSend={() => void saveThen('send')}
             />
           ) : undefined

@@ -4,7 +4,7 @@ Cấu hình ở **Kinh doanh → Cấu hình → Phê duyệt → Quy trình duy
 (đường dẫn cũ `#settings/approval` mở Quy trình duyệt).
 
 ## Đối tượng và luật chung
-- Đối tượng cần duyệt: **Báo giá**, **Hợp đồng bán**, **Đơn bán**, **Đơn bán vượt hạn mức công nợ**. Muốn đối tượng nào cần duyệt thì tạo
+- Đối tượng cần duyệt: **Báo giá**, **Phương án kinh doanh** (PAKD), **Hợp đồng bán**, **Đơn bán**, **Đơn bán vượt hạn mức công nợ**. Muốn đối tượng nào cần duyệt thì tạo
   quy trình cho đối tượng đó. Mỗi đối tượng tối đa một quy trình **Hoạt động**.
 - Chưa có quy trình Hoạt động: Hợp đồng, Đơn bán **không cần duyệt** (Xác nhận như cũ); Báo giá và Đơn vượt hạn mức duyệt theo cách mặc định
   (ngưỡng, duyệt trực tiếp).
@@ -12,6 +12,19 @@ Cấu hình ở **Kinh doanh → Cấu hình → Phê duyệt → Quy trình duy
   thẳng). Hợp đồng, Đơn bán: **Trình duyệt** (đúng quyền ghi hợp đồng, đơn), **Xác nhận bị chặn tới khi Đã duyệt**; bị từ chối thì vẫn Nháp kèm lý do;
   sửa sau khi duyệt thì phải trình lại; đang chờ thì không sửa được (có nút **Thu hồi**).
 - Tạm dừng hay xoá quy trình: hồ sơ đang chạy vẫn xử lý; đối tượng mới không cần duyệt.
+
+## Phương án kinh doanh
+Công ty chọn ở **Cấu hình → Quy trình bán hàng**: **Không dùng** (ẩn khỏi màn báo giá, PAKD đã lập chỉ xem), **Tuỳ chọn** (mặc định,
+như trước) hoặc **Bắt buộc duyệt trước báo giá** (theo loại báo giá, giá trị chưa VAT). Cùng chỗ đó đặt tỷ suất lợi nhuận tối thiểu và
+các loại chi phí (chi phí thường, chiết khấu, đối ngoại; loại đã lưu chỉ tắt, không xoá). Người duyệt PAKD trình riêng theo luồng đối
+tượng Phương án kinh doanh; chưa có luồng thì người có quyền duyệt báo giá duyệt trực tiếp. PAKD đã duyệt, báo giá còn Nháp thì
+**Lập lại phương án** được (ghi lý do, duyệt lại).
+
+## Chuẩn bị và ký hợp đồng
+Cũng ở **Cấu hình → Quy trình bán hàng**. Công ty tự đặt các bước phải làm trước khi trình duyệt hoặc trước khi xác nhận hợp đồng (ví dụ
+thống nhất hợp đồng mẫu): ai đánh dấu xong, có cần tài liệu, ghi chú không, áp cho loại hợp đồng nào, sửa hợp đồng thì có phải làm lại
+không. Người ký phía công ty và căn cứ uỷ quyền ghi lúc **Xác nhận hợp đồng**: không ghi, tuỳ chọn hoặc bắt buộc. Chưa đặt gì thì hợp
+đồng chạy như trước. Góp ý của nhiều bộ phận rồi một người tổng hợp thì đặt thành các bước trong quy trình duyệt của Hợp đồng bán.
 
 ## Sơ đồ
 Bắt đầu → các nút (bước duyệt, khối điều kiện) → Đã duyệt. Khối điều kiện gồm nhiều **điều kiện** xét lần lượt; mỗi điều kiện có các **nhóm**
