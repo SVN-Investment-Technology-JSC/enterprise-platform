@@ -14,10 +14,6 @@
       "kind": "shared"
     },
     {
-      "id": "audit.archive",
-      "kind": "shared"
-    },
-    {
       "id": "audit.category.admin",
       "kind": "shared"
     },
@@ -58,10 +54,6 @@
       "kind": "shared"
     },
     {
-      "id": "audit.export",
-      "kind": "shared"
-    },
-    {
       "id": "audit.filter.category",
       "kind": "shared"
     },
@@ -70,19 +62,15 @@
       "kind": "shared"
     },
     {
+      "id": "audit.filter.outcome",
+      "kind": "shared"
+    },
+    {
       "id": "audit.filter.user",
       "kind": "shared"
     },
     {
-      "id": "audit.refresh",
-      "kind": "shared"
-    },
-    {
       "id": "audit.search",
-      "kind": "shared"
-    },
-    {
-      "id": "audit.verify",
       "kind": "shared"
     },
     {
