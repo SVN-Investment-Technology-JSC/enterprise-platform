@@ -42,7 +42,9 @@ class CollectSink implements AuditSink {
   push(event: AuditEventInput) {
     this.events.push(event);
   }
-  async flush() {}
+  async flush() {
+    /* hàng đợi giả: không có gì để gửi */
+  }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));

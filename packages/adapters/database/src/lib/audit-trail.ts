@@ -78,7 +78,7 @@ const BATCH_ROWS = 500;
 /** Cắt chuỗi theo ký tự (code point) như varchar(n) của Postgres, bỏ ký tự NUL (Postgres không nhận). */
 function text(value: unknown, max: number): string | null {
   if (value === null || value === undefined) return null;
-  const raw = String(value).replace(/\u0000/g, '');
+  const raw = String(value).split('\u0000').join('');
   if (!raw) return null;
   const chars = Array.from(raw);
   return chars.length > max ? chars.slice(0, max).join('') : raw;
