@@ -8,6 +8,7 @@ import type {
   MyQuoteSavedLayout,
   QuoteCodeSettings,
   QuoteLayout,
+  QuoteExcelSettings,
   QuoteLinePickerSettings,
   QuotePriceHistorySettings,
   QuoteTemplate,
@@ -33,6 +34,7 @@ import {
   QUOTE_ADJUSTMENT_MODES,
   isQuotePriceHistoryVisibility,
   normalizeQuoteLinePickerColumns,
+  quoteExcelProblem,
   utf8ByteLength,
   validateQuoteLayout,
 } from '@enterprise-platform/contracts-crm';
@@ -60,6 +62,33 @@ export class QuoteFormService {
     private readonly store: QuoteFormStore,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  async excelSettings(actor: CrmActor): Promise<QuoteExcelSettings> {
+    const settings = await this.store.excelSettings(actor.tenantId);
+    return actor.canManage ? settings : { ...settings, templates: settings.templates.filter((t) => t.active) };
+  }
+
+  async saveExcelSettings(actor: CrmActor, input: QuoteExcelSettings): Promise<QuoteExcelSettings> {
+    requireSalesManager(actor);
+    const fail = (message: string): never => { throw new CrmValidationError('INVALID_EXCEL_TEMPLATE', message); };
+    if (!Number.isSafeInteger(input?.version) || input.version < 0 || !Array.isArray(input.templates) ||
+        !input.templates.length || input.templates.length > 20) fail('Cần từ 1 đến 20 mẫu Excel hợp lệ.');
+    const names = new Set<string>();
+    const ids = new Set<string>();
+    const templates = input.templates.map((t) => {
+      const error = quoteExcelProblem(t);
+      if (error) fail(error);
+      const name = t.name.normalize('NFC').trim();
+      if (ids.has(t.id) || names.has(name.toLowerCase())) fail('Mã hoặc tên mẫu Excel bị trùng.');
+      names.add(name.toLowerCase());
+      ids.add(t.id);
+      const { id, active, isDefault, headerRow, firstRow, columns, headers, widths, merges, heading, footer } = t;
+      return { id, active, isDefault, name, headerRow, firstRow, columns, headers, widths, merges, heading, footer };
+    });
+    if (templates.filter((t) => t.isDefault).length !== 1) fail('Chọn một mẫu Excel mặc định đang bật.');
+    if (utf8ByteLength(JSON.stringify(templates)) > 1500000) fail('Tổng dung lượng cấu hình mẫu vượt 1,5 MB.');
+    return this.store.saveExcelSettings(actor.tenantId, { version: input.version, templates }, actor.userId);
+  }
 
   // Mẫu báo giá ---------------------------------------------------------------
 

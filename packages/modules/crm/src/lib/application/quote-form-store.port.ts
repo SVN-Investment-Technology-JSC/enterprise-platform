@@ -4,6 +4,7 @@ import type {
   CustomFieldType,
   QuoteAdjustmentMode,
   QuoteLayout,
+  QuoteExcelSettings,
   QuoteLinePickerColumn,
   QuotePriceHistoryVisibility,
   QuoteSavedField,
@@ -58,6 +59,8 @@ export interface QuoteTemplateLayoutWrite {
 }
 
 export interface QuoteFormStore {
+  excelSettings(tenantId: string): Promise<QuoteExcelSettings>;
+  saveExcelSettings(tenantId: string, settings: QuoteExcelSettings, actorId: string): Promise<QuoteExcelSettings>;
   listTemplates(tenantId: string, includeInactive: boolean): Promise<QuoteTemplate[]>;
   getTemplate(tenantId: string, id: string): Promise<QuoteTemplate | undefined>;
   createTemplate(tenantId: string, record: QuoteTemplateRecord, actorId: string): Promise<QuoteTemplate>;

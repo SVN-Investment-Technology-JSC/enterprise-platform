@@ -1,5 +1,5 @@
-import { QUOTE_STATUS_LABELS, type QuoteHistoryEntry, type QuoteVersion } from '@enterprise-platform/contracts-crm';
-import { approvalFlowEntries, formatDay, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
+import { QUOTE_STATUS_LABELS, type ApprovalProgress, type QuoteHistoryEntry, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { approvalFlowEntries, formatDay, historyFlowEntry, procedureStatusText, quoteProgressSteps, withFlowSteps } from './quote-approval.model';
 
 const nameOf = (userId: string | null | undefined) => (userId === 'u1' ? 'Nguyễn Văn An' : userId === 'u2' ? 'Trần Thị Bình' : 'Người dùng khác');
 const at = (value: string) => `lúc ${value}`;
@@ -8,6 +8,7 @@ type StepVersion = Parameters<typeof quoteProgressSteps>[0];
 const version = (patch: Partial<QuoteVersion> = {}): StepVersion => ({
   status: 'DRAFT',
   requiresApproval: false,
+  approvalReasons: [],
   submittedAt: null,
   submittedBy: null,
   approvedAt: null,
@@ -26,6 +27,20 @@ describe('quoteProgressSteps', () => {
     expect(states(quoteProgressSteps(version(), nameOf))).toEqual(['current', 'pending', 'pending', 'pending']);
     expect(quoteProgressSteps(version(), nameOf, [{ code: 'DISCOUNT', message: 'x' }])[1].sub).toBe('Cần duyệt (1 lý do)');
     expect(quoteProgressSteps(version(), nameOf, [])[1].sub).toBe('Không cần duyệt');
+  });
+
+  it('Nháp: có luồng duyệt thì "Theo quy trình"; quản trị viên chưa có luồng thì duyệt ngay dù có lý do', () => {
+    const reasons = [{ code: 'DISCOUNT_OVER_LIMIT' as const, message: 'x' }];
+    expect(quoteProgressSteps(version(), nameOf, [], undefined, 'flow')[1].sub).toBe('Theo quy trình');
+    expect(quoteProgressSteps(version(), nameOf, reasons, undefined, 'flow')[1].sub).toBe('Theo quy trình');
+    expect(quoteProgressSteps(version(), nameOf, reasons, undefined, 'admin')[1].sub).toBe('Duyệt ngay (quản trị viên)');
+    expect(quoteProgressSteps(version(), nameOf, [], undefined, 'admin')[1].sub).toBe('Không cần duyệt');
+  });
+
+  it('Đã duyệt thẳng mà vẫn có lý do cần duyệt: ghi là quản trị viên trình, không nói không vượt ngưỡng', () => {
+    const approvalReasons = [{ code: 'DISCOUNT_OVER_LIMIT' as const, message: 'x' }];
+    const approved = quoteProgressSteps(version({ status: 'APPROVED', approvedAt: '2026-11-04', approvalReasons }), nameOf);
+    expect(approved[1].sub).toBe('Quản trị viên trình, duyệt thẳng');
   });
 
   it('Chờ duyệt, bị từ chối: bước duyệt hiện người và ngày từ chối, các bước sau bỏ qua', () => {
@@ -142,5 +157,82 @@ describe('tên người đang chờ duyệt', () => {
     const detail = { history: [], procedure: null, version: { status: 'PENDING' as const, versionNo: 2 } };
     expect(approvalFlowEntries(detail, nameOf, at, 'Trần Thị Bình')[0].title).toBe('Đang chờ Trần Thị Bình duyệt · phiên bản 2');
     expect(approvalFlowEntries(detail, nameOf, at)[0].title).toBe('Đang chờ duyệt · phiên bản 2');
+  });
+});
+
+describe('withFlowSteps: một thanh tiến trình duy nhất', () => {
+  const flow = (patch: Partial<ApprovalProgress> = {}): ApprovalProgress => ({
+    flowName: 'Duyệt hai cấp',
+    instanceCode: 'PR-1',
+    status: 'running',
+    branchLabel: null,
+    steps: [
+      { name: 'Trưởng phòng duyệt', assignee: 'Trưởng phòng', state: 'done' },
+      { name: 'Giám đốc duyệt', assignee: 'Giám đốc', state: 'current' },
+    ],
+    ...patch,
+  });
+  const pending = version({ status: 'PENDING', submittedBy: 'u1', submittedAt: '2026-11-02' });
+  const merge = (v: StepVersion, progress: ApprovalProgress | null, waitingFor?: string) =>
+    withFlowSteps(quoteProgressSteps(v, nameOf, undefined, waitingFor), progress, v, nameOf, waitingFor);
+
+  it('đang duyệt: các bước của quy trình thay cho bước Duyệt, không có "Gửi duyệt" hay "Duyệt xong"', () => {
+    const steps = merge(pending, flow(), 'Trần Thị Bình');
+    expect(steps.map((step) => step.label)).toEqual(['Lập báo giá', 'Trưởng phòng duyệt', 'Giám đốc duyệt', 'Gửi khách', 'Khách phản hồi']);
+    expect(states(steps)).toEqual(['done', 'done', 'current', 'pending', 'pending']);
+    expect(steps[1].sub).toBe('Trưởng phòng');
+    expect(steps[2].sub).toBe('Chờ Trần Thị Bình');
+    expect(new Set(steps.map((step) => step.id)).size).toBe(steps.length);
+  });
+
+  it('đã duyệt: mọi bước xong, bước cuối giữ đủ tên người của bước và thêm ngày', () => {
+    const approved = version({ status: 'APPROVED', requiresApproval: true, approvedAt: '2026-11-04', approvedBy: 'u2' });
+    const progress = flow({
+      status: 'completed',
+      steps: [
+        { name: 'Trưởng phòng duyệt', assignee: 'Lê Chi', state: 'done' },
+        { name: 'Giám đốc duyệt', assignee: 'Trần Thị Bình, Nguyễn Văn An', state: 'done' },
+      ],
+    });
+    const steps = merge(approved, progress);
+    expect(states(steps)).toEqual(['done', 'done', 'done', 'current', 'pending']);
+    expect(steps[2].sub).toBe('Trần Thị Bình, Nguyễn Văn An · 04/11/2026');
+    const unnamed = merge(approved, flow({ steps: [{ name: 'Giám đốc duyệt', assignee: '', state: 'done' }] }));
+    expect(unnamed[1].sub).toBe('Trần Thị Bình · 04/11/2026');
+  });
+
+  it('bị trả lại người lập (không còn bước nào đang chờ): giữ bước "Duyệt" đang chờ, không để cả thanh xám', () => {
+    const returned = flow({
+      steps: [
+        { name: 'Trưởng phòng duyệt', assignee: 'Trưởng phòng', state: 'waiting' },
+        { name: 'Giám đốc duyệt', assignee: 'Giám đốc', state: 'waiting' },
+      ],
+    });
+    const steps = merge(pending, returned, 'Nguyễn Văn An');
+    expect(steps).toHaveLength(4);
+    expect(steps[1]).toMatchObject({ label: 'Duyệt', sub: 'Chờ Nguyễn Văn An', state: 'current' });
+  });
+
+  it('bị từ chối: đánh dấu đúng bước từ chối, ghi ai và ngày nào, bước sau bỏ qua', () => {
+    const rejected = version({ status: 'REJECTED', rejectedAt: '2026-11-03', rejectedBy: 'u2' });
+    const progress = flow({
+      status: 'rejected',
+      steps: [
+        { name: 'Trưởng phòng duyệt', assignee: 'Trưởng phòng', state: 'rejected' },
+        { name: 'Giám đốc duyệt', assignee: 'Giám đốc', state: 'waiting' },
+      ],
+    });
+    const steps = merge(rejected, progress);
+    expect(states(steps)).toEqual(['done', 'rejected', 'skipped', 'skipped', 'skipped']);
+    expect(steps[1].sub).toBe('Từ chối · Trần Thị Bình · 03/11/2026');
+  });
+
+  it('không có sơ đồ, hồ sơ chưa có bước, bản nháp hoặc sơ đồ lệch trạng thái: giữ thanh bốn bước', () => {
+    const rejected = version({ status: 'REJECTED', rejectedAt: '2026-11-03' });
+    expect(merge(pending, null)).toHaveLength(4);
+    expect(merge(pending, flow({ status: 'starting', steps: [] }))).toHaveLength(4);
+    expect(merge(version(), flow())).toHaveLength(4);
+    expect(merge(rejected, flow())).toHaveLength(4);
+    expect(merge(version({ status: 'EXPIRED' }), flow())).toHaveLength(4);
   });
 });

@@ -19,6 +19,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { FileSignature, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { linePageSize } from '../components/pagination.model';
 import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
@@ -532,6 +533,7 @@ export function ContractFormDialog({
                 columns={QUOTE_LINE_COLUMNS}
                 rows={quotePreview.lines}
                 clientSort
+                clientPageSize={linePageSize(quotePreview.lines.length)}
                 noun="dòng"
                 empty={{ title: 'Báo giá không có dòng hàng' }}
               />

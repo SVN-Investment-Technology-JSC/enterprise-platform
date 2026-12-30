@@ -77,7 +77,7 @@ export function settingsTabAllowed(
 
 const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((group) => group.tabs);
 
-/** Đoạn hash cũ chuyển sang mục mới: "Duyệt báo giá" nay là thẻ Ngưỡng của Quy trình duyệt. */
+/** Đoạn hash cũ chuyển sang mục mới: "Duyệt báo giá" nay là trang Ngưỡng duyệt của Quy trình duyệt. */
 export const LEGACY_SETTINGS_TABS: Readonly<Record<string, CrmSettingsTab>> = { approval: 'approval-flows' };
 
 /** Mục theo đoạn hash; lạ hoặc trống thì về mục chung (đường dẫn cũ vẫn mở đúng). */

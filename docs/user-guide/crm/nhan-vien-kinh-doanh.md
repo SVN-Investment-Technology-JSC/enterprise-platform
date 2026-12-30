@@ -144,9 +144,11 @@ Nếu báo giá được duyệt qua Quy trình, phần thông báo trên báo g
 | `Nháp` | `Thêm dòng`, `Hiệu lực, vận chuyển`, `Tính lại giá`, `Gửi duyệt`. Chỉ phiên bản hiện tại ở Nháp mới sửa được. |
 | `Chờ duyệt` | Chờ người duyệt. |
 | `Từ chối duyệt` | Xem `Lý do`; bấm `Sửa (tạo phiên bản mới)`. |
-| `Đã duyệt` | `Đánh dấu đã gửi khách` hoặc `Sửa (tạo phiên bản mới)`. |
+| `Đã duyệt` | `Đã gửi khách` hoặc `Sửa (tạo phiên bản mới)`. |
 | `Đã gửi khách` | `Khách chấp nhận`, `Khách từ chối` (bắt buộc lý do) hoặc `Sửa (tạo phiên bản mới)`. |
 | `Khách chấp nhận`, `Khách từ chối`, `Hết hạn`, `Đã thay thế` | Trạng thái cuối. |
+
+Nút `Đã gửi khách` chỉ ghi nhận bạn đã gửi: hệ thống không tự gửi. Xuất PDF hoặc Excel, gửi cho khách, rồi bấm nút và xác nhận. Sau bước này phiên bản không quay lại trạng thái `Đã duyệt`.
 
 Bấm `Sửa (tạo phiên bản mới)` thì hộp `Sửa báo giá?` báo: phiên bản cũ chuyển `Đã thay thế` và giữ nguyên để đối chiếu; bạn sửa trên phiên bản mới ở `Nháp` và phải duyệt lại nếu vượt ngưỡng. Bấm `Tạo phiên bản mới` để đồng ý.
 

@@ -54,7 +54,9 @@ describe('Procedure navigation without the overview page', () => {
     render(<Page />);
   }
 
-  const statusTabs = () => screen.findByRole('tablist', { name: 'Lọc theo trạng thái' });
+  // Lượt dựng màn đầu tiên có thể vượt 1 giây mặc định khi CI chạy nhiều phân hệ cùng lúc.
+  jest.setTimeout(20_000);
+  const statusTabs = () => screen.findByRole('tablist', { name: 'Lọc theo trạng thái' }, { timeout: 10_000 });
 
   it('sidebar has no "Tổng quan"; "Hồ sơ xử lý" is the first entry', async () => {
     setup('');

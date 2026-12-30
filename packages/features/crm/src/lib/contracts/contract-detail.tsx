@@ -24,6 +24,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
 import { MaterialPickerDialog } from '../components/material-picker';
+import { linePageSize } from '../components/pagination.model';
 import { contractAction, errorMessage, getContract, savePaymentTerms, submitObjectApproval, triggerPaymentTerm, updateContract, withdrawObjectApproval, type ContractAction } from '../crm-api';
 import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
 import { CrmReadOnlyScope, labelOptions, readOnlyCapabilities, useCrm } from '../crm-context';
@@ -773,6 +774,7 @@ export function ContractDetail({
                     columns={lineColumns}
                     rows={current.lines}
                     clientSort
+                    clientPageSize={linePageSize(current.lines.length)}
                     noun="dòng"
                     empty={{
                       title: 'Chưa có mặt hàng',

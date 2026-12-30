@@ -1,6 +1,7 @@
 import {
   CRM_LIST_PAGE_SIZE,
   CRM_API_ROOT,
+  type QuoteExcelSettings,
   type Activity,
   type ActivityListQuery,
   type ChangeOpportunityStageRequest,
@@ -51,6 +52,7 @@ import {
   type UpdateOpportunityRequest,
   type UpdateStageAssigneeRequest,
 } from '@enterprise-platform/contracts-crm';
+import type { ProcedureDecisionOptions, ProcedureDecisionRequest, ProcedureDecisionResult } from '@enterprise-platform/contracts-procedure-engine';
 import { asTenderProfile } from './tender/tender.model';
 import type {
   BulkPriceListItemsRequest,
@@ -89,6 +91,9 @@ import type {
   QuoteDecisionRequest,
   QuoteDetail,
   QuoteListQuery,
+  QuoteChangesRequest,
+  QuoteReviewEntry,
+  QuoteNoteRequest,
   QuoteSummary,
   SaveApprovalBindingRequest,
   AddQuoteLinesRequest,
@@ -420,6 +425,11 @@ export const listQuotes = (query: QuoteListQuery) =>
 export const getQuote = (id: string, versionNo?: number) =>
   request<QuoteDetail>(`${quotePath(id)}${toQuery({ version: versionNo })}`, { cache: 'no-store' });
 export const createQuote = (body: CreateQuoteRequest) => send<QuoteDetail>('POST', '/quotes', body);
+export const quoteReviews = (id: string) => request<QuoteReviewEntry[]>(`${quotePath(id)}/reviews`, { cache: 'no-store' });
+export const postQuoteReview = (id: string, no: number, data: QuoteNoteRequest) =>
+  send<QuoteReviewEntry[]>('POST', `${quotePath(id, no)}/reviews`, data);
+export const applyQuoteChanges = (id: string, no: number, data: QuoteChangesRequest) =>
+  send<QuoteDetail>('POST', `${quotePath(id, no)}/changes`, data);
 export const updateQuoteVersion = (id: string, versionNo: number, body: UpdateQuoteVersionRequest) =>
   send<QuoteDetail>('PATCH', quotePath(id, versionNo), body);
 export const addQuoteLine = (id: string, versionNo: number, body: SaveQuoteLineRequest) =>
@@ -437,6 +447,13 @@ export const removeQuoteLine = (id: string, versionNo: number, lineId: string, r
 export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'reopen';
 export const quoteAction = (id: string, versionNo: number, action: QuoteAction, body: QuoteDecisionRequest) =>
   send<QuoteDetail>('POST', `${quotePath(id, versionNo)}/${action}`, body);
+/** Hồ sơ Quy trình của báo giá: người xem duyệt / từ chối được gì ngay tại đây, và gửi quyết định. */
+export const getProcedureDecisionOptions = (instanceId: string) =>
+  request<ProcedureDecisionOptions>(`/procedure-approvals/${encodeURIComponent(instanceId)}/options`, { cache: 'no-store' });
+export const decideProcedure = (
+  instanceId: string,
+  body: Pick<ProcedureDecisionRequest, 'action' | 'comment' | 'expectedStepId' | 'expectedRoleStage' | 'idempotencyKey'>,
+) => send<ProcedureDecisionResult>('POST', `/procedure-approvals/${encodeURIComponent(instanceId)}/decision`, body);
 export const compareQuote = (id: string, from: number, to: number) =>
   request<QuoteComparison>(`${quotePath(id)}/compare${toQuery({ from, to })}`, { cache: 'no-store' });
 export interface CatalogSearchQuery {
@@ -585,8 +602,17 @@ export const deliveryAction = (
 /** Yêu cầu xuất kho toàn bộ phần còn lại, mỗi kho một đợt; đợt gửi lỗi nằm trong `failed`. */
 export const requestIssueAll = (orderId: string, body: RequestIssueAllRequest) =>
   send<RequestIssueAllResult>('POST', `/orders/${encodeURIComponent(orderId)}/request-issue-all`, body);
-export const loadMaterialStock = (materialIds: readonly string[]) =>
-  request<CrmMaterialStock[]>(`/catalog/stock${toQuery({ materialIds: materialIds.join(',') })}`, { cache: 'no-store' });
+/** Máy chủ chỉ nhận 100 mã mỗi lần hỏi tồn (và URL quá dài bị chặn): đơn dài thì hỏi từng lô rồi gộp. */
+const STOCK_IDS_PER_REQUEST = 100;
+export const loadMaterialStock = async (materialIds: readonly string[]) => {
+  const ids = [...new Set(materialIds)];
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += STOCK_IDS_PER_REQUEST) batches.push(ids.slice(start, start + STOCK_IDS_PER_REQUEST));
+  const results = await Promise.all(
+    batches.map((batch) => request<CrmMaterialStock[]>(`/catalog/stock${toQuery({ materialIds: batch.join(',') })}`, { cache: 'no-store' })),
+  );
+  return results.flat();
+};
 /** Kho của phân hệ Kho để chọn kho xuất (T4-19); `codes` lấy thêm kho đang chọn. */
 export const loadWarehouses = (codes: readonly string[] = []) =>
   request<CrmWarehouseOption[]>(`/catalog/warehouses${toQuery({ codes: codes.join(',') })}`, { cache: 'no-store' });
@@ -744,6 +770,9 @@ import type {
   SaveQuoteTemplateLayoutRequest,
   SaveSalesOrganizationRequest,
 } from '@enterprise-platform/contracts-crm';
+
+export const getQuoteExcelSettings = () => request<QuoteExcelSettings>('/quote-excel-templates', { cache: 'no-store' });
+export const saveQuoteExcelSettings = (body: QuoteExcelSettings) => send<QuoteExcelSettings>('PUT', '/quote-excel-templates', body);
 
 export const listQuoteTemplates = (includeInactive = false) =>
   request<QuoteTemplate[]>(`/quote-templates${toQuery({ includeInactive: includeInactive ? 'true' : undefined })}`, { cache: 'no-store' });

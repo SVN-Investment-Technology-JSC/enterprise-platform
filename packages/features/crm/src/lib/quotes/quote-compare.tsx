@@ -137,6 +137,7 @@ export function QuoteCompare({ detail }: { detail: QuoteDetail }) {
 
   return (
     <Card
+      className={local.compareCard}
       aria-label="So sánh phiên bản"
       title="So sánh phiên bản"
       extra={

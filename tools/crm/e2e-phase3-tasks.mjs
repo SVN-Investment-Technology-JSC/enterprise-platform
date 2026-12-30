@@ -202,7 +202,7 @@ await group('TC-TSK-16', async () => {
   try {
     await goto(page, '#quotes');
     const main = await page.locator('main').innerText();
-    check(tc, /Cần tôi duyệt \(\d+\)/.test(main), 'Danh sách báo giá có khối Cần tôi duyệt (n)', main.match(/Cần tôi duyệt \(\d+\)/)?.[0]);
+    check(tc, !/Cần tôi duyệt \(\d+\)/.test(main), 'Danh sách báo giá không còn khối Cần tôi duyệt (n)');
     await page.locator('label', { hasText: /^\s*Cần tôi duyệt\s*$/ }).locator('input[type="checkbox"]').check();
     await page.waitForTimeout(2500);
     const filtered = await page.locator('section[aria-label="Danh sách báo giá"]').innerText();
@@ -213,8 +213,10 @@ await group('TC-TSK-16', async () => {
   const other = await login('nv3');
   try {
     await goto(other.page, '#quotes');
-    const text = await other.page.locator('main').innerText();
-    check(tc, !/Cần tôi duyệt \(\d+\)/.test(text), 'NV3 (không có việc chờ) không thấy khối');
+    await other.page.locator('label', { hasText: /^\s*Cần tôi duyệt\s*$/ }).locator('input[type="checkbox"]').check();
+    await other.page.waitForTimeout(2500);
+    const text = await other.page.locator('section[aria-label="Danh sách báo giá"]').innerText();
+    check(tc, !text.includes(first.code) && !text.includes(second.code), 'NV3 (không có việc chờ): bộ lọc Cần tôi duyệt không có hai báo giá này');
   } finally {
     await other.context.close();
   }

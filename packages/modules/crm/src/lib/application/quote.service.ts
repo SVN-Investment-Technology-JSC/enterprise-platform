@@ -1,6 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   QUOTE_DEFAULT_VALIDITY_DAYS,
+  partsTotal,
+  type QuoteChangesRequest,
+  type QuotePriceParts,
+  type QuoteNoteRequest,
+  type NewQuoteReview,
   QUOTE_FREE_LINE_ID_PREFIX,
   QUOTE_FREE_LINE_NAME_MAX,
   isQuoteFreeMaterialId,
@@ -57,11 +62,13 @@ import { normalizeManualQuoteCode } from '../domain/quote-code.js';
 import { applyQuoteAdjustments } from '../domain/quote-totals.js';
 import { compareQuoteVersions, costLine, isCostMissing, quoteTotals } from '../domain/quote-version.js';
 import { computeNearestSuperiorUserIds } from '../domain/reporting-line.js';
-import { assertOwnerInScope, canViewQuoteCost } from './crm-access.js';
+import { assertOwnerInScope, canViewQuoteCost, requireSalesWriter } from './crm-access.js';
+import type { OpportunityService } from './opportunity.service.js';
 import type { QuoteBusinessPlans } from './business-plan.service.js';
 import type { AwaitingApprovalReader } from './crm-task.service.js';
 import type { PlanAttachment } from './business-plan-store.port.js';
 import type { CrmActor } from './crm-actor.js';
+import { reviewNote, reviewRows } from '../domain/quote-review.js';
 import { branchOnlyOwner, type CrmDataScopeService } from './data-scope.js';
 import type { ReportingLineReader } from './organization-scope.port.js';
 import { boundedNumber, priceListRequired, requireSelectablePriceList } from './price-list.service.js';
@@ -70,6 +77,7 @@ import type { CatalogMaterial, CatalogReader, PricingStore } from './pricing-sto
 import type {
   ApprovalLinks,
   EditableQuote,
+  NewQuoteRecord,
   QuoteFormInput,
   QuoteLineRecord,
   QuoteOrganizationInput,
@@ -139,6 +147,10 @@ function flagOf(value: unknown): boolean {
   return value === true || value === 'true' || value === '1';
 }
 
+function canCoach(actor: CrmActor): boolean {
+  return actor.isTenantAdmin || actor.canManage || actor.canApproveQuote;
+}
+
 export function requireQuoteWriter(actor: CrmActor): void {
   if (!actor.canWriteQuote) throw new CrmForbiddenError('Bạn không có quyền lập báo giá.');
 }
@@ -200,7 +212,7 @@ export class QuoteService {
     private readonly pricing: PricingStore,
     private readonly catalog: CatalogReader,
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
-    private readonly opportunities: Pick<OpportunityStore, 'getOpportunity'>,
+    private readonly opportunities: Pick<OpportunityStore, 'getOpportunity' | 'createOpportunityWithQuote'>,
     private readonly scopes: Pick<CrmDataScopeService, 'resolve' | 'access' | 'listAccess' | 'assertNotBranchOnly'>,
     private readonly links: ApprovalLinks,
     private readonly reportingLines: ReportingLineReader,
@@ -213,6 +225,7 @@ export class QuoteService {
     private readonly organizations?: SalesOrganizationReader,
     /** Việc chờ người xem duyệt (plan mục 17.4): bộ lọc "Cần tôi duyệt" và cờ trên màn báo giá. */
     private readonly approvals?: AwaitingApprovalReader,
+    private readonly opportunityPlanner?: Pick<OpportunityService, 'planCreation'>,
   ) {}
 
   private today(): string {
@@ -221,18 +234,22 @@ export class QuoteService {
 
   async list(actor: CrmActor, query: QuoteListQuery): Promise<CrmPage<QuoteSummary>> {
     // Màn danh sách báo giá xin thêm báo giá của nhánh (`includeBranch`); ô chọn báo giá để lập hợp đồng thì không.
-    const { read: scope } = await this.scopes.listAccess(actor, 'crm.opportunity', query?.includeBranch);
+    const { read: scope } = await this.scopes.listAccess(actor, 'crm.opportunity', query?.tracking ? false : query?.includeBranch);
     // "Cần tôi duyệt" (plan mục 17.4): cùng cách tính với trang Việc cần xử lý.
+    const tracking = optionalEnum(query?.tracking, ['open','help','likely','feedback','overdue'] as const, 'theo dõi');
+    if (tracking && !canCoach(actor) && !actor.canWriteQuote) throw new CrmForbiddenError('Bạn không có quyền theo dõi báo giá.');
     const awaiting = flagOf(query?.awaitingMyApproval);
     const ids = awaiting ? (this.approvals ? await this.approvals.awaitingQuoteIds(actor) : []) : undefined;
-    return this.quotes.listQuotes(actor.tenantId, scope, {
+    // Id "Cần tôi duyệt" do máy chủ tính, gồm cả báo giá ngoài phạm vi đang đến lượt người xem: chỉ giới hạn theo id.
+    return this.quotes.listQuotes(actor.tenantId, ids && !tracking ? { kind: 'all' } : scope, {
       ...(ids ? { ids } : {}),
       ...(flagOf(query?.contractLinkable) ? { contractLinkable: true } : {}),
       q: normalizeSearch(query.q),
       status: optionalEnum(query.status, QUOTE_STATUSES, 'trạng thái'),
       customerId: optionalId(query.customerId, 'khách hàng') ?? undefined,
       opportunityId: optionalId(query.opportunityId, 'cơ hội') ?? undefined,
-      ownerUserId: optionalId(query.ownerUserId, 'người phụ trách') ?? undefined,
+      ...(tracking ? { tracking } : {}),
+      ownerUserId: tracking && !canCoach(actor) ? actor.userId : optionalId(query.ownerUserId, 'người phụ trách') ?? undefined,
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
       sort: sortParam(query.sort),
@@ -242,19 +259,44 @@ export class QuoteService {
 
   /**
    * Chi tiết cho màn xem (`GET quotes/:id`): mở theo phạm vi xem theo nhánh `crm.opportunity`; báo giá chỉ thấy nhờ
-   * nhánh gắn `readOnly` (mọi lệnh ghi vẫn theo phạm vi ghi, trả 403).
+   * nhánh gắn `readOnly` (mọi lệnh ghi vẫn theo phạm vi ghi, trả 403). Người đang đến lượt duyệt theo hồ sơ Quy trình
+   * mở được đúng báo giá đó dù ngoài phạm vi (`readOnly`, `approverOnly`); hết lượt là 404.
    */
   async view(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
     const number = versionNo === undefined || versionNo === '' ? undefined : versionNoOf(versionNo);
     const access = await this.scopes.access(actor, 'crm.opportunity');
     if (!isUuid(id)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
     const detail = await this.quotes.getQuote(actor.tenantId, access.read, id, number);
-    if (!detail) throw new CrmNotFoundError(number ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
+    if (!detail) {
+      const granted = await this.approverDetail(actor, id, number);
+      if (granted) return { ...(await this.present(actor, granted)), readOnly: true, approverOnly: true };
+      throw new CrmNotFoundError(number ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
+    }
     // Báo giá của người ngoài phạm vi ghi vẫn ghi được nếu thấy nhờ giai đoạn giao cho mình hay đang theo dõi: kiểm lại.
     const readOnly =
       branchOnlyOwner(access, detail.ownerUserId) && !(await this.quotes.getQuote(actor.tenantId, access.write, id, number));
     const shown = await this.present(actor, detail);
     return readOnly ? { ...shown, readOnly: true } : shown;
+  }
+
+  /**
+   * Cho các khối đọc cạnh màn chi tiết (đang chờ ai, tiến trình duyệt): như `get`, cộng người đang đến lượt duyệt. Không
+   * dùng cho lối ghi.
+   */
+  async getForReview(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
+    try {
+      return await this.get(actor, id, versionNo);
+    } catch (error) {
+      const hidden = error instanceof CrmNotFoundError || error instanceof CrmForbiddenError;
+      if (!hidden || !(await this.approvals?.isCurrentApprover(actor, id))) throw error;
+      return this.view(actor, id, versionNo);
+    }
+  }
+
+  /** Báo giá đọc ngoài phạm vi vì người xem đang đến lượt duyệt; Quy trình được hỏi lại ở mỗi lần đọc. */
+  private async approverDetail(actor: CrmActor, id: string, versionNo?: number): Promise<QuoteDetail | undefined> {
+    if (!(await this.approvals?.isCurrentApprover(actor, id))) return undefined;
+    return this.quotes.getQuote(actor.tenantId, { kind: 'all' }, id, versionNo);
   }
 
   /** Chi tiết trong phạm vi ghi (đối tượng liên kết, đọc lại sau khi ghi); không mở theo nhánh. */
@@ -293,6 +335,14 @@ export class QuoteService {
     requireQuoteWriter(actor);
     const scope = await this.scopes.resolve(actor);
     const opportunityId = optionalId(request?.opportunityId, 'cơ hội');
+    let newOpportunityName: string | undefined;
+    if (request?.newOpportunityName !== undefined) {
+      requireSalesWriter(actor);
+      if (opportunityId) {
+        throw new CrmValidationError('OPPORTUNITY_CONFLICT', 'Chỉ chọn dự án có sẵn hoặc tạo dự án mới.');
+      }
+      newOpportunityName = requiredText(request.newOpportunityName, 300, 'tên dự án bán hàng').normalize('NFC').replace(/\s+/gu, ' ');
+    }
     let customerId = optionalId(request?.customerId, 'khách hàng');
     let defaultOwner = actor.userId;
     if (opportunityId) {
@@ -335,34 +385,41 @@ export class QuoteService {
       request?.priceListId === undefined || request.priceListId === null || request.priceListId === ''
         ? null
         : (await requireSelectablePriceList(this.pricing, actor.tenantId, request.priceListId, this.today())).id;
-    const id = await this.quotes.createQuote(
-      actor.tenantId,
-      {
-        opportunityId,
-        customerId: customerId as string,
+    const quote: NewQuoteRecord = {
+      opportunityId,
+      customerId,
+      ownerUserId,
+      validUntil,
+      note: optionalText(request?.note, 4000, 'ghi chú'),
+      code,
+      quoteName: optionalText(request?.quoteName, 300, 'tên báo giá'),
+      quoteDate: optionalDate(request?.quoteDate, 'ngày báo giá'),
+      // Trường tuỳ biến: kiểm kiểu và lựa chọn; bắt buộc chỉ ép khi lưu (báo giá mới chưa có dòng hàng).
+      customFields: await this.customFields({}, request?.customFields, false, actor.tenantId),
+      extraFields: await this.extraFieldsOnCreate(actor, request?.extraFields),
+      ...(await this.lineLayoutOnCreate(actor, request?.lineColumns)),
+      ...(organization ? { organization } : {}),
+      priceListId,
+      form: this.form
+        ? {
+            templateId: template?.id ?? null,
+            quoteTypeId: type?.id ?? null,
+            discountMode: template?.discountMode ?? 'LINE',
+            taxMode: template?.taxMode ?? 'LINE',
+          }
+        : null,
+    };
+    if (newOpportunityName) {
+      if (!this.opportunityPlanner) throw new CrmConflictError('PIPELINE_NOT_CONFIGURED', 'Chưa cấu hình luồng bán hàng.');
+      const { record, placement } = await this.opportunityPlanner.planCreation(actor, scope, {
+        name: newOpportunityName,
+        customerId,
         ownerUserId,
-        validUntil,
-        note: optionalText(request?.note, 4000, 'ghi chú'),
-        code,
-        quoteName: optionalText(request?.quoteName, 300, 'tên báo giá'),
-        quoteDate: optionalDate(request?.quoteDate, 'ngày báo giá'),
-        // Trường tuỳ biến: kiểm kiểu và lựa chọn; bắt buộc chỉ ép khi lưu (báo giá mới chưa có dòng hàng).
-        customFields: await this.customFields({}, request?.customFields, false, actor.tenantId),
-        extraFields: await this.extraFieldsOnCreate(actor, request?.extraFields),
-        ...(await this.lineLayoutOnCreate(actor, request?.lineColumns)),
-        ...(organization ? { organization } : {}),
-        priceListId,
-        form: this.form
-          ? {
-              templateId: template?.id ?? null,
-              quoteTypeId: type?.id ?? null,
-              discountMode: template?.discountMode ?? 'LINE',
-              taxMode: template?.taxMode ?? 'LINE',
-            }
-          : null,
-      },
-      actor.userId,
-    );
+      });
+      const id = await this.opportunities.createOpportunityWithQuote(actor.tenantId, record, placement, quote, actor.userId);
+      return this.get(actor, id);
+    }
+    const id = await this.quotes.createQuote(actor.tenantId, quote, actor.userId);
     return this.get(actor, id);
   }
 
@@ -764,6 +821,112 @@ export class QuoteService {
       (quote, lines) => ({ ...unchanged(quote), lines }),
       'NEW_VERSION',
     );
+  }
+
+  async reviews(actor: CrmActor, id: string) {
+    const quote = await this.require(actor, id);
+    if (!canCoach(actor) && !(actor.canWriteQuote && actor.userId === quote.ownerUserId)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem trao đổi của báo giá này.');
+    }
+    return this.quotes.reviews(actor.tenantId, id);
+  }
+
+  async addReview(actor: CrmActor, id: string, versionNo: unknown, input: QuoteNoteRequest) {
+    const quote = await this.requireEditable(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(quote.head.externalOrigin);
+    if (!isOpenQuoteStatus(quote.version.status)) throw new CrmConflictError('QUOTE_CLOSED', 'Báo giá đã đóng.');
+    const base = this.ref(quote, input?.revision);
+    const entry = reviewNote(
+      input,
+      actor.displayName,
+      actor.canWriteQuote && actor.userId === quote.head.ownerUserId,
+      canCoach(actor),
+    );
+    await this.quotes.addReview(actor.tenantId, id, base, entry, actor.userId);
+    return this.quotes.reviews(actor.tenantId, id);
+  }
+
+  async changes(actor: CrmActor, id: string, versionNo: unknown, input: QuoteChangesRequest): Promise<QuoteDetail> {
+    return this.edit(actor, id, versionNo, input?.revision, async (quote, lines) => {
+      if (quote.head.ownerUserId !== actor.userId && !actor.isTenantAdmin && !actor.canManage) {
+        throw new CrmForbiddenError('Chỉ Sales phụ trách được cập nhật dòng báo giá.');
+      }
+      const version = quote.version;
+      const rows = reviewRows(input, version);
+      const parts: Record<string, QuotePriceParts> = { ...version.priceParts };
+      const updates = new Map(rows.map((row) => [row.lineId, row]));
+      const next: LineDraft[] = [];
+      function remember(lineId: string, value: QuotePriceParts) {
+        parts[lineId] = { material: value.material, labor: value.labor, origin: value.origin, code: value.code };
+      }
+      for (const line of lines) {
+        const row = updates.get(line.id);
+        if (row?.remove) continue;
+        const incoming = row?.incoming;
+        if ((row?.price || row?.acceptCode) && incoming && row.original)
+          remember(line.id, {
+            ...(row.price ? incoming : row.original),
+            code: row.acceptCode ? incoming.code : parts[line.id]?.code,
+            origin: input.source === 'FEEDBACK' ? row.original.origin : incoming.origin,
+          });
+        next.push({
+          ...line,
+          quantity: row?.quantity && incoming ? quantityOf(incoming.quantity) : line.quantity,
+          ...(row?.price && incoming ? { overrideUnitPrice: partsTotal(incoming), overrideDiscountPercent: null } : {}),
+        });
+      }
+      for (const row of rows) {
+        if (row.add && row.incoming) {
+          const item = row.incoming;
+          const added = await this.newLine(
+            actor.tenantId,
+            {
+              revision: input.revision,
+              freeName: item.name,
+              unit: item.unit,
+              quantity: item.quantity,
+              overrideUnitPrice: partsTotal(item),
+              overrideVatRate: input.vat,
+            },
+            randomUUID(),
+          );
+          remember(added.id, item);
+          next.push(added);
+        }
+      }
+      const applied = rows.filter((r) => r.add || r.remove || r.price || r.quantity || r.acceptCode).length;
+      const pending = rows.filter(({ original, incoming, price, quantity, add, remove, acceptCode, keyChanged }) => {
+        if (!original) return !add;
+        if (!incoming) return !remove;
+        return (
+          (!price && (original.material !== incoming.material || original.labor !== incoming.labor)) ||
+          (!quantity && original.quantity !== incoming.quantity) ||
+          (!acceptCode && incoming.code !== undefined && original.code !== incoming.code) ||
+          keyChanged || original.name !== incoming.name || original.origin !== incoming.origin ||
+          (incoming.amount != null && !price && !quantity && Math.round(incoming.amount) !== original.amount)
+        );
+      }).length;
+      const review: NewQuoteReview | undefined =
+        input.source === 'FEEDBACK'
+          ? {
+              author: actor.displayName,
+              signal: pending ? 'HELP' : 'ACTIVE',
+              nextAt: null,
+              text: `Excel có ${rows.length} dòng khác biệt. Sales cập nhật ${applied} dòng. Còn ${pending} dòng cần xem xét.`,
+              feedback: {
+                file: requiredText(input.file, 255, 'tên tệp'),
+                sheet: requiredText(input.sheet, 80, 'tên trang tính'),
+                ...(input.templateName ? { templateName: requiredText(input.templateName, 100, 'tên mẫu Excel') } : {}),
+                ...(input.confirmAmounts === true ? { confirmedAmounts: true } : {}),
+                base: version.versionNo,
+                previousTotal: version.totals.totalAmount,
+                draftTotal: 0,
+                rows,
+              },
+            }
+          : undefined;
+      return { ...unchanged(quote), lines: next, priceParts: parts, review };
+    });
   }
 
   async compare(actor: CrmActor, id: string, from: unknown, to: unknown): Promise<QuoteComparison> {
@@ -1226,7 +1389,44 @@ export class QuoteService {
         : next.form.lineValues,
     );
     const write = await this.price(actor.tenantId, quote, { ...next, lines, form: { ...next.form, lineValues } });
-    await this.quotes.saveVersion(actor.tenantId, id, base, plan, write, actor.userId);
+    // Khi nhận phản hồi, không để chính sách giá thay đổi âm thầm những dòng Sales đã giữ.
+    if (next.review?.feedback) {
+      const previous = new Map(quote.version.lines.map(line => [line.id, line]));
+      const accepted = new Set(next.review.feedback.rows.filter(row => row.price).map(row => row.lineId));
+      const drift = write.lines.some((line, index) => {
+        const old = previous.get(next.lines[index].id);
+        return old && !accepted.has(old.id) && old.unitPrice !== line.unitPrice;
+      });
+      if (drift) {
+        throw new CrmConflictError('QUOTE_PRICE_CHANGED',
+          'Giá theo bảng giá hoặc chính sách đã thay đổi. Kiểm tra lại đơn giá trước khi tạo phiên bản mới.');
+      }
+    }
+    const split = next.priceParts ?? quote.version.priceParts;
+    const priceParts: Record<string, QuotePriceParts> = {};
+    if (split) {
+      const originalMaterials = new Map(quote.version.lines.map((line) => [line.id, line.materialId]));
+      for (const [index, line] of write.lines.entries()) {
+        const sourceId = next.lines[index].id;
+        if (originalMaterials.has(sourceId) && originalMaterials.get(sourceId) !== line.materialId) continue;
+        const parts = split[sourceId];
+        if (parts && partsTotal(parts) === line.unitPrice) priceParts[line.id] = parts;
+        else if (parts?.code) priceParts[line.id] = { ...parts, material: line.unitPrice, labor: null };
+      }
+    }
+    if (next.review?.feedback) next.review.feedback.draftTotal = write.totals.totalAmount;
+    await this.quotes.saveVersion(
+      actor.tenantId,
+      id,
+      base,
+      plan,
+      {
+        ...write,
+        ...(split ? { priceParts } : {}),
+        ...(next.review ? { review: next.review } : {}),
+      },
+      actor.userId,
+    );
     return this.get(actor, id);
   }
 
@@ -1492,6 +1692,10 @@ export class QuoteService {
     const detail = await this.quotes.getQuote(actor.tenantId, scope, id, versionNo);
     if (detail) return detail;
     if (mode === 'write') await this.assertNotBranchOnly(actor, id);
+    else {
+      const granted = await this.approverDetail(actor, id, versionNo);
+      if (granted) return granted;
+    }
     throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
   }
 
@@ -1514,7 +1718,7 @@ const COST_REASON_CODES: readonly string[] = ['MARGIN_BELOW_MIN', 'COST_UNKNOWN'
 const COST_REASON_HIDDEN = 'Chi tiết liên quan giá vốn, lợi nhuận không hiển thị với quyền của bạn.';
 
 /** Giữ mã lý do (để biết cần duyệt) nhưng bỏ chữ có số giá vốn, biên khi người xem không có quyền. */
-function maskCostReasons(reasons: readonly QuoteApprovalReason[], costVisible: boolean): QuoteApprovalReason[] {
+export function maskCostReasons(reasons: readonly QuoteApprovalReason[], costVisible: boolean): QuoteApprovalReason[] {
   if (costVisible) return [...reasons];
   return reasons.map((reason) => (COST_REASON_CODES.includes(reason.code) ? { code: reason.code, message: COST_REASON_HIDDEN } : reason));
 }

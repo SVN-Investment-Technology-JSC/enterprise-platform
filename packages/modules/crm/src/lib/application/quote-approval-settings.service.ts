@@ -71,7 +71,12 @@ export class QuoteApprovalSettingsService {
 
   async saveApprovalSettings(actor: CrmActor, request: unknown): Promise<QuoteApprovalSettings> {
     requireThresholdEditor(actor);
-    const settings = normalizeQuoteApprovalSettings(request);
+    let settings = normalizeQuoteApprovalSettings(request);
+    // Giao diện cũ không gửi lựa chọn dòng tự do: giữ giá trị đang lưu, không tự tắt.
+    if ((request as Partial<QuoteApprovalSettings> | null)?.requireApprovalForFreeLines == null) {
+      const current = await this.settings.approvalSettings(actor.tenantId);
+      settings = { ...settings, requireApprovalForFreeLines: current.requireApprovalForFreeLines };
+    }
     await this.settings.saveApprovalSettings(actor.tenantId, settings, actor.userId);
     return this.settings.approvalSettings(actor.tenantId);
   }

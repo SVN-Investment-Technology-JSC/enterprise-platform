@@ -70,7 +70,7 @@ export const PAYMENT_TERM_STATUS_LABELS: Readonly<Record<PaymentTermStatus, stri
 /** Số đợt thanh toán tối đa của một hợp đồng. */
 export const PAYMENT_TERMS_MAX = 24;
 /** Số dòng tối đa của một hợp đồng. */
-export const CONTRACT_LINES_MAX = 200;
+export const CONTRACT_LINES_MAX = 1000;
 /** Cảnh báo hợp đồng sắp hết hạn trước số ngày này nếu chưa cấu hình (CON-06). */
 export const DEFAULT_CONTRACT_EXPIRING_DAYS = 30;
 

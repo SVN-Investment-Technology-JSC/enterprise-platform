@@ -21,6 +21,7 @@ import {
   type ApprovalFlowStepNode,
   type ApprovalProgress,
   type ApprovalProgressState,
+  type ApprovalBinding,
 } from '@enterprise-platform/contracts-crm';
 import type { StepItem } from '../ui';
 
@@ -363,4 +364,31 @@ export function approvalWaitingText(progress: ApprovalProgress): string {
   const current = progress.steps.find((step) => step.state === 'current');
   if (!current) return progress.status === 'running' && !progress.steps.length ? 'Hồ sơ duyệt đang được tạo.' : '';
   return `Đang chờ ${current.assignee || 'người duyệt'} (${current.name})`;
+}
+
+/** Quy trình gắn sẵn từ trước (`approval_bindings`, không do luồng nào): báo giá vượt ngưỡng đi theo quy trình đó. */
+function attachedProcedureName(binding: ApprovalBinding): string | undefined {
+  if (binding.flowId || binding.mode !== 'PROCEDURE' || !binding.procedureDefinitionId) return undefined;
+  return binding.procedureDefinitionName ? `quy trình “${binding.procedureDefinitionName}”` : 'một quy trình';
+}
+
+/**
+ * Báo giá trình từ giờ duyệt theo gì, đúng thứ tự `QuoteService.submit` ở server: luồng Hoạt động thắng; không có thì
+ * ngưỡng duyệt. `binding` là dòng QUOTE của `GET /approval-bindings`; `undefined` là đang tải, `null` là không đọc được.
+ */
+export function quoteApprovalRouteText(binding: ApprovalBinding | null | undefined): string {
+  if (binding === undefined) return 'Đang kiểm tra cách duyệt báo giá…';
+  if (binding === null) return 'Chưa xác định được cách duyệt báo giá hiện tại.';
+  if (binding.flowId) return `Báo giá đang duyệt theo: quy trình “${binding.flowName}”`;
+  const attached = attachedProcedureName(binding);
+  if (attached) return `Báo giá đang duyệt theo: Ngưỡng duyệt; báo giá vượt ngưỡng đi theo ${attached} đã gắn từ trước`;
+  return 'Báo giá đang duyệt theo: Ngưỡng duyệt (không dùng quy trình)';
+}
+
+/** Thông báo sau khi tạm dừng luồng Báo giá, theo cách duyệt server trả về sau đó. */
+export function quotePausedText(binding: ApprovalBinding | null): string {
+  if (!binding || binding.flowId) return 'Đã tạm dừng luồng.';
+  const attached = attachedProcedureName(binding);
+  if (attached) return `Đã tạm dừng. Báo giá vượt ngưỡng trình từ giờ đi theo ${attached} đã gắn từ trước; hồ sơ đang duyệt vẫn chạy tiếp.`;
+  return 'Đã tạm dừng. Báo giá trình từ giờ duyệt theo Ngưỡng duyệt; hồ sơ đang duyệt vẫn chạy tiếp.';
 }

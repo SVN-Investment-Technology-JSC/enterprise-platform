@@ -14,5 +14,7 @@ export interface InitiatorActorResolver {
     tenantId: string,
     userId: string,
     displayName?: string,
+    /** `includeUnplaced`: nhận cả tài khoản đang hoạt động nhưng chưa xếp vào sơ đồ tổ chức. Mặc định không. */
+    options?: { readonly includeUnplaced?: boolean },
   ): Promise<ProcedureActor | null>;
 }

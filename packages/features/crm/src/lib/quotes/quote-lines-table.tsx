@@ -8,7 +8,7 @@
  * Thêm / Hiệu chỉnh / Chèn / Xoá; `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng; nút Sửa, Xoá ở cuối
  * dòng. Báo giá không còn Nháp: chỉ xem. Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm.
  */
-import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, quoteLineDeviceText, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
+import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, quoteLineDeviceText, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn, type QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { Columns3, Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useLayoutEffect,
@@ -106,10 +106,11 @@ function tableColumns(
   onCell?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>,
   busy = false,
   renderHandle?: (line: QuoteLine) => ReactNode,
+  priceParts?: QuoteVersion['priceParts'],
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
     ...(renderHandle ? [handleColumn<QuoteLine>(renderHandle)] : []),
-    // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
+    // Đủ chỗ cho số dòng 4 chữ số (báo giá dài tới 1.000 dòng).
     { title: '#', key: 'lineNo', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
     {
       title: 'Mặt hàng',
@@ -130,6 +131,9 @@ function tableColumns(
               </>
             )}
           </span>
+          {priceParts?.[row.id]?.code && priceParts[row.id].code !== row.materialCode && (
+            <span className={styles.lineDevice}>Mã báo giá {priceParts[row.id].code}</span>
+          )}
           {quoteLineDeviceText(row) ? <span className={styles.lineDevice}>{quoteLineDeviceText(row)}</span> : null}
         </span>
       ),
@@ -352,6 +356,8 @@ function rowOf(target: EventTarget | null, wrap: HTMLElement | null, ignoreContr
   return row;
 }
 
+const IMPORT_EMPTY_HINT = 'Chọn từ danh mục, gõ tay, hoặc nhập từ tệp Excel.';
+
 export function QuoteLinesTable({
   title,
   lines,
@@ -363,12 +369,15 @@ export function QuoteLinesTable({
   costHidden = false,
   discount,
   extra,
+  importSlot,
+  importAvailable = false,
   lineColumns = [],
   hiddenColumns = [],
   columnOrder = [],
   columnsPanel,
   taxByOrder = false,
   onCellChange,
+  priceParts,
   onManageColumns,
   onAddFree,
   onAdd,
@@ -382,6 +391,7 @@ export function QuoteLinesTable({
 }: {
   title: string;
   lines: readonly QuoteLine[];
+  priceParts?: QuoteVersion['priceParts'];
   /** Báo giá còn Nháp và người xem được sửa. */
   editable: boolean;
   busy?: boolean;
@@ -396,6 +406,10 @@ export function QuoteLinesTable({
   discount?: { readonly enabled: boolean; readonly hint?: string; readonly onOpen: () => void };
   /** Nút phụ ở đầu thẻ (ví dụ "Tính lại giá"). */
   extra?: ReactNode;
+  /** Chỗ đặt nút nhập từ tệp, ngay cạnh nút "Thêm dòng". */
+  importSlot?: ReactNode;
+  /** Đang nhập được từ tệp Excel: bảng trống gợi ý thêm cách này. */
+  importAvailable?: boolean;
   /** Cột thêm nhanh của báo giá (chỉ cột đang hiện được vẽ). */
   lineColumns?: readonly QuoteLineColumn[];
   /** Khoá cột có sẵn bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`). */
@@ -591,6 +605,7 @@ export function QuoteLinesTable({
           <Plus size={14} aria-hidden="true" /> Dòng tự do
         </button>
       ) : null}
+      {importSlot}
       {canAdd ? (
         <button
           type="button"
@@ -648,7 +663,7 @@ export function QuoteLinesTable({
             tableId={QUOTE_LINES_TABLE_ID}
             aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange, busy, canReorder ? renderHandle : undefined)}
+            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange, busy, canReorder ? renderHandle : undefined, priceParts)}
             rows={lines}
             clientSort
             sort={sort}
@@ -658,7 +673,7 @@ export function QuoteLinesTable({
             rowProps={canReorder ? (row) => reorder.rowProps(row.id) : undefined}
             rowClassName={canReorder ? (row) => reorder.rowClass(row.id) : undefined}
             noun="dòng"
-            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.' : undefined }}
+            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? (importAvailable ? IMPORT_EMPTY_HINT : 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.') : undefined }}
           />
           {canReorder ? <ReorderStatus reorder={reorder} /> : null}
         </div>

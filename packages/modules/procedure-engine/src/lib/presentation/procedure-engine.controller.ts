@@ -14,6 +14,8 @@ import type {
   EditProcedureCommentRequest,
   PostProcedureCommentRequest,
   ProcedureBulkActionRequest,
+  ProcedureDecisionOptionsRequest,
+  ProcedureDecisionRequest,
   ProcedureDefinitionBulkActions,
   ProcedureFinanceStepCanActRequest,
   ProcedureHistoryQuery,
@@ -443,6 +445,33 @@ export class ProcedureEngineController {
     return this.execute(() =>
       this.procedures.checkFinanceUnpostForService(tenantId, instanceId, stepInstanceId, Number(activation)),
     );
+  }
+
+  /**
+   * Phân hệ nguồn (Kinh doanh) hỏi người đang đăng nhập duyệt / từ chối được hồ sơ tại chỗ không. Service token; cố ý
+   * không đòi `module.access` của Quy trình; ở đây kiểm quyền theo phân công của hồ sơ.
+   */
+  @Post('internal/instances/:instanceId/decision-options')
+  @HttpCode(200)
+  internalDecisionOptions(
+    @Req() request: { headers: Record<string, unknown> },
+    @Param('instanceId') instanceId: string,
+    @Body() input: ProcedureDecisionOptionsRequest,
+  ) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() => this.procedures.getDecisionOptionsForService(tenantId, instanceId, input));
+  }
+
+  /** Phân hệ nguồn duyệt / từ chối thay mặt người đang đăng nhập; xử lý như `instances/:instanceId/actions`. */
+  @Post('internal/instances/:instanceId/decision')
+  @HttpCode(200)
+  internalDecision(
+    @Req() request: { headers: Record<string, unknown> },
+    @Param('instanceId') instanceId: string,
+    @Body() input: ProcedureDecisionRequest,
+  ) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() => this.procedures.applyDecisionForService(tenantId, instanceId, input));
   }
 
   /** HRM hỏi: trong các hồ sơ này, người dùng này đang xử lý được hồ sơ nào (tối đa 100 mã). */

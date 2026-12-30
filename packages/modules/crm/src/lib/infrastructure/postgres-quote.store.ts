@@ -28,6 +28,8 @@ import {
   type QuoteProcedureLink,
   type QuoteStatus,
   type QuoteSummary,
+  type NewQuoteReview,
+  type QuoteReviewEntry,
   type QuoteVersion,
   type QuoteVersionSummary,
   type QuoteOrderAmount,
@@ -182,6 +184,7 @@ function priceHistoryOf(row: PriceHistoryRow): PriceHistoryRecord {
 }
 
 interface HeadRow {
+  tracking?: QuoteSummary['tracking'];
   id: string;
   code: string;
   opportunity_id: string | null;
@@ -205,6 +208,7 @@ interface HeadRow {
 }
 
 interface VersionRow {
+  price_parts: QuoteVersion['priceParts'];
   id: string;
   version_no: number;
   status: QuoteStatus;
@@ -340,7 +344,53 @@ const QUOTE_SORT_COLUMNS: Record<QuoteSortKey, string> = {
   validUntil: 'q.valid_until',
   totalAmount: 'v.total_amount',
   updatedAt: 'q.updated_at',
+  tracking: 'q.updated_at',
 };
+
+// Chỉ màn theo dõi cần tham chiếu lần gửi gần nhất. Không cộng dồn các phiên bản.
+const TRACKING_COLUMNS = `,
+  jsonb_build_object(
+    'latest', CASE WHEN latest.id IS NOT NULL THEN jsonb_build_object(
+      'signal', latest.entry->>'signal', 'text', latest.entry->>'text', 'at', latest.created_at,
+      'version', latest.version_no, 'nextAt', latest.entry->>'nextAt') END,
+    'lastSent', CASE WHEN sent.version_no IS NOT NULL THEN jsonb_build_object(
+      'version', sent.version_no, 'total', sent.total_amount) END,
+    'feedbackCount', COALESCE(feedback.count, 0)
+  ) AS tracking`;
+const TRACKING_FROM = `
+  LEFT JOIN LATERAL (SELECT id, entry, created_at, version_no FROM crm_schema.quote_reviews
+    WHERE quote_id=q.id ORDER BY id DESC LIMIT 1) latest ON true
+  LEFT JOIN LATERAL (SELECT jsonb_array_length(entry->'feedback'->'rows') AS count
+    FROM crm_schema.quote_reviews WHERE quote_id=q.id AND version_no = q.current_version
+    AND entry ? 'feedback' ORDER BY id DESC LIMIT 1) feedback ON true
+  LEFT JOIN LATERAL (SELECT version_no, total_amount FROM crm_schema.quote_versions
+    WHERE quote_id=q.id AND sent_at IS NOT NULL ORDER BY version_no DESC LIMIT 1) sent ON true`;
+
+async function insertReview(client: CrmSqlClient, quoteId: string, version: number, review: NewQuoteReview, actorId: string) {
+  await client.query(`INSERT INTO crm_schema.quote_reviews (quote_id,version_no,actor_id,entry) VALUES ($1,$2,$3,$4::jsonb)`, [
+    quoteId,
+    version,
+    actorId,
+    JSON.stringify(review),
+  ]);
+}
+
+async function writeReviewData(
+  client: CrmSqlClient,
+  quoteId: string,
+  versionId: string,
+  version: number,
+  write: QuoteVersionWrite,
+  actorId: string,
+) {
+  if (write.priceParts) {
+    await client.query('UPDATE crm_schema.quote_versions SET price_parts=$2::jsonb WHERE id=$1', [
+      versionId,
+      JSON.stringify(write.priceParts),
+    ]);
+  }
+  if (write.review) await insertReview(client, quoteId, version, write.review, actorId);
+}
 
 const VERSION_COLUMNS = `
   v.id, v.version_no, v.status, v.revision, v.valid_until::text AS valid_until, v.price_date::text AS price_date,
@@ -353,7 +403,7 @@ const VERSION_COLUMNS = `
   v.quote_type_id, qt.name AS quote_type_name, v.discount_mode, v.tax_mode, v.order_discount_percent,
   v.order_discount_amount, v.order_tax_percent, v.order_tax_amount, v.order_discount_total, v.order_tax_total,
   v.fees_amount, v.custom_fields, v.promotions, v.layout_snapshot, v.organization_id, so.name AS organization_name,
-  v.seller`;
+  v.price_parts, v.seller`;
 
 /**
  * Logo tổ chức in lên báo giá (D3-27): đã gửi thì bản chụp lúc gửi (chuỗi rỗng là lúc gửi không có logo), chưa gửi thì
@@ -370,6 +420,13 @@ export class PostgresQuoteStore implements QuoteStore {
     const where = new SqlConditions();
     // Người được gán một giai đoạn của dự án thấy báo giá của dự án đó (ASG-02), chỉ để đọc.
     where.opportunityScope(scope, 'q.owner_user_id', 'q.opportunity_id', 'q.id');
+    if (filter.tracking) {
+      where.add("q.status IN ('DRAFT','PENDING','REJECTED','APPROVED','SENT')");
+      if (filter.tracking === 'feedback') where.add('feedback.count > 0');
+      if (filter.tracking === 'help') where.add("latest.entry->>'signal' = 'HELP'");
+      if (filter.tracking === 'likely') where.add("latest.entry->>'signal' = 'LIKELY'");
+      if (filter.tracking === 'overdue') where.add("(latest.entry->>'nextAt')::timestamptz < now()");
+    }
     if (filter.status) where.add(`q.status = ${where.param(filter.status)}`);
     if (filter.customerId) where.add(`q.customer_id = ${where.param(filter.customerId)}::uuid`);
     if (filter.opportunityId) where.add(`q.opportunity_id = ${where.param(filter.opportunityId)}::uuid`);
@@ -391,12 +448,12 @@ export class PostgresQuoteStore implements QuoteStore {
       pool,
       where,
       {
-        columns: `${HEAD_COLUMNS}`,
-        from: `${HEAD_FROM}`,
+        columns: filter.tracking ? HEAD_COLUMNS + TRACKING_COLUMNS : HEAD_COLUMNS,
+        from: filter.tracking ? HEAD_FROM + TRACKING_FROM : HEAD_FROM,
         orderBy: 'q.updated_at DESC, q.id DESC',
         atColumn: 'q.updated_at',
         idColumn: 'q.id',
-        sortColumns: QUOTE_SORT_COLUMNS,
+        sortColumns: filter.tracking ? { ...QUOTE_SORT_COLUMNS, tracking: 'latest.created_at' } : QUOTE_SORT_COLUMNS,
       },
       filter,
       toSummary,
@@ -555,6 +612,29 @@ export class PostgresQuoteStore implements QuoteStore {
     return { head: quoteHead, version };
   }
 
+  async reviews(tenantId: string, quoteId: string): Promise<QuoteReviewEntry[]> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ id: string; version_no: number; created_at: Date; entry: NewQuoteReview }>(
+      `SELECT id, version_no, created_at, entry FROM crm_schema.quote_reviews
+       WHERE quote_id = $1 ORDER BY id DESC LIMIT 50`,
+      [quoteId],
+    );
+    return result.rows.map((row) => ({
+      ...row.entry,
+      id: String(row.id),
+      version: row.version_no,
+      at: row.created_at.toISOString(),
+    }));
+  }
+
+  addReview(tenantId: string, quoteId: string, base: QuoteVersionRef, review: NewQuoteReview, actorId: string): Promise<void> {
+    return this.database.transaction(tenantId, async (client) => {
+      await lockVersion(client, quoteId, base);
+      await insertReview(client, quoteId, base.versionNo, review, actorId);
+      await client.query('UPDATE crm_schema.quotes SET updated_at = now() WHERE id = $1', [quoteId]);
+    });
+  }
+
   createQuote(tenantId: string, record: NewQuoteRecord, actorId: string): Promise<string> {
     return this.database.transaction(tenantId, (client) => insertQuote(client, record, actorId));
   }
@@ -579,6 +659,7 @@ export class PostgresQuoteStore implements QuoteStore {
         await insertLines(client, base.versionId, write.lines, actorId);
         await client.query(`DELETE FROM crm_schema.quote_fees WHERE version_id = $1`, [base.versionId]);
         await insertFees(client, base.versionId, write.form, actorId);
+        await writeReviewData(client, quoteId, base.versionId, base.versionNo, write, actorId);
         const renamed = await updateQuoteHead(client, quoteId, write, actorId);
         if (renamed) {
           await writeAuditLog(client, {
@@ -611,6 +692,7 @@ export class PostgresQuoteStore implements QuoteStore {
       );
       await insertLines(client, versionId, write.lines, actorId);
       await insertFees(client, versionId, write.form, actorId);
+      await writeReviewData(client, quoteId, versionId, nextNo, write, actorId);
       // Khuyến mãi đã chọn (P2I-11) đi theo sang phiên bản mới.
       await client.query(
         `UPDATE crm_schema.quote_versions SET promotions = (SELECT promotions FROM crm_schema.quote_versions WHERE id = $2) WHERE id = $1`,
@@ -1737,6 +1819,7 @@ async function readVersion(
 
 function toSummary(row: HeadRow): QuoteSummary {
   return {
+    ...(row.tracking ? { tracking: row.tracking } : {}),
     id: row.id,
     code: row.code,
     opportunityId: row.opportunity_id,
@@ -1798,6 +1881,7 @@ function toVersion(row: VersionRow, lines: QuoteLine[], fees: readonly { feeType
     id: row.id,
     versionNo: row.version_no,
     status: row.status,
+    ...(row.price_parts ? { priceParts: row.price_parts } : {}),
     revision: row.revision,
     validUntil: toDateOnly(row.valid_until),
     priceDate: toDateOnly(row.price_date),

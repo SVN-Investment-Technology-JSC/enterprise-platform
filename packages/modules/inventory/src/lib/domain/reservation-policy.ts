@@ -11,7 +11,7 @@ import { InvalidReservationError } from './inventory.error.js';
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const MAX_RESERVATION_LINES = 500;
+export const MAX_RESERVATION_LINES = 1000;
 const MAX_KEY_LENGTH = 200;
 const MAX_TYPE_LENGTH = 50;
 

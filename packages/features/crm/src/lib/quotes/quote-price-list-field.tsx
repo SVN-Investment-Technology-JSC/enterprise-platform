@@ -31,7 +31,7 @@ export function QuotePriceListField({
   const hint = loaded && !priceListOptions(lists, date, current).length ? NO_PRICE_LISTS_TEXT : value ? undefined : PICK_PRICE_LIST_FIRST;
   return (
     <Field label="Bảng giá" required error={error} hint={hint}>
-      <PriceListSelect lists={lists} date={date} value={value} current={current} disabled={disabled} onChange={onChange} />
+      <PriceListSelect lists={lists} date={date} value={value} current={current} disabled={disabled} height={38} onChange={onChange} />
     </Field>
   );
 }

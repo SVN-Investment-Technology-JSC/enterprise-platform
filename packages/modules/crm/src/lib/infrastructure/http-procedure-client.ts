@@ -1,5 +1,12 @@
 import type { ProcedureDefinitionOption } from '@enterprise-platform/contracts-crm';
+import type {
+  ProcedureDecisionOptions,
+  ProcedureDecisionOptionsRequest,
+  ProcedureDecisionRequest,
+  ProcedureDecisionResult,
+} from '@enterprise-platform/contracts-procedure-engine';
 import type { ManagedDefinitionRequest, ProcedureStepOverview } from '../application/approval-flow.port.js';
+import type { ProcedureDecisionClient } from '../application/procedure-approval.port.js';
 import type {
   ForwardedSession,
   ProcedureActionableReader,
@@ -7,7 +14,7 @@ import type {
   ProcedureStepAssignee,
   StartProcedureInstance,
 } from '../application/quote-store.port.js';
-import { CrmConflictError, CrmError, CrmForbiddenError } from '../domain/crm.error.js';
+import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import type { CrmSourceSummary } from '../domain/procedure-source-summary.js';
 
 /** Số hồ sơ tối đa mỗi lần hỏi Quy trình (đối soát, hồ sơ người dùng xử lý được). */
@@ -56,7 +63,7 @@ async function errorMessage(response: Response, fallback: string): Promise<strin
  * dùng `x-service-token`, `x-tenant-id`; danh sách quy trình để chọn dùng phiên
  * của chính người cấu hình. Không đọc `procedure_schema`.
  */
-export class HttpProcedureClient implements ProcedureClient, ProcedureActionableReader {
+export class HttpProcedureClient implements ProcedureClient, ProcedureActionableReader, ProcedureDecisionClient {
   constructor(
     private readonly baseUrl: string = process.env['PROCEDURE_API_URL'] ?? 'http://localhost:3334/api/procedure',
     private readonly token: () => string | undefined = () => process.env['INTERNAL_SERVICE_TOKEN'],
@@ -219,6 +226,39 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
     if (!response.ok) throw procedureUnavailable(await errorMessage(response, `Quy trình trả mã ${response.status}.`));
     const body = (await response.json().catch(() => null)) as { instanceIds?: unknown } | null;
     return Array.isArray(body?.instanceIds) ? body.instanceIds.filter((id): id is string => typeof id === 'string') : [];
+  }
+
+  /** Người này duyệt / từ chối được gì ở hồ sơ (`POST /v1/internal/instances/:id/decision-options`). */
+  async decisionOptions(tenantId: string, instanceId: string, request: ProcedureDecisionOptionsRequest): Promise<ProcedureDecisionOptions> {
+    const body = await this.decisionCall<ProcedureDecisionOptions>(tenantId, instanceId, 'decision-options', request);
+    if (typeof body?.canApprove !== 'boolean' || typeof body.canReject !== 'boolean') {
+      throw procedureUnavailable('Quy trình trả dữ liệu duyệt không hợp lệ.');
+    }
+    return body;
+  }
+
+  /** Duyệt / từ chối thay mặt người đang đăng nhập (`POST /v1/internal/instances/:id/decision`). */
+  async decide(tenantId: string, instanceId: string, request: ProcedureDecisionRequest): Promise<ProcedureDecisionResult> {
+    const body = await this.decisionCall<ProcedureDecisionResult>(tenantId, instanceId, 'decision', request);
+    if (typeof body?.status !== 'string') throw procedureUnavailable('Quy trình trả dữ liệu duyệt không hợp lệ.');
+    return body;
+  }
+
+  /** Lỗi nghiệp vụ của Quy trình (400, 403, 404, 409) giữ nguyên mã và câu để người dùng thấy lý do thật. */
+  private async decisionCall<T>(tenantId: string, instanceId: string, route: string, request: object): Promise<T | null> {
+    const response = await this.call(this.url(`/v1/internal/instances/${encodeURIComponent(instanceId)}/${route}`), {
+      method: 'POST',
+      headers: { ...this.serviceHeaders(tenantId), 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify(request),
+    });
+    if (response.ok) return (await response.json().catch(() => null)) as T | null;
+    const message = await errorMessage(response, `Quy trình trả mã ${response.status}.`);
+    if (response.status === 400 || response.status === 422) throw new CrmValidationError(PROCEDURE_REJECTED, message);
+    if (response.status === 403) throw new CrmForbiddenError(message);
+    if (response.status === 404) throw new CrmNotFoundError(message);
+    if (response.status === 409) throw new CrmConflictError('PROCEDURE_CONFLICT', message);
+    throw procedureUnavailable(message);
   }
 
   async publishedDefinition(tenantId: string, definitionId: string): Promise<ProcedureDefinitionOption> {

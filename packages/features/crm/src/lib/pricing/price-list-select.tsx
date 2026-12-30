@@ -71,6 +71,7 @@ export function PriceListSelect({
   value,
   current,
   disabled,
+  height,
   onChange,
 }: {
   lists: readonly PriceListSummary[];
@@ -79,12 +80,14 @@ export function PriceListSelect({
   value: string;
   current?: ChosenPriceList | null;
   disabled?: boolean;
+  height?: number;
   onChange: (value: string) => void;
 }) {
   const options = priceListOptions(lists, date, current);
   return (
     <SearchableSelect
       options={options}
+      height={height}
       value={value}
       required
       disabled={disabled}

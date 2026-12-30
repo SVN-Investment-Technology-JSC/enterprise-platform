@@ -1,4 +1,4 @@
-import { pageCountOf, pageItems } from './pagination.model';
+import { pageCountOf, pageItems, linePageSize } from './pagination.model';
 
 describe('thanh số trang', () => {
   it('ít trang thì hiện hết', () => {
@@ -22,5 +22,13 @@ describe('thanh số trang', () => {
     expect(pageCountOf(0, 20)).toBe(1);
     expect(pageCountOf(405, 20)).toBe(21);
     expect(pageCountOf(40, 20)).toBe(2);
+  });
+});
+
+describe('linePageSize', () => {
+  it('chỉ chia trang bảng dòng hàng khi quá 100 dòng', () => {
+    expect(linePageSize(100)).toBeUndefined();
+    expect(linePageSize(101)).toBe(100);
+    expect(linePageSize(1000)).toBe(100);
   });
 });

@@ -26,6 +26,8 @@ import { insertQuote, QUOTE_AUDIT_ENTITY, type PostgresQuoteStore } from './post
 
 const SYSTEM = 'testinghub';
 const PROCESS_BATCH = 20;
+/** Số dịch vụ tối đa Kho nhận trong một lời gọi tạo. */
+const CREATE_SERVICES_BATCH = 200;
 /** Phiếu chưa ghi được (thiếu mã ở Kho...) thử lại sau chừng này, hoặc ngay khi phiếu đổi. */
 const RETRY_AFTER = '1 hour';
 const ALL_SCOPE = { kind: 'all' } as const;
@@ -250,7 +252,11 @@ export class TestinghubInbound {
     const missing = codes.filter((code) => !known.has(code));
     if (!missing.length) return known;
     try {
-      await this.deps.createServices(tenantId, inboundServices(detail, missing));
+      // Kho giữ nguyên mã đã có, nên lô sau lỗi thì lượt sau gọi lại từ đầu vẫn an toàn.
+      const services = inboundServices(detail, missing);
+      for (let start = 0; start < services.length; start += CREATE_SERVICES_BATCH) {
+        await this.deps.createServices(tenantId, services.slice(start, start + CREATE_SERVICES_BATCH));
+      }
     } catch (error) {
       if (error instanceof CrmError && error.code === 'INVENTORY_REJECTED') {
         throw new InboundProblem(`Kho ERP không tạo được dịch vụ ${missing.join(', ')}: ${error.message}`);

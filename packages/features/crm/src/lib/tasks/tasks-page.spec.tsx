@@ -5,7 +5,6 @@ import type { CrmTask } from '@enterprise-platform/contracts-crm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { fixtureTask, fixtureTaskList } from './tasks.fixtures';
 import { ReasonsCell, TasksPage, focusedTask } from './tasks-page';
-import { AwaitingApprovalBlock } from './awaiting-approval-block';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
@@ -14,6 +13,7 @@ jest.mock('antd', () => ({ Table: jest.requireActual('./table.fixtures').Fixture
 jest.mock('@enterprise-platform/shared-ui', () => ({
   formatDateTime: (value: string) => (value ? `lúc ${value}` : ''),
   SearchableSelect: () => null,
+  toast: { success: jest.fn(), error: jest.fn() },
 }));
 
 const mockGetMyTasks = jest.fn();
@@ -23,9 +23,13 @@ const mockBusinessPlanAction = jest.fn();
 const mockDecideOrderCredit = jest.fn();
 const mockAdjustmentAction = jest.fn();
 const mockTenderPlanAction = jest.fn();
+const mockDecisionOptions = jest.fn();
+const mockDecideProcedure = jest.fn();
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
   getMyTasks: (...args: unknown[]) => mockGetMyTasks(...args),
+  getProcedureDecisionOptions: (...args: unknown[]) => mockDecisionOptions(...args),
+  decideProcedure: (...args: unknown[]) => mockDecideProcedure(...args),
   quoteAction: (...args: unknown[]) => mockQuoteAction(...args),
   getQuote: (...args: unknown[]) => mockGetQuote(...args),
   businessPlanAction: (...args: unknown[]) => mockBusinessPlanAction(...args),
@@ -236,6 +240,30 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     expect(within(region).queryByRole('textbox')).toBeNull();
   });
 
+  it('qua Quy trình mà Quy trình cho phép: duyệt báo giá ngay tại đây, vẫn giữ liên kết', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [fixtureTask()] }));
+    mockDecisionOptions.mockResolvedValueOnce({ canApprove: true, canReject: true, stepId: 'step-1', roleStage: 'A', blocker: null });
+    mockDecideProcedure.mockResolvedValueOnce({ status: 'completed', currentStepId: null, currentRoleStage: null });
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    const approve = await within(region).findByRole('button', { name: /Duyệt báo giá/ });
+    expect(within(region).getByRole('link', { name: /Duyệt trên Quy trình/ })).toBeTruthy();
+    fireEvent.click(approve);
+    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(2));
+    expect(mockDecideProcedure).toHaveBeenCalledWith('inst-1', expect.objectContaining({ action: 'approve', expectedStepId: 'step-1' }));
+  });
+
+  it('Quy trình báo hồ sơ đã đổi (409): tải lại danh sách, việc đã xong thì biến mất', async () => {
+    mockGetMyTasks.mockResolvedValueOnce(fixtureTaskList({ awaitingMe: [fixtureTask()] })).mockResolvedValue(fixtureTaskList());
+    mockDecisionOptions.mockResolvedValue({ canApprove: true, canReject: true, stepId: 'step-1', roleStage: 'A', blocker: null });
+    mockDecideProcedure.mockRejectedValueOnce({ statusCode: 409, message: 'Hồ sơ đã chuyển bước.' });
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    fireEvent.click(await within(region).findByRole('button', { name: /Duyệt báo giá/ }));
+    expect(await screen.findByText('Không có việc nào đang chờ bạn duyệt.')).toBeTruthy();
+    expect(mockGetMyTasks).toHaveBeenCalledTimes(2);
+  });
+
   it('nút Mở: báo giá kèm quay về, đơn bán, sổ công nợ của khách, cơ hội', async () => {
     mockGetMyTasks.mockResolvedValue(
       fixtureTaskList({ awaitingMe: [directQuote({ kind: 'BUSINESS_PLAN_APPROVAL', approval: { ...DIRECT, subject: 'BUSINESS_PLAN' } }), credit(), adjustment(), tender()] }),
@@ -381,37 +409,6 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     mockGetMyTasks.mockRejectedValue({ statusCode: 500 });
     render(<TasksPage onOpenQuote={jest.fn()} />);
     expect((await screen.findByRole('alert')).textContent).toContain('Không tải được việc cần xử lý.');
-  });
-});
-
-describe('Khối Cần tôi duyệt ở danh sách báo giá (TC-TSK-16)', () => {
-  it('có việc: hiện số (chỉ báo giá, PAKD), mở rộng thì liệt kê, bấm mở đúng nơi và quay về danh sách báo giá', async () => {
-    mockGetMyTasks.mockResolvedValue(
-      fixtureTaskList({ awaitingMe: [fixtureTask(), fixtureTask({ quoteId: 'q2', quoteCode: 'BG2600002', approval: DIRECT }), credit()] }),
-    );
-    const openQuote = jest.fn();
-    const openProcedure = jest.fn();
-    render(<AwaitingApprovalBlock onOpenQuote={openQuote} onOpenProcedure={openProcedure} />);
-    expect(await screen.findByText('Cần tôi duyệt (2)')).toBeTruthy();
-    expect(screen.queryByText(/BG2600001/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Mở rộng' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Duyệt trên Quy trình' }));
-    expect(openProcedure).toHaveBeenCalledWith(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#quotes')}#workspace/inst-1`);
-    fireEvent.click(screen.getByRole('button', { name: 'BG2600002 - Báo giá bơm (v2)' }));
-    expect(openQuote).toHaveBeenCalledWith('q2');
-  });
-
-  it('không có việc của báo giá hoặc lỗi tải: ẩn khối', async () => {
-    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ mine: [fixtureTask({ approval: null, kind: 'QUOTE_REJECTED' })], awaitingMe: [credit()] }));
-    const { container, unmount } = render(<AwaitingApprovalBlock onOpenQuote={jest.fn()} />);
-    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalled());
-    expect(container.textContent).toBe('');
-    unmount();
-
-    mockGetMyTasks.mockRejectedValue({ statusCode: 404 });
-    const second = render(<AwaitingApprovalBlock onOpenQuote={jest.fn()} />);
-    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(2));
-    expect(second.container.textContent).toBe('');
   });
 });
 

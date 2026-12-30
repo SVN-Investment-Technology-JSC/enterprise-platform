@@ -80,6 +80,9 @@ import {
 } from './infrastructure/postgres-settings.store.js';
 import { HttpInventoryCatalogReader } from './infrastructure/http-inventory-catalog-reader.js';
 import { HttpProcedureClient } from './infrastructure/http-procedure-client.js';
+import { ProcedureApprovalService } from './application/procedure-approval.service.js';
+import { PostgresQuoteProcedureApprovals } from './infrastructure/postgres-procedure-approvals.js';
+import { ProcedureApprovalsController } from './presentation/procedure-approvals.controller.js';
 import { PostgresQuoteSettingsStore } from './infrastructure/postgres-quote-settings.store.js';
 import { PostgresQuoteStore } from './infrastructure/postgres-quote.store.js';
 import { PostgresApprovalLinks } from './infrastructure/quote-procedure-links.js';
@@ -272,6 +275,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     DiscountPoliciesController,
     PricingController,
     QuotesController,
+    ProcedureApprovalsController,
     QuoteFormController,
     SalesOrganizationsController,
     QuoteRelationController,
@@ -515,13 +519,30 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     {
       provide: ApprovalProgressService,
       useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService) =>
-        new ApprovalProgressService(quotes, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
+        new ApprovalProgressService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
       inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService],
+    },
+    // Duyệt tại chỗ báo giá đang chạy ở Quy trình.
+    {
+      provide: ProcedureApprovalService,
+      useFactory: (database: CrmDatabase, quotes: QuoteStore, scopes: CrmDataScopeService, procedures: HttpProcedureClient, tasks: CrmTaskService) => {
+        const logger = new Logger(ProcedureApprovalService.name);
+        return new ProcedureApprovalService(
+          new PostgresQuoteProcedureApprovals(database),
+          quotes,
+          scopes,
+          procedures,
+          (message) => logger.warn(message),
+          tasks,
+        );
+      },
+      inject: [CrmDatabase, CRM_QUOTE_STORE, CrmDataScopeService, CRM_PROCEDURE_CLIENT, CrmTaskService],
     },
     {
       provide: ApprovalWaitingService,
       useFactory: (quotes: QuoteService, contracts: ContractService, orders: SalesOrderService, procedures: ProcedureActionableReader, reportingLines: ReportingLineReader) =>
-        new ApprovalWaitingService(quotes, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
+        // Người đến lượt duyệt ngoài phạm vi vẫn đọc được khối "đang chờ ai" của đúng báo giá đó.
+        new ApprovalWaitingService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
       inject: [QuoteService, ContractService, SalesOrderService, CRM_PROCEDURE_CLIENT, REPORTING_LINE_READER],
     },
     {
@@ -540,6 +561,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         form: QuoteFormStore,
         organizations: SalesOrganizationStore,
         tasks: CrmTaskService,
+        opportunityPlanner: OpportunityService,
       ) =>
         new QuoteService(
           quotes,
@@ -556,6 +578,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
           form,
           organizations,
           tasks,
+          opportunityPlanner,
         ),
       inject: [
         CRM_QUOTE_STORE,
@@ -571,6 +594,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         CRM_QUOTE_FORM_STORE,
         CRM_SALES_ORGANIZATION_STORE,
         CrmTaskService,
+        OpportunityService,
       ],
     },
     // Việc cần xử lý (phase 3, mục 17.4): chờ tôi duyệt, việc của tôi; hỏi Quy trình hồ sơ người xem xử lý được.

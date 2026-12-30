@@ -1,5 +1,7 @@
 'use client';
 
+import { QuoteReviewTools } from './quote-review-tools';
+
 import {
   QUOTE_STATUS_LABELS,
   type CustomerDetail,
@@ -93,8 +95,7 @@ import {
   organizationIdOf,
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
-import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
-import { useQuoteApprovalWaiting, waitingNames } from '../approval-flows/approval-waiting';
+import { useQuoteApprovalWaiting } from '../approval-flows/approval-waiting';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -114,11 +115,15 @@ export { TAX_BY_ORDER_HINT } from './quote-line-dialogs';
 /** Người chỉ có quyền xem mở báo giá: nói rõ vì sao không có ô nhập và nút thao tác. */
 export const QUOTE_READ_ONLY_NOTE = 'Bạn chỉ có quyền xem báo giá này. Cần quyền lập báo giá để sửa.';
 
+/** Người ngoài phạm vi mở được vì đang đến lượt duyệt. */
+export const QUOTE_APPROVER_NOTE = 'Bạn xem được báo giá này vì đang đến lượt bạn duyệt. Xử lý xong thì báo giá không còn hiển thị với bạn.';
+export const QUOTE_APPROVER_LEFT_TEXT = 'Báo giá không còn chờ bạn duyệt, đã quay về danh sách.';
+
 /** Thông báo khi thao tác xong. */
 const ACTION_DONE: Readonly<Record<QuoteAction, string>> = {
   recalculate: 'Đã tính lại theo bảng giá, chính sách và giá vốn hiện tại.',
   revise: 'Đã tạo phiên bản mới ở Nháp.',
-  submit: 'Đã gửi duyệt.',
+  submit: 'Đã trình duyệt, đang chờ duyệt.',
   approve: 'Đã duyệt báo giá.',
   reject: 'Đã từ chối duyệt báo giá.',
   send: 'Đã đánh dấu gửi khách.',
@@ -126,6 +131,11 @@ const ACTION_DONE: Readonly<Record<QuoteAction, string>> = {
   decline: 'Đã ghi nhận khách từ chối.',
   reopen: 'Đã hoàn tác, báo giá trở lại Gửi khách.',
 };
+
+/** Trình duyệt xong thì báo theo trạng thái máy chủ trả về: được duyệt ngay hay còn chờ người duyệt. */
+function submitDoneMessage(next: QuoteDetail): string {
+  return next.version.status === 'APPROVED' ? 'Báo giá được duyệt ngay, có thể gửi khách.' : ACTION_DONE.submit;
+}
 
 /** Màn lập mới vừa tạo báo giá bằng nút thêm dòng: mở chọn mặt hàng ngay khi màn báo giá tải xong (plan 9.5 bước 3). */
 let pickerAfterOpen: { quoteId: string; search: string } | undefined;
@@ -149,7 +159,7 @@ export type QuoteSectionTab = 'plan' | 'promotions' | 'documents' | 'related' | 
  *
  * Bố cục: đầu trang (mã, trạng thái, phiên bản, khách, người phụ trách, hiệu lực, tổng tiền, nút thao tác), thanh tiến
  * độ, khối duyệt (báo giá, PAKD đang chờ duyệt hoặc vừa bị từ chối), rồi khung 2 cột `QuoteWorkspace` (plan 9.4): trái nhập liệu (tổ chức, thông tin chung, dòng hàng, các tab PAKD, khuyến
- * mãi, tài liệu, liên quan, lịch sử), phải xem trước theo mẫu cùng thanh Huỷ / Lưu / Trình duyệt / Báo giá.
+ * mãi, tài liệu, liên quan, lịch sử), phải xem trước theo mẫu cùng thanh Huỷ / Lưu / Trình duyệt / Đã gửi khách.
  */
 export function QuoteEditor({
   quoteId,
@@ -224,6 +234,9 @@ export function QuoteEditor({
   /** Bảng giá vừa chọn đang chờ xác nhận (báo giá đã có dòng thì giá tính lại). */
   const [pendingPriceList, setPendingPriceList] = useState<string | null>(null);
   const [priceListError, setPriceListError] = useState<string>();
+  /** Nút "Nhập Excel" do `QuoteReviewTools` dựng nhưng đặt cạnh nút "Thêm dòng" của khối dòng hàng. */
+  const [importSlot, setImportSlot] = useState<HTMLSpanElement | null>(null);
+  const [importReady, setImportReady] = useState(false);
 
   const load = useCallback(
     (versionNo?: number) =>
@@ -239,6 +252,26 @@ export function QuoteEditor({
   useEffect(() => {
     void load(viewing);
   }, [load, viewing]);
+
+  /**
+   * Tải lại sau khi duyệt hoặc khi hồ sơ đã đổi. Người chỉ xem được vì đang đến lượt duyệt mà máy chủ trả 404 là đã hết
+   * lượt: quay về danh sách thay vì giữ màn cũ hay báo không tìm thấy. Vừa tự ghi quyết định (`decided`) thì đã có
+   * thông báo kết quả, không báo thêm câu nữa đè lên.
+   */
+  function reloadAfterDecision(decided = false): void {
+    if (!detail?.approverOnly) {
+      void load(viewing);
+      return;
+    }
+    getQuote(quoteId, viewing).then(setDetail, (cause) => {
+      if ((cause as { statusCode?: number } | null)?.statusCode !== 404) {
+        toast.error(errorMessage(cause, 'Không tải được báo giá.'));
+        return;
+      }
+      if (!decided) toast.success(QUOTE_APPROVER_LEFT_TEXT);
+      (onBackToTasks ?? onBack)();
+    });
+  }
 
   // Đổi phiên bản đang xem thì bỏ phần đang sửa (phiên bản cũ chỉ đọc).
   useEffect(() => {
@@ -321,13 +354,13 @@ export function QuoteEditor({
   }, [detail, previewGeneral, previewSeller, chosenOrganization, templates, types, fields, customer, people]);
 
   /** Chạy một thao tác trả về báo giá mới; sau khi sửa luôn về phiên bản hiện tại. */
-  async function run(work: () => Promise<QuoteDetail>, success?: string): Promise<boolean> {
+  async function run(work: () => Promise<QuoteDetail>, success?: string | ((next: QuoteDetail) => string)): Promise<boolean> {
     setBusy(true);
     try {
       const next = await work();
       setViewing(undefined);
       setDetail(next);
-      if (success) toast.success(success);
+      if (success) toast.success(typeof success === 'function' ? success(next) : success);
       return true;
     } catch (cause) {
       toast.error(quoteFormErrorMessage(cause, 'Không thực hiện được thao tác.'));
@@ -531,7 +564,10 @@ export function QuoteEditor({
     const current = await saveGeneral();
     if (!current) return;
     const target = current.version;
-    await run(() => quoteAction(current.id, target.versionNo, action, { revision: target.revision }), ACTION_DONE[action]);
+    await run(
+      () => quoteAction(current.id, target.versionNo, action, { revision: target.revision }),
+      action === 'submit' ? submitDoneMessage : ACTION_DONE[action],
+    );
   }
 
   const canConvert = !!detail && detail.status === 'ACCEPTED' && (capabilities.isTenantAdmin || capabilities.canWriteOrder) && !!onOpenOrder;
@@ -663,7 +699,7 @@ export function QuoteEditor({
         status={
           <>
             <StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>
-            {detail.readOnly ? <ReadOnlyPill /> : null}
+            {detail.approverOnly ? <StatusPill tone="neutral">Chỉ xem để duyệt</StatusPill> : detail.readOnly ? <ReadOnlyPill /> : null}
             <TestinghubPill link={detail.external} />
           </>
         }
@@ -694,15 +730,23 @@ export function QuoteEditor({
         meta={
           <>
             <MetaItem icon={<Building2 size={14} />} title="Khách hàng">
-              <button type="button" className={styles.linkButton} onClick={() => onOpenCustomer(detail.customerId)}>
-                {detail.customerName}
-              </button>
+              {detail.approverOnly ? (
+                detail.customerName
+              ) : (
+                <button type="button" className={styles.linkButton} onClick={() => onOpenCustomer(detail.customerId)}>
+                  {detail.customerName}
+                </button>
+              )}
             </MetaItem>
             {detail.opportunityId ? (
               <MetaItem icon={<FolderKanban size={14} />} title="Dự án bán hàng">
-                <button type="button" className={styles.linkButton} onClick={() => onOpenOpportunity(detail.opportunityId as string)}>
-                  {detail.opportunityName}
-                </button>
+                {detail.approverOnly ? (
+                  detail.opportunityName
+                ) : (
+                  <button type="button" className={styles.linkButton} onClick={() => onOpenOpportunity(detail.opportunityId as string)}>
+                    {detail.opportunityName}
+                  </button>
+                )}
               </MetaItem>
             ) : null}
             <MetaItem title="Người phụ trách">
@@ -719,13 +763,12 @@ export function QuoteEditor({
         actions={headerActions}
       />
       <QuoteProgress detail={detail} waiting={waiting} />
-      <QuoteApprovalFlowProgress detail={detail} assignee={waitingNames(waiting, people)?.short} />
       <QuoteApprovalPanels
         detail={detail}
         waiting={waiting}
         canDecideQuote={actions.includes('approve')}
         onDecideQuote={decideQuote}
-        onReload={() => void load(viewing)}
+        onReload={reloadAfterDecision}
         onOpenBusinessPlan={openBusinessPlan}
       />
       {deleting ? (
@@ -778,7 +821,7 @@ export function QuoteEditor({
     <Card title="Thông tin chung" aria-label="Thông tin báo giá">
       {canWrite ? null : (
         <p className={local.readOnlyNote} role="note">
-          <Eye size={15} aria-hidden="true" /> {QUOTE_READ_ONLY_NOTE}
+          <Eye size={15} aria-hidden="true" /> {detail.approverOnly ? QUOTE_APPROVER_NOTE : QUOTE_READ_ONLY_NOTE}
         </p>
       )}
       {!isCurrent ? (
@@ -872,7 +915,8 @@ export function QuoteEditor({
           { id: 'promotions', label: 'Khuyến mãi', count: version.promotions?.length || undefined },
           // Tài liệu chưa mở theo phạm vi xem theo nhánh: báo giá chỉ xem thì ẩn.
           { id: 'documents', label: 'Tài liệu', hidden: detail.readOnly === true },
-          { id: 'related', label: 'Liên quan' },
+          // Người theo dõi, đối tượng và dự án liên quan là bản ghi khác: người chỉ xem để duyệt không thấy.
+          { id: 'related', label: 'Liên quan', hidden: detail.approverOnly === true },
           { id: 'history', label: 'Lịch sử', count: detail.history.length || undefined },
         ]}
       />
@@ -925,6 +969,11 @@ export function QuoteEditor({
 
   const left = (
     <>
+      {isCurrent && !detail.readOnly && detail.external?.origin !== 'EXTERNAL' ? (
+        <QuoteReviewTools key={detail.id} detail={detail} busy={busy} dirty={dirty} editable={editable}
+          sent={version.status==='SENT' && actions.includes('revise')} run={run}
+          importSlot={importSlot} onImportReady={setImportReady} />
+      ) : null}
       <ApprovalCheckCallout detail={detail} />
       <TestinghubErrorCallout link={detail.external} />
       {conversion}
@@ -944,6 +993,7 @@ export function QuoteEditor({
       <QuoteLinesTable
         title={`Dòng hàng · phiên bản ${version.versionNo}`}
         lines={lineOrder ? linesInOrder(version.lines, lineOrder) : version.lines}
+        priceParts={version.priceParts}
         costHidden={Boolean(version.costHidden)}
         editable={editable}
         busy={busy}
@@ -989,6 +1039,8 @@ export function QuoteEditor({
             />
           ) : undefined
         }
+        importSlot={<span ref={setImportSlot} style={{ display: 'contents' }} />}
+        importAvailable={importReady}
         onAddFree={editable ? addFreeLine : undefined}
         onAdd={(search) => setPicking({ search })}
         onInsert={(line) => setPicking({ search: '', beforeLineNo: line.lineNo })}

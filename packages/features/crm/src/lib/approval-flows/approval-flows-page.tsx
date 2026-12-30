@@ -4,6 +4,7 @@ import {
   APPROVAL_FLOW_KINDS,
   APPROVAL_FLOW_KIND_LABELS,
   APPROVAL_FLOW_STATUS_LABELS,
+  type ApprovalBinding,
   type ApprovalFlowKind,
   type ApprovalFlowSummary,
 } from '@enterprise-platform/contracts-crm';
@@ -25,8 +26,8 @@ import styles from '../sales.module.scss';
 import { ActiveSwitch, SettingsHeader } from '../settings/settings-kit';
 import { filterBySearch } from '../settings/settings.model';
 import { actionsColumn, AvatarStack, Card, ChipGroup, DataTable, FilterBar, IconAction, PrimaryCell, SearchInput, TextCell, type DataColumn } from '../ui';
-import { defaultFlowName } from './approval-flow.model';
-import { ApprovalFlowDesigner } from './approval-flow-designer';
+import { defaultFlowName, quoteApprovalRouteText } from './approval-flow.model';
+import { ApprovalFlowDesigner, loadQuoteBinding, pausedFlowMessage } from './approval-flow-designer';
 import { ApprovalThresholdsPanel } from '../settings/approval-settings';
 import { ArrowLeft } from 'lucide-react';
 import { PageHeader, Callout } from '../ui';
@@ -51,9 +52,12 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
   const [status, setStatus] = useState<StatusFilter>('all');
   const [busyId, setBusyId] = useState<string>();
   const [creating, setCreating] = useState<'new' | 'policy' | null>(null);
+  const [quoteBinding, setQuoteBinding] = useState<ApprovalBinding | null>();
 
   const reload = useCallback(() => {
     setLoading(true);
+    setQuoteBinding(undefined);
+    void loadQuoteBinding().then(setQuoteBinding);
     listApprovalFlows()
       .then((rows) => {
         setItems(rows);
@@ -74,7 +78,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
       setBusyId(row.id);
       try {
         await setApprovalFlowStatus(row.id, row.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
-        toast.success(row.status === 'ACTIVE' ? 'Đã tạm dừng luồng.' : 'Đã kích hoạt: các luồng khác của cùng đối tượng được tạm dừng.');
+        toast.success(row.status === 'ACTIVE' ? await pausedFlowMessage(row.kind) : 'Đã kích hoạt: các luồng khác của cùng đối tượng được tạm dừng.');
         reload();
       } catch (cause) {
         toast.error(errorMessage(cause, 'Không đổi được trạng thái luồng.'));
@@ -177,7 +181,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
     [busyId, canActivate, canDelete, canWrite, clone, nameOf, onOpenFlow, remove, toggle],
   );
 
-  // Ngưỡng duyệt báo giá khi công ty chưa có luồng Báo giá nào (đã có luồng thì ở thẻ "Ngưỡng" của luồng).
+  // Trang Ngưỡng duyệt: nơi duy nhất sửa ngưỡng, mở bằng nút ở dòng trạng thái đầu danh sách.
   if (flowId === 'thresholds') {
     return (
       <>
@@ -214,26 +218,17 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
   return (
     <>
       <SettingsHeader tab="approval-flows" count={loading && !items.length ? undefined : items.length} actions={actions} />
-      {!loading && !error && !items.some((row) => row.kind === 'QUOTE') ? (
-        <Callout
-          tone="info"
-          title="Báo giá chưa có quy trình duyệt"
-          actions={
-            <>
-              {canWrite ? (
-                <button type="button" className={styles.buttonGhost} onClick={() => setCreating('policy')}>
-                  Tạo quy trình duyệt
-                </button>
-              ) : null}
-              <a className={styles.buttonGhost} href="#settings/approval-flows/thresholds">
-                Ngưỡng duyệt
-              </a>
-            </>
-          }
-        >
-          Báo giá vượt ngưỡng duyệt theo cách mặc định. Hợp đồng, đơn bán chưa có quy trình thì không cần duyệt.
-        </Callout>
-      ) : null}
+      <Callout
+        tone="info"
+        role="status"
+        actions={
+          <a className={styles.buttonGhost} href="#settings/approval-flows/thresholds">
+            Ngưỡng duyệt
+          </a>
+        }
+      >
+        {quoteApprovalRouteText(quoteBinding)}
+      </Callout>
       <Card flush aria-label="Danh sách quy trình duyệt">
         <FilterBar
           active={filtered}
@@ -307,7 +302,7 @@ function CreateFlowDialog({ mode, onClose, onCreated }: { mode: 'new' | 'policy'
         mode === 'policy'
           ? await createApprovalFlowFromPolicy(kind)
           : await createApprovalFlow({ kind, name: name.trim() || defaultFlowName(kind), spec: { nodes: [] } });
-      toast.success(mode === 'policy' ? 'Đã tạo luồng mẫu (Tạm dừng). Hãy chọn người duyệt rồi kích hoạt.' : 'Đã tạo quy trình (Tạm dừng).');
+      toast.success(mode === 'policy' ? 'Đã tạo quy trình mẫu (Tạm dừng). Chọn người thay thế khi không có quản lý, Lưu rồi Kích hoạt.' : 'Đã tạo quy trình (Tạm dừng).');
       onCreated(created.id);
     } catch (cause) {
       setError(errorMessage(cause, 'Không tạo được quy trình.'));

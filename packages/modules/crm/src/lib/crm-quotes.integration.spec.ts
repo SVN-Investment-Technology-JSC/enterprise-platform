@@ -33,6 +33,7 @@ import {
   PostgresDiscountPolicyStore,
   PostgresPricingStore,
 } from './infrastructure/postgres-pricing.store.js';
+import { CrmDatabase } from './infrastructure/crm.database.js';
 import { PostgresQuoteFormStore } from './infrastructure/postgres-quote-form.store.js';
 import { PostgresQuoteSettingsStore } from './infrastructure/postgres-quote-settings.store.js';
 import { PostgresQuoteStore } from './infrastructure/postgres-quote.store.js';
@@ -156,6 +157,8 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
       scopes,
       links,
       { snapshot: async () => ORGANIZATION },
+      undefined, undefined, undefined, undefined, undefined,
+      opportunities,
     );
 
     priceListId = await seedPriceList(handle.pool, {
@@ -192,6 +195,244 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
       overrideDiscountPercent: discount ?? null,
     });
   }
+
+  it('tạo nhanh dự án và báo giá cùng lúc, giữ kế hoạch giai đoạn và cho phép dùng lại dự án', async () => {
+    const created = await quotes.create(nv1, { customerId, newOpportunityName: '  Vườn   Đông  ', priceListId });
+    expect(created).toMatchObject({ opportunityName: 'Vườn Đông', customerId, ownerUserId: NV1 });
+    const opportunityId = created.opportunityId as string;
+    const project = await opportunities.get(nv1, opportunityId);
+    expect(project).toMatchObject({ ownerUserId: NV1, customerId, stageInfo: { semantic: 'OPEN' } });
+    expect(project.history).toHaveLength(1);
+    const stages = await handle.pool.query('SELECT status FROM crm_schema.opportunity_stage_plan WHERE opportunity_id = $1', [opportunityId]);
+    expect(stages.rows).toContainEqual({ status: 'ACTIVE' });
+    for (const stage of ['CONTACTED', 'DISCOVERY', 'QUOTING']) await opportunities.changeStage(nv1, opportunityId, { stage });
+    expect((await quotes.list(nv1, { opportunityId })).items.map((item) => item.id)).toEqual([created.id]);
+    const second = await quotes.create(nv1, { opportunityId });
+    expect(second.opportunityId).toBe(opportunityId);
+    expect(second.id).not.toBe(created.id);
+    await expect(quotes.create(nv1, { customerId, newOpportunityName: 'vuon DONG' })).rejects.toMatchObject({
+      statusCode: 409, code: 'OPPORTUNITY_NAME_EXISTS',
+    });
+    const other = await new CustomerService(new PostgresCustomerStore(handle.database),
+      new CrmDataScopeService({ snapshot: async () => ORGANIZATION })).create(nv1, { name: 'Chủ đầu tư khác' });
+    const sameName = await quotes.create(nv1, { customerId: other.id, newOpportunityName: 'Vườn Đông' });
+    expect(sameName.opportunityId).not.toBe(opportunityId);
+  });
+
+  it('chặn trùng ngay cả khi hai người cùng lưu, kể cả khi một người dùng màn dự án', async () => {
+    for (const normal of [false, true]) {
+      const name = normal ? 'Tòa Bắc' : 'Tòa Nam';
+      const request = { customerId, newOpportunityName: name };
+      const results = await Promise.allSettled([
+        quotes.create(nv1, request),
+        normal ? opportunities.create(admin, { customerId, name }) : quotes.create(admin, request),
+      ]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results).toContainEqual(expect.objectContaining({
+        status: 'rejected', reason: expect.objectContaining({ code: 'OPPORTUNITY_NAME_EXISTS' }),
+      }));
+      const projects = await handle.pool.query('SELECT id FROM crm_schema.opportunities WHERE customer_id = $1 AND name = $2', [customerId, name]);
+      expect(projects.rows).toHaveLength(1);
+      if (!normal) expect((await quotes.list(admin, { opportunityId: projects.rows[0].id })).items).toHaveLength(1);
+    }
+  });
+
+  it('lỗi khi ghi báo giá không để lại dự án, không tự bỏ qua quyền ghi hay tên rỗng', async () => {
+    const standalone = await quotes.create(nv1, { customerId });
+    expect(standalone.opportunityId).toBeNull();
+    const newOpportunityName = 'Tòa Tây';
+    const input = { customerId, newOpportunityName };
+    await expect(quotes.create(nv1, { ...input, code: standalone.code })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(quotes.create({ ...nv1, canWriteOpportunity: false }, input)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(quotes.create({ ...nv1, canWriteQuote: false }, input)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(quotes.create(nv1, { ...input, opportunityId: randomUUID() })).rejects.toMatchObject({ code: 'OPPORTUNITY_CONFLICT' });
+    await expect(quotes.create(nv1, { ...input, newOpportunityName: '   ' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(quotes.create(nv1, { newOpportunityName })).rejects.toMatchObject({ code: 'CUSTOMER_REQUIRED' });
+    const rows = await handle.pool.query('SELECT id FROM crm_schema.opportunities WHERE customer_id = $1 AND name = $2', [customerId, newOpportunityName]);
+    expect(rows.rows).toHaveLength(0);
+  });
+
+  it('chỉ người quản trị CRM cấu hình mẫu Excel, chặn ghi đè và ẩn mẫu đã tắt với Sales', async () => {
+    const forms = new QuoteFormService(new PostgresQuoteFormStore(handle.database));
+    const template = {
+      id: 'company', name: 'Báo giá vật tư', active: true, isDefault: true, headerRow: 1, firstRow: 2,
+      columns: { name: 0, quantity: 1, material: 2, unit: 3 },
+      headers: [['Tên', 'SL', 'Đơn giá', 'ĐVT']], widths: [32, 10, 20, 8], merges: [], heading: '', footer: '',
+    };
+    const disabled = { ...template, id: 'old', name: 'Mẫu cũ', active: false, isDefault: false };
+    const input = { version: 0, templates: [template, disabled] };
+    expect(await forms.excelSettings(admin)).toEqual({ version: 0, templates: [] });
+    await expect(forms.saveExcelSettings(nv1, input)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(forms.saveExcelSettings(admin, { ...input, templates: [template, template] })).rejects.toThrow('trùng');
+    const saved = await forms.saveExcelSettings(admin, input);
+    expect(saved.version).toBe(1);
+    expect(await forms.excelSettings(admin)).toEqual(saved);
+    expect((await forms.excelSettings(nv1)).templates).toEqual([template]);
+    await expect(forms.saveExcelSettings(admin, input)).rejects.toMatchObject({ statusCode: 409 });
+    expect((await forms.saveExcelSettings(admin, saved)).version).toBe(2);
+    await expect(forms.saveExcelSettings(admin, saved)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('ERP-430 đọc và lưu mẫu theo tenant đăng nhập, kể cả khi hai công ty dùng cùng mã mẫu', async () => {
+    const other = await createCrmTestDatabase();
+    const otherId = randomUUID();
+    const pools = new Map<string, CrmTestDatabaseHandle['pool']>([[tenantId, handle.pool], [otherId, other.pool]]);
+    class TenantDatabase extends CrmDatabase {
+      override async pool(id: string) {
+        const pool = pools.get(id);
+        if (!pool) throw new Error('Không có tenant thử nghiệm.');
+        return pool;
+      }
+    }
+    try {
+      const database = new TenantDatabase(undefined as never, undefined as never);
+      const forms = new QuoteFormService(new PostgresQuoteFormStore(database));
+      const otherAdmin = { ...admin, tenantId: otherId };
+      const template = {
+        id: 'standard', name: 'Báo giá', active: true, isDefault: true, headerRow: 1, firstRow: 2,
+        columns: { name: 0, quantity: 1, material: 2, unit: 3 },
+        headers: [['Tên', 'SL', 'Đơn giá', 'ĐVT']], widths: [32, 10, 20, 8], merges: [], heading: '', footer: '',
+      };
+      const here = await forms.excelSettings(admin);
+      expect(await forms.excelSettings(otherAdmin)).toEqual({ version: 0, templates: [] });
+      await forms.saveExcelSettings(admin, { version: here.version, templates: [template] });
+      const swapped = {
+        ...template, headers: [['Tên', 'Đơn giá', 'SL', 'ĐVT']],
+        columns: { ...template.columns, material: 1, quantity: 2 },
+      };
+      await forms.saveExcelSettings(otherAdmin, { version: 0, templates: [swapped] });
+      expect((await forms.excelSettings(nv1)).templates).toEqual([template]);
+      expect((await forms.excelSettings({ ...nv1, tenantId: otherId })).templates).toEqual([swapped]);
+    } finally {
+      await other.drop();
+    }
+  });
+
+  it('ERP-430 xác nhận chênh thành tiền và nhận mã khách mà vẫn liên kết đúng vật tư Kho', async () => {
+    const draft = await draftQuote();
+    const approved = await quotes.submit(nv1, draft.id, 1, { revision: draft.version.revision });
+    const sent = await quotes.send(nv1, draft.id, 1, { revision: approved.version.revision });
+    const line = sent.version.lines[0];
+    const changes = {
+      source: 'FEEDBACK' as const, revision: sent.version.revision, file: 'gop-y.xlsx', sheet: 'VL',
+      templateName: 'Mẫu riêng',
+      rows: [{
+        lineId: line.id, quantity: false, price: false, add: false, remove: false, acceptCode: true,
+        incoming: {
+          code: 'KH-007', name: line.materialName, unit: line.unit, quantity: line.quantity, origin: '',
+          material: line.unitPrice, labor: null, amount: line.lineAmount - 100,
+        },
+      }],
+    };
+    await expect(quotes.changes(nv1, draft.id, 1, changes)).rejects.toThrow('thành tiền');
+    const result = await quotes.changes(nv1, draft.id, 1, { ...changes, confirmAmounts: true });
+    const updated = result.version.lines[0];
+    expect(updated).toMatchObject({ materialId: CAP, materialCode: line.materialCode, lineAmount: line.lineAmount });
+    expect(result.version.priceParts?.[updated.id]?.code).toBe('KH-007');
+    expect((await quotes.get(nv1, draft.id, 1)).version.priceParts?.[line.id]?.code).toBeUndefined();
+    expect((await quotes.reviews(tn, draft.id))[0].feedback).toMatchObject({
+      confirmedAmounts: true, templateName: 'Mẫu riêng',
+      rows: [{ acceptCode: true, original: { code: line.materialCode }, incoming: { amount: line.lineAmount - 100 } }],
+    });
+  });
+
+  it('Sales đối chiếu Excel, quản lý theo dõi phiên bản và hỗ trợ đúng phạm vi', async () => {
+    const draft = await draftQuote();
+    const note = { signal: 'HELP' as const, text: 'Khách cần điều chỉnh giá', nextAt: null, revision: draft.version.revision };
+    await quotes.addReview(nv1, draft.id, 1, note);
+    await expect(quotes.addReview(nv1, draft.id, 1, { ...note, signal: 'ADVICE' })).rejects.toMatchObject({ statusCode: 403 });
+    expect((await quotes.list(tn, { tracking: 'help', page: 1 })).items.some((q) => q.id === draft.id)).toBe(true);
+    await quotes.addReview(tn, draft.id, 1, { ...note, signal: 'ADVICE', reduction: 5 });
+    expect((await quotes.reviews(nv1, draft.id))[0]).toMatchObject({ signal: 'ADVICE', reduction: 5 });
+    const approved = await quotes.submit(nv1, draft.id, 1, { revision: draft.version.revision });
+    const sent = await quotes.send(nv1, draft.id, 1, { revision: approved.version.revision });
+    const line = sent.version.lines[0];
+    const changes = {
+      source: 'FEEDBACK' as const,
+      revision: sent.version.revision,
+      file: 'phan-hoi.xlsx',
+      sheet: 'Lần 1',
+      rows: [
+        {
+          lineId: line.id,
+          incoming: { name: line.materialName, unit: line.unit, quantity: 15, origin: '', material: 900000, labor: null },
+          quantity: true,
+          price: false,
+          add: false,
+          remove: false,
+        },
+      ],
+    };
+    const result = await quotes.changes(nv1, draft.id, 1, changes);
+    expect(result.version.versionNo).toBe(2);
+    expect(result.version.lines[0]).toMatchObject({ quantity: 15, unitPrice: line.unitPrice });
+    expect((await quotes.get(nv1, draft.id, 1)).version.lines[0].quantity).toBe(10);
+    await expect(quotes.changes(nv1, draft.id, 1, changes)).rejects.toThrow();
+    const tracked = (await quotes.list(tn, { tracking: 'feedback', page: 1 })).items.find((q) => q.id === draft.id);
+    expect(tracked?.tracking).toMatchObject({
+      feedbackCount: 1,
+      lastSent: { version: 1, total: sent.version.totals.totalAmount },
+    });
+    const log = await quotes.reviews(tn, draft.id);
+    expect(log[0].feedback?.rows[0].original?.quantity).toBe(10);
+    expect(log[0].signal).toBe('HELP');
+    const stranger = actor(randomUUID(), { canApproveQuote: true });
+    await expect(quotes.reviews(stranger, draft.id)).rejects.toMatchObject({ statusCode: 404 });
+    expect((await quotes.list(stranger, { tracking: 'feedback', page: 1 })).items.some((q) => q.id === draft.id)).toBe(false);
+    expect(log[0].feedback?.draftTotal).toBe(result.version.totals.totalAmount);
+  });
+
+  it('nhập tách giá, sửa hàng loạt và giữ thành phần giá trên bản nháp', async () => {
+    const first = await quotes.create(nv1, { customerId, priceListId });
+    const row = { name: 'Cáp M70', unit: 'm', origin: 'Việt Nam', quantity: 100, material: 235000, labor: 25000 };
+    const imported = await quotes.changes(nv1, first.id, 1, {
+      revision: first.version.revision,
+      source: 'INITIAL',
+      vat: 8,
+      rows: [{ lineId: null, incoming: row, add: true, quantity: false, price: false, remove: false }],
+    });
+    const line = imported.version.lines[0];
+    expect(line.unitPrice).toBe(260000);
+    expect(imported.version.priceParts?.[line.id].labor).toBe(25000);
+    const next = await quotes.changes(nv1, first.id, 1, {
+      revision: imported.version.revision,
+      source: 'EDIT',
+      rows: [
+        {
+          lineId: line.id,
+          incoming: { ...row, material: 223250, labor: 23750 },
+          price: true,
+          quantity: false,
+          add: false,
+          remove: false,
+        },
+      ],
+    });
+    expect(next.version.lines[0].unitPrice).toBe(247000);
+    expect(next.version.priceParts?.[line.id].material).toBe(223250);
+  });
+
+  it('nhập 1.000 dòng trong một lần lưu, tính đúng thành tiền và không ghi dở khi có lỗi', async () => {
+    const first = await quotes.create(nv1, { customerId, priceListId });
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      lineId: null,
+      incoming: { name: `Vật tư ${i + 1}`, unit: 'm', origin: '', quantity: 2, material: 2000, labor: 500 },
+      add: true,
+      quantity: false,
+      price: false,
+      remove: false,
+    }));
+    const request = { source: 'INITIAL' as const, revision: first.version.revision, vat: 8, rows };
+    const last = rows[999].incoming;
+    last.quantity = 0;
+    await expect(quotes.changes(nv1, first.id, 1, request)).rejects.toMatchObject({ statusCode: 400 });
+    expect((await quotes.get(nv1, first.id)).version.lines).toHaveLength(0);
+    last.quantity = 2;
+    const imported = await quotes.changes(nv1, first.id, 1, request);
+    expect(imported.version.lines).toHaveLength(1000);
+    expect(imported.version.totals.netAmount).toBe(5000000);
+    expect(imported.version.revision).toBe(first.version.revision + 1);
+  }, 30000);
 
   const linksOf = async (quoteId: string) =>
     (
@@ -507,7 +748,7 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
     });
     await expect(
       settings.saveApprovalSettings(admin, { roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8 }),
-    ).resolves.toEqual({ roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8 });
+    ).resolves.toEqual({ roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8, requireApprovalForFreeLines: false });
   });
 
   it('TC-INT-03 (T3-19): Quy trình thu hồi phiên đã duyệt: báo giá chưa chuyển hợp đồng về Từ chối duyệt, nhận lặp bỏ qua', async () => {

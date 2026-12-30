@@ -152,6 +152,7 @@ export function QuotePromotionsPanel({
             <EmptyState compact title="Chưa chọn khuyến mãi nào" icon={<Gift size={20} />} />
           )}
           <SearchableSelect
+            height={38}
             options={options}
             value={picker}
             placeholder="Thêm khuyến mãi của dự án"

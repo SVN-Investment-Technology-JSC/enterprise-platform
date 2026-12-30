@@ -27,3 +27,11 @@ export function pageItems(current: number, pageCount: number, around = 2): PageI
 export function pageCountOf(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
 }
+
+/** Số dòng mỗi trang của bảng dòng hàng (đơn, hợp đồng, đợt giao) khi chứng từ dài. */
+export const LINE_PAGE_SIZE = 100;
+
+/** `clientPageSize` cho bảng dòng hàng: chỉ chia trang khi quá một trang, bảng ngắn giữ nguyên. */
+export function linePageSize(lineCount: number): number | undefined {
+  return lineCount > LINE_PAGE_SIZE ? LINE_PAGE_SIZE : undefined;
+}

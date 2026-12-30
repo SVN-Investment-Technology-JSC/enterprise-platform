@@ -1,6 +1,7 @@
 import {
   CRM_OPPORTUNITY_STAGE_ASSIGNED,
   CRM_OPPORTUNITY_STAGE_CHANGED,
+  opportunityNameKey,
   type CrmOpportunityStageAssignedPayload,
   type CrmPage,
   type MyStageTask,
@@ -17,6 +18,7 @@ import {
   type OpportunitySortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
+import type { NewQuoteRecord } from '../application/quote-store.port.js';
 import type {
   OpportunityByCustomerFilter,
   OpportunityFilter,
@@ -32,7 +34,7 @@ import { buildOpportunityStageChangedPayload } from '../domain/opportunity-event
 import type { PlannedStage } from '../domain/stage-plan.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import { writeCrmOutbox } from './crm-outbox.js';
-import { declineQuotesForLostOpportunity, ensureDraftQuoteForOpportunity } from './postgres-quote.store.js';
+import { declineQuotesForLostOpportunity, ensureDraftQuoteForOpportunity, insertQuote } from './postgres-quote.store.js';
 import type { CrmDatabase } from './crm.database.js';
 import { SqlConditions, cursorAt, nameSearchCondition, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
@@ -361,12 +363,21 @@ export class PostgresOpportunityStore implements OpportunityStore {
     actorId: string,
     placement: OpportunityPlacement,
   ): Promise<string> {
+    return this.database.transaction(tenantId, (client) =>
+      insertPlannedOpportunity(client, tenantId, customerId, record, actorId, placement),
+    );
+  }
+
+  createOpportunityWithQuote(
+    tenantId: string,
+    record: OpportunityRecord,
+    placement: OpportunityPlacement,
+    quote: NewQuoteRecord,
+    actorId: string,
+  ): Promise<string> {
     return this.database.transaction(tenantId, async (client) => {
-      const id = await insertOpportunity(client, customerId, record, actorId, null, placement);
-      if (placement.plan) {
-        await insertStagePlan(client, tenantId, id, record, placement.plan, placement.stageNames ?? {}, actorId);
-      }
-      return id;
+      const opportunityId = await insertPlannedOpportunity(client, tenantId, quote.customerId, record, actorId, placement);
+      return insertQuote(client, { ...quote, opportunityId }, actorId);
     });
   }
 
@@ -873,6 +884,33 @@ function toPlanItem(row: PlanRow): OpportunityStagePlanItem {
     skippedBy: row.skipped_by,
     skippedAt: toIso(row.skipped_at),
   };
+}
+
+/** Cả hai màn tạo dự án cùng khoá khách trước khi đọc tên, kể cả lúc khách chưa có dự án nào. */
+async function insertPlannedOpportunity(
+  client: CrmSqlClient,
+  tenantId: string,
+  customerId: string,
+  record: OpportunityRecord,
+  actorId: string,
+  placement: OpportunityPlacement,
+): Promise<string> {
+  const customer = await client.query('SELECT id FROM crm_schema.customers WHERE id = $1 FOR NO KEY UPDATE', [customerId]);
+  if (!customer.rows.length) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+  // Đọc bằng câu lệnh riêng sau khi có khoá để thấy giao dịch vừa hoàn tất. Không trả dữ liệu ngoài phạm vi.
+  const names = await client.query<{ name: string }>('SELECT name FROM crm_schema.opportunities WHERE customer_id = $1', [customerId]);
+  const key = opportunityNameKey(record.name);
+  if (names.rows.some((row) => opportunityNameKey(row.name) === key)) {
+    throw new CrmConflictError(
+      'OPPORTUNITY_NAME_EXISTS',
+      'Khách hàng đã có dự án trùng tên. Hãy chọn dự án đang mở hoặc liên hệ quản lý để kiểm tra.',
+    );
+  }
+  const id = await insertOpportunity(client, customerId, record, actorId, null, placement);
+  if (placement.plan) {
+    await insertStagePlan(client, tenantId, id, record, placement.plan, placement.stageNames ?? {}, actorId);
+  }
+  return id;
 }
 
 /**

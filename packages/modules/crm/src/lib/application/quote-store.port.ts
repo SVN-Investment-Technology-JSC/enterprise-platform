@@ -1,4 +1,7 @@
 import type {
+  NewQuoteReview,
+  QuoteReviewEntry,
+  QuoteListQuery,
   ApprovalBinding,
   ApprovalKind,
   CrmPage,
@@ -58,6 +61,7 @@ export interface PriceHistoryQuery {
 export type PriceHistoryRecord = Required<QuotePriceHistoryItem>;
 
 export interface QuoteFilter {
+  readonly tracking?: QuoteListQuery['tracking'];
   readonly q?: string;
   readonly status?: QuoteStatus;
   readonly customerId?: string;
@@ -177,6 +181,8 @@ export interface QuoteFormWrite extends QuoteFormInput {
 }
 
 export interface QuoteVersionWrite {
+  readonly priceParts?: QuoteVersion['priceParts'];
+  readonly review?: NewQuoteReview;
   /** Đổi mã báo giá (chỉ khi sửa tại chỗ ở Nháp); rỗng là giữ. */
   readonly code?: string | null;
   readonly form: QuoteFormWrite;
@@ -235,6 +241,8 @@ export interface QuoteDeletion {
 }
 
 export interface QuoteStore {
+  reviews(tenantId: string, quoteId: string): Promise<QuoteReviewEntry[]>;
+  addReview(tenantId: string, quoteId: string, base: QuoteVersionRef, review: NewQuoteReview, actorId: string): Promise<void>;
   listQuotes(tenantId: string, scope: CrmDataScope, filter: QuoteFilter): Promise<CrmPage<QuoteSummary>>;
   /**
    * Bước 1 của xoá báo giá: khoá báo giá, kiểm còn xoá được (một phiên bản, Nháp hoặc Chờ duyệt, chưa chuyển đơn), tạm

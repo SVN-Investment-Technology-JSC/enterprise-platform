@@ -50,8 +50,11 @@ const backup = person('du-phong');
 const outsider = person('nguoi-la');
 const people = new Map([requester, manager, backup, outsider].map((item) => [item.userId, item]));
 
+/** Người chỉ có trong `otherMembers` (chưa xếp sơ đồ): resolver chỉ trả khi được hỏi `includeUnplaced`. */
+const unplacedIds = new Set<string>();
 const actors: InitiatorActorResolver = {
-  resolve: async (_tenant, userId) => people.get(userId) ?? null,
+  resolve: async (_tenant, userId, _name, options) =>
+    unplacedIds.has(userId) && !options?.includeUnplaced ? null : (people.get(userId) ?? null),
 };
 const managers: DirectManagerResolver = {
   chain: async () => ({
@@ -122,6 +125,16 @@ describe('getActionableInstanceIdsForService - hồ sơ người này đang xử
     expect(await application.getActionableInstanceIdsForService(TENANT, backup.userId, ids)).toEqual([]);
     expect(await application.getActionableInstanceIdsForService(TENANT, outsider.userId, ids)).toEqual([]);
     expect(await application.getActionableInstanceIdsForService(TENANT, requester.userId, ids)).toEqual([]);
+  });
+
+  it('người duyệt chưa xếp vào sơ đồ tổ chức vẫn thấy hồ sơ giao cho mình', async () => {
+    const { application, instanceId } = await startLeave();
+    unplacedIds.add(manager.userId);
+    try {
+      expect(await application.getActionableInstanceIdsForService(TENANT, manager.userId, [instanceId])).toEqual([instanceId]);
+    } finally {
+      unplacedIds.delete(manager.userId);
+    }
   });
 
   it('chỉ trả những mã được hỏi, bỏ mã lạ và người dùng không xác định được trong sơ đồ tổ chức', async () => {

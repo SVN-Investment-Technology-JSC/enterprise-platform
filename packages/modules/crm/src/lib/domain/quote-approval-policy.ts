@@ -19,7 +19,8 @@ import { CrmValidationError } from './crm.error.js';
  *   trò người gửi;
  * - biên lợi nhuận dưới mức tối thiểu;
  * - có dòng ghi đè giá hoặc chiết khấu;
- * - có dòng hàng tồn kho chưa có giá vốn ước tính (không tính được biên thật).
+ * - có dòng hàng tồn kho chưa có giá vốn ước tính (không tính được biên thật);
+ * - có dòng tự do, khi cấu hình bật `requireApprovalForFreeLines`.
  *
  * Đúng bằng hạn mức thì không cần duyệt (TC-PRC-24, TC-PRC-26). So sánh trên số
  * nguyên đã nhân theo số chữ số thập phân của cột để tránh sai số nhị phân.
@@ -106,6 +107,13 @@ export function evaluateQuoteApproval(input: ApprovalPolicyInput): QuoteApproval
       message: `Chiết khấu bình quân cả báo giá vượt hạn mức vai trò ${tierLabel} (${percentText(input.totalDiscountPercent)} > ${percentText(limit)}).`,
     });
   }
+  const freeLines = input.settings.requireApprovalForFreeLines ? input.lines.filter((line) => isQuoteFreeMaterialId(line.materialId)) : [];
+  if (freeLines.length) {
+    reasons.push({
+      code: 'FREE_LINE',
+      message: `Báo giá có dòng tự do (dòng ${freeLines.map((line) => line.lineNo).join(', ')}) nên phải duyệt.`,
+    });
+  }
   // Dòng tự do không có giá vốn nên không vào biên; báo giá chỉ toàn dòng tự do thì không có biên để so với mức tối thiểu.
   if (input.lines.some((line) => !isQuoteFreeMaterialId(line.materialId))) {
     if (input.marginPercent === null) {
@@ -125,7 +133,11 @@ export function evaluateQuoteApproval(input: ApprovalPolicyInput): QuoteApproval
 
 /** Kiểm và chuẩn hoá cấu hình ngưỡng duyệt người quản trị nhập. */
 export function normalizeQuoteApprovalSettings(value: unknown): QuoteApprovalSettings {
-  const source = (value ?? {}) as { roleLimits?: Record<string, unknown>; minMarginPercent?: unknown };
+  const source = (value ?? {}) as { roleLimits?: Record<string, unknown>; minMarginPercent?: unknown; requireApprovalForFreeLines?: unknown };
+  const freeLines = source.requireApprovalForFreeLines ?? false;
+  if (typeof freeLines !== 'boolean') {
+    throw new CrmValidationError('INVALID_VALUE', 'Lựa chọn duyệt báo giá có dòng tự do không hợp lệ.');
+  }
   const limit = (raw: unknown, label: string): number | null => {
     if (raw === null || raw === undefined || raw === '') return null;
     return percent(raw, `Hạn mức chiết khấu của ${label}`);
@@ -138,6 +150,7 @@ export function normalizeQuoteApprovalSettings(value: unknown): QuoteApprovalSet
       manager: limit(limits['manager'], 'quản lý'),
     },
     minMarginPercent: percent(source.minMarginPercent, 'Biên lợi nhuận tối thiểu'),
+    requireApprovalForFreeLines: freeLines,
   };
 }
 
