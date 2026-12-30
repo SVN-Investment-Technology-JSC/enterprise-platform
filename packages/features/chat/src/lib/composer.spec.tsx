@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CHAT_MENTION_ALL_ID, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { chatApi } from './chat-api';
-import { Composer } from './composer';
+import { Composer, composerPlaceholder } from './composer';
 import { fetchWorkDocumentFile } from './work-forward';
 
 jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
@@ -453,5 +453,29 @@ describe('Composer: khay công cụ "+" của màn hẹp (CSS ≤ 480px; màn r�
     fireEvent.click(within(tray).getByRole('button', { name: '#' }));
     expect(extra).toHaveBeenCalled();
     expect(tray.getAttribute('data-open')).toBeNull();
+  });
+});
+
+describe('Composer: chuẩn ô soạn tin (mục 5)', () => {
+  it('gợi ý ô nhập "Nhập tin nhắn tới {tên hội thoại}"; đang sửa: "Sửa tin nhắn…"', () => {
+    expect(composerPlaceholder('Anh Nam', false)).toBe('Nhập tin nhắn tới Anh Nam');
+    expect(composerPlaceholder('Anh Nam', true)).toBe('Sửa tin nhắn…');
+    expect(composerPlaceholder(undefined, false)).toBe('Nhập tin nhắn…');
+    const { input } = setup({ conversationTitle: 'Phòng Kế toán' });
+    expect(input.getAttribute('placeholder')).toBe('Nhập tin nhắn tới Phòng Kế toán');
+  });
+
+  it('thanh nút trái sang phải: Ảnh, video · Tệp · Vị trí · Chụp màn hình · mục riêng | ô nhập + biểu cảm | Ghi âm · Gửi', () => {
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition: jest.fn(), watchPosition: jest.fn(), clearWatch: jest.fn() } });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: jest.fn() } });
+    setup({ onSendLocation: jest.fn(), extraTools: <button type="button" aria-label="Gắn chứng từ" />, trailingTools: <button type="button" aria-label="Ghi âm" /> });
+    const tools = within(screen.getByRole('group', { name: 'Công cụ soạn tin' }))
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+    expect(tools).toEqual(['Gửi ảnh', 'Đính kèm tệp', 'Chia sẻ vị trí', 'Chụp màn hình', 'Gắn chứng từ']);
+    const row = screen.getByRole('button', { name: 'Gửi' }).parentElement as HTMLElement;
+    const order = [...row.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'));
+    expect(order.indexOf('Emoji và nhãn dán') < 0 ? order.indexOf('Biểu tượng cảm xúc') : order.indexOf('Emoji và nhãn dán')).toBeLessThan(order.indexOf('Ghi âm'));
+    expect(order.indexOf('Ghi âm')).toBe(order.indexOf('Gửi') - 1);
   });
 });

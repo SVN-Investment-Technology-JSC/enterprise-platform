@@ -391,6 +391,37 @@ export async function openFile(attachment: ChatAttachmentView): Promise<void> {
   else downloadFromUrl(url, attachment.fileName);
 }
 
+/**
+ * Tin nhắn thoại / tệp âm thanh: nút "Nghe" (chưa tải gì); bấm mới xin link ký rồi phát ngay bằng trình phát của trình duyệt.
+ * Không xin link sẵn cho mọi tin thoại trong dải tin (đỡ gọi máy chủ khi cuộn).
+ */
+export function AudioClip({ attachment }: { attachment: ChatAttachmentView }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (url) return <audio className={styles.audioPlayer} controls autoPlay src={url} preload="none" aria-label={attachment.fileName} data-attachment-id={attachment.id} />;
+  return (
+    <button
+      type="button"
+      className={styles.audioChip}
+      data-attachment-id={attachment.id}
+      disabled={busy}
+      aria-label={`Nghe ${attachment.fileName}`}
+      onClick={() => {
+        setBusy(true);
+        setFailed(false);
+        void attachmentUrl(attachment.id)
+          .then(setUrl)
+          .catch(() => setFailed(true))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? <LoaderCircle className={styles.spin} aria-hidden="true" /> : <Play aria-hidden="true" />}
+      <span>{failed ? 'Không tải được, bấm để thử lại' : 'Tin nhắn thoại'}</span>
+    </button>
+  );
+}
+
 /** Đặt một ảnh đã gửi làm ảnh nhóm; lỗi thì ném ra (nơi gọi đã báo lỗi) để hộp xem ảnh không tự đóng. */
 export type SetGroupAvatar = (attachment: ChatAttachmentView) => Promise<void>;
 
@@ -827,7 +858,8 @@ export function MessageAttachments({
   const sourceMessageId = source?.messageId;
   const images = attachments.filter((attachment) => attachment.isImage);
   const videos = attachments.filter((attachment) => !attachment.isImage && isChatVideoType(attachment.contentType));
-  const files = attachments.filter((attachment) => !attachment.isImage && !isChatVideoType(attachment.contentType));
+  const audios = attachments.filter((attachment) => !attachment.isImage && attachment.contentType.toLowerCase().startsWith('audio/'));
+  const files = attachments.filter((attachment) => !attachment.isImage && !isChatVideoType(attachment.contentType) && !audios.includes(attachment));
   if (attachments.length === 0) return null;
   return (
     <>
@@ -848,6 +880,13 @@ export function MessageAttachments({
         <div className={styles.videos}>
           {videos.map((attachment) => (
             <VideoThumb key={attachment.id} attachment={attachment} onOpen={() => openFilePreview(attachment, videos)} />
+          ))}
+        </div>
+      ) : null}
+      {audios.length > 0 ? (
+        <div className={styles.audios}>
+          {audios.map((attachment) => (
+            <AudioClip key={attachment.id} attachment={attachment} />
           ))}
         </div>
       ) : null}

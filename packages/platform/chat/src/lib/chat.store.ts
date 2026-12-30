@@ -87,6 +87,30 @@ const unreadKind = (alias: string, userParam: string) =>
 const visibleTo = (alias: string, userParam: string) =>
   `(${alias}.system_event IS NULL OR NOT (${alias}.system_event ? 'audience') OR ${alias}.system_event -> 'audience' ? lower(${userParam}::text))`;
 
+/**
+ * Tin chưa bị người dùng tham số `userParam` "Xoá chỉ ở phía tôi" (bảng `message_hides`, migration 0095). Chỉ ghép vào câu SQL khi bảng
+ * đã có (`ChatService` kiểm, xem `MessageViewer.actions`): tham chiếu bảng chưa có làm hỏng cả câu lệnh.
+ */
+const notHiddenFor = (alias: string, userParam: string) =>
+  `NOT EXISTS (SELECT 1 FROM chat_schema.message_hides h WHERE h.message_id = ${alias}.id AND h.user_id = ${userParam}::uuid)`;
+
+/**
+ * Người đang xem một danh sách tin: lọc tin họ đã "Xoá chỉ ở phía tôi" và đánh dấu tin họ đã lưu (`saved`). `actions` = tenant đã có hai bảng
+ * của migration 0095 (`ChatService.actionsReady`); chưa có thì đọc như chưa ẩn/lưu gì.
+ */
+export interface MessageViewer {
+  readonly userId: string;
+  readonly actions: boolean;
+}
+
+/** Doanh nghiệp đã có hai bảng thao tác tin theo người (migration 0095)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
+export async function hasMessageActionTables(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT (to_regclass('chat_schema.saved_messages') IS NOT NULL AND to_regclass('chat_schema.message_hides') IS NOT NULL) AS ready`,
+  );
+  return Boolean(result.rows[0]?.ready);
+}
+
 /** Bỏ danh sách người được xem (`audience`) trước khi trả tin ra ngoài: chỉ máy chủ cần nó. */
 function publicSystemEvent(event: ChatSystemEvent | null | undefined): ChatSystemEvent | null {
   if (!event) return null;
@@ -778,8 +802,17 @@ interface ListRow extends ConversationRow {
  * Tuỳ chọn của người xem: cuộc ghim xếp trước (ghim sau trước); `muted` là đang tắt thông báo thật sự (hết hạn thì
  * false); cuộc đã ẩn (`hidden_at`) chỉ hiện khi có tin mới hơn mốc ẩn. Tải riêng một cuộc (`conversationId`) thì không
  * lọc theo ẩn, để trả lại kết quả của chính thao tác ẩn/xoá.
+ * `hides` (tenant đã có bảng `message_hides`, migration 0095): tin người xem đã "Xoá chỉ ở phía tôi" không làm tin cuối (lùi về tin gần nhất
+ * chưa ẩn, tính ngay trong truy vấn theo từng người xem) và không tính vào chưa đọc / nhắc tên. `last_message_at` (thứ tự danh sách) vẫn là
+ * của cả cuộc.
  */
-export async function listConversations(db: ChatDb, userId: string, conversationId?: string): Promise<ChatConversationView[]> {
+export async function listConversations(
+  db: ChatDb,
+  userId: string,
+  conversationId?: string,
+  options: { readonly hides?: boolean } = {},
+): Promise<ChatConversationView[]> {
+  const notHidden = options.hides ? `AND ${notHiddenFor('x', '$1')}` : '';
   const result = await db.query<ListRow>(
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
@@ -814,14 +847,14 @@ export async function listConversations(db: ChatDb, userId: string, conversation
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
-                  AND ${unreadKind('x', '$1')} AND NOT x.is_deleted
+                  AND ${unreadKind('x', '$1')} AND NOT x.is_deleted ${notHidden}
                 LIMIT ${UNREAD_COUNT_CAP}) unread) AS unread_count,
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
                   AND x.kind = 'text' AND NOT x.is_deleted
                   AND (x.mentions @> ARRAY[$1]::uuid[]
-                       OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
+                       OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) ${notHidden}
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
             last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.call_meta AS m_call_meta, last.created_at AS m_created_at,
@@ -838,7 +871,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
          SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.call_meta, x.created_at, x.mentions
            FROM chat_schema.messages x
           WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
-            AND ${visibleTo('x', '$1')}
+            AND ${visibleTo('x', '$1')} ${notHidden}
           ORDER BY x.created_at DESC, x.id DESC
           LIMIT 1
        ) last ON true
@@ -981,6 +1014,7 @@ export async function findMessage(db: ChatDb, id: string, lock = false): Promise
 /**
  * Một trang tin, mới nhất trước, `before` là id tin làm mốc (lấy các tin cũ hơn nó). Trả cả cờ còn trang cũ hơn.
  * `clearedAt`: mốc "Xoá lịch sử trò chuyện" của người xem, chỉ lấy tin tạo sau mốc.
+ * `actions` (tenant đã có bảng của migration 0095, cần `viewerId`): bỏ tin người xem đã "Xoá chỉ ở phía tôi" và đánh dấu tin họ đã lưu.
  */
 export async function listMessages(
   db: ChatDb,
@@ -989,7 +1023,9 @@ export async function listMessages(
   limit: number,
   clearedAt: string | null = null,
   viewerId: string | null = null,
+  actions = false,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
+  const viewer = viewerId && actions ? { userId: viewerId, actions } : null;
   const result = await db.query<MessageRow>(
     `${MESSAGE_SELECT}
       WHERE m.conversation_id = $1
@@ -997,12 +1033,13 @@ export async function listMessages(
         AND ($2::uuid IS NULL OR (m.created_at, m.id) < (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $2::uuid AND b.conversation_id = $1))
         AND ($5::uuid IS NULL OR ${visibleTo('m', '$5')})
+        ${viewer ? `AND ${notHiddenFor('m', '$5')}` : ''}
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT $3`,
     [conversationId, before, limit + 1, clearedAt, viewerId],
   );
   const rows = result.rows.slice(0, limit).reverse();
-  return { messages: await hydrate(db, rows), hasMore: result.rows.length > limit };
+  return { messages: await hydrate(db, rows, viewer), hasMore: result.rows.length > limit };
 }
 
 function escapeLike(value: string): string {
@@ -1012,6 +1049,7 @@ function escapeLike(value: string): string {
 /**
  * Tìm tin chữ trong một cuộc theo nội dung (không phân biệt hoa thường; `%`, `_`, `\` người dùng gõ là chữ thường), mới → cũ,
  * bỏ tin đã thu hồi và tin hệ thống. `before` là id tin làm mốc trang kế (các tin cũ hơn); `clearedAt` là mốc "Xoá lịch sử".
+ * `viewer.actions`: bỏ tin người xem đã "Xoá chỉ ở phía tôi", đánh dấu tin đã lưu.
  */
 export async function searchMessages(
   db: ChatDb,
@@ -1020,6 +1058,7 @@ export async function searchMessages(
   before: string | null,
   limit: number,
   clearedAt: string | null = null,
+  viewer: MessageViewer | null = null,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
   // Tin đã mã hoá: lấy ứng viên theo chỉ mục tìm kiếm mù rồi giải mã, lọc lại đúng như ILIKE cũ; tin bản rõ cũ vẫn lọc bằng ILIKE.
   const cipher = await messageCipher(db);
@@ -1033,6 +1072,9 @@ export async function searchMessages(
     plainPredicate: 'm.body ILIKE $2',
     nextParam: 7,
   });
+  // Tham số người xem đặt sau các tham số của điều kiện tìm mù (số lượng thay đổi theo từ khoá).
+  const hidesFor = viewer?.actions ? viewer.userId : null;
+  const hideParam = `$${7 + condition.params.length}`;
   const found = await collectSearchMatches<MessageRow>(
     async (after, size) =>
       (
@@ -1046,15 +1088,16 @@ export async function searchMessages(
                     SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid AND b.conversation_id = $1))
               AND ($6::uuid IS NULL OR (m.created_at, m.id) < (
                     SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $6::uuid AND b.conversation_id = $1))
+              ${hidesFor ? `AND ${notHiddenFor('m', hideParam)}` : ''}
             ORDER BY m.created_at DESC, m.id DESC
             LIMIT $3`,
-          [conversationId, `%${escapeLike(query)}%`, size, before, clearedAt, after?.id ?? null, ...condition.params],
+          [conversationId, `%${escapeLike(query)}%`, size, before, clearedAt, after?.id ?? null, ...condition.params, ...(hidesFor ? [hidesFor] : [])],
         )
       ).rows,
     (row) => containsInsensitive(cipher.open(BODY, row.body), query),
     limit,
   );
-  return { messages: await hydrate(db, found.rows), hasMore: found.hasMore };
+  return { messages: await hydrate(db, found.rows, viewer), hasMore: found.hasMore };
 }
 
 /** Doanh nghiệp đã có bảng tin ghim (migration 0023)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
@@ -1063,21 +1106,31 @@ export async function hasPinsTable(db: ChatDb): Promise<boolean> {
   return Boolean(result.rows[0]?.ready);
 }
 
-/** Các tin đang ghim của một cuộc (mới ghim trước); bỏ tin đã thu hồi và tin trước mốc `clearedAt`. Chưa có bảng thì rỗng. */
-export async function listPins(db: ChatDb, conversationId: string, clearedAt: string | null = null): Promise<ChatPinnedMessageView[]> {
+/**
+ * Các tin đang ghim của một cuộc (mới ghim trước); bỏ tin đã thu hồi và tin trước mốc `clearedAt`. Chưa có bảng thì rỗng.
+ * Tin ghim là của cả cuộc, nhưng tin người xem đã "Xoá chỉ ở phía tôi" (`viewer.actions`) không hiện với riêng họ.
+ */
+export async function listPins(
+  db: ChatDb,
+  conversationId: string,
+  clearedAt: string | null = null,
+  viewer: MessageViewer | null = null,
+): Promise<ChatPinnedMessageView[]> {
   if (!(await hasPinsTable(db))) return [];
+  const hidesFor = viewer?.actions ? viewer.userId : null;
   const pins = await db.query<{ message_id: string; pinned_by: string; pinned_at: Date }>(
     `SELECT p.message_id, p.pinned_by, p.pinned_at
        FROM chat_schema.pinned_messages p
        JOIN chat_schema.messages m ON m.id = p.message_id
       WHERE p.conversation_id = $1 AND NOT m.is_deleted
         AND ($2::timestamptz IS NULL OR m.created_at > $2::timestamptz)
+        ${hidesFor ? `AND ${notHiddenFor('m', '$3')}` : ''}
       ORDER BY p.pinned_at DESC, p.message_id DESC`,
-    [conversationId, clearedAt],
+    hidesFor ? [conversationId, clearedAt, hidesFor] : [conversationId, clearedAt],
   );
   if (pins.rows.length === 0) return [];
   const rows = await db.query<MessageRow>(`${MESSAGE_SELECT} WHERE m.id = ANY($1::uuid[])`, [pins.rows.map((row) => row.message_id)]);
-  const views = new Map((await hydrate(db, rows.rows)).map((view) => [view.id, view]));
+  const views = new Map((await hydrate(db, rows.rows, viewer)).map((view) => [view.id, view]));
   return pins.rows.flatMap((row) => {
     const message = views.get(row.message_id);
     return message ? [{ message, pinnedBy: row.pinned_by, pinnedAt: iso(row.pinned_at) }] : [];
@@ -1118,20 +1171,35 @@ export async function unpinMessage(db: ChatDb, messageId: string): Promise<boole
   return (result.rowCount ?? 0) > 0;
 }
 
-export async function loadMessageView(db: ChatDb, id: string): Promise<ChatMessageView | null> {
+/** Một tin (đã giải mã); `viewer.actions` thì kèm `saved` của người xem (kết quả trả cho chính người vừa thao tác). */
+export async function loadMessageView(db: ChatDb, id: string, viewer: MessageViewer | null = null): Promise<ChatMessageView | null> {
   const result = await db.query<MessageRow>(`${MESSAGE_SELECT} WHERE m.id = $1`, [id]);
-  const views = await hydrate(db, result.rows);
+  const views = await hydrate(db, result.rows, viewer);
   return views[0] ?? null;
 }
 
-async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMessageView[]> {
+/** Trong `messageIds`, những tin `userId` đã lưu (bảng của migration 0095; nơi gọi đã kiểm bảng có). */
+async function savedMessageIds(db: ChatDb, userId: string, messageIds: readonly string[]): Promise<Set<string>> {
+  if (messageIds.length === 0) return new Set();
+  const result = await db.query<{ message_id: string }>(
+    `SELECT message_id FROM chat_schema.saved_messages WHERE user_id = $1 AND message_id = ANY($2::uuid[])`,
+    [userId, messageIds],
+  );
+  return new Set(result.rows.map((row) => row.message_id));
+}
+
+/**
+ * Dòng tin → `ChatMessageView` (giải mã nội dung, tên tệp, sự kiện hệ thống; gom tệp, cảm xúc, trích dẫn). Mọi danh sách tin trả ra ngoài đi qua
+ * đây. `viewer.actions`: thêm `saved: true` cho tin người xem đã lưu (vắng = chưa lưu, như ERP Connect).
+ */
+async function hydrate(db: ChatDb, rows: readonly MessageRow[], viewer: MessageViewer | null = null): Promise<ChatMessageView[]> {
   if (rows.length === 0) return [];
   const cipher = await messageCipher(db);
   const ids = rows.map((row) => row.id);
   // Tin gốc của các tin trả lời (chưa thu hồi): lấy tệp cùng lượt để trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời.
   const replied = rows.flatMap((row) => (row.r_id && !row.r_is_deleted ? [row.r_id] : []));
   const owners = [...new Set([...ids, ...replied])];
-  const [attachments, reactions] = await Promise.all([
+  const [attachments, reactions, saved] = await Promise.all([
     db.query<{ id: string; message_id: string; file_name: string; content_type: string; size_bytes: string; is_image: boolean }>(
       `SELECT id, message_id, file_name, content_type, size_bytes, is_image
          FROM chat_schema.attachments WHERE message_id = ANY($1::uuid[]) ORDER BY created_at, id`,
@@ -1143,6 +1211,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
         GROUP BY message_id, reaction`,
       [ids],
     ),
+    viewer?.actions ? savedMessageIds(db, viewer.userId, ids) : Promise.resolve(new Set<string>()),
   ]);
   const filesOf = new Map<string, ChatAttachmentView[]>();
   for (const row of attachments.rows) {
@@ -1183,6 +1252,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     ...(row.call_meta ? { call: row.call_meta } : {}),
     ...((stored) => (stored ? { location: locationView(stored, new Date()) } : {}))(locationOf(cipher, row)),
     ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
+    ...(saved.has(row.id) ? { saved: true } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
     isDeleted: row.is_deleted,
@@ -1693,9 +1763,12 @@ export async function listSharedAttachments(
     /** Lấy các mục MỚI HƠN mốc (cũ đến mới); loại trừ với `before`. */
     readonly after?: SharedCursor | null;
     readonly limit: number;
+    /** Người xem, khi tenant đã có bảng `message_hides` (migration 0095): bỏ tệp của tin họ đã "Xoá chỉ ở phía tôi". */
+    readonly hiddenFor?: string | null;
   },
 ): Promise<{ items: ChatSharedItem[]; hasMore: boolean }> {
   const forward = Boolean(input.after);
+  const hiddenFor = input.hiddenFor ?? null;
   const cursorOf = input.after ?? input.before;
   // Hai vế chỉ khác chiều so sánh và chiều sắp xếp; chuỗi cố định (không lấy từ người dùng).
   const reach = forward ? '>=' : '<=';
@@ -1725,6 +1798,7 @@ export async function listSharedAttachments(
           AND m.conversation_id = $1 AND m.kind = 'text' AND NOT m.is_deleted
           AND ($2::timestamptz IS NULL OR m.created_at > $2::timestamptz)
           AND ($4::uuid IS NULL OR (m.created_at, m.id) ${reach} (SELECT created_at, id FROM cursor))
+          ${hiddenFor ? `AND ${notHiddenFor('m', '$7')}` : ''}
      )
      SELECT f.* FROM files f
       WHERE (f.is_image OR lower(f.content_type) LIKE 'video/%') = $3
@@ -1740,6 +1814,7 @@ export async function listSharedAttachments(
       cursorOf?.messageId ?? null,
       cursorOf?.index ?? 0,
       input.limit + 1,
+      ...(hiddenFor ? [hiddenFor] : []),
     ],
   );
   const cipher = await messageCipher(db);
@@ -1793,8 +1868,11 @@ export async function listLinkMessages(
     readonly limit: number;
     /** Doanh nghiệp đã có cột `has_link` (migration 0029): lọc bằng cột này thay vì regex trên `body`. */
     readonly hasLink?: boolean;
+    /** Người xem, khi tenant đã có bảng `message_hides` (migration 0095): bỏ tin họ đã "Xoá chỉ ở phía tôi". */
+    readonly hiddenFor?: string | null;
   },
 ): Promise<LinkMessageRecord[]> {
+  const hiddenFor = input.hiddenFor ?? null;
   const result = await db.query<{ id: string; sender_id: string; body: string; created_at: Date }>(
     `SELECT x.id, x.sender_id, x.body, x.created_at
        FROM chat_schema.messages x
@@ -1802,12 +1880,180 @@ export async function listLinkMessages(
         AND ($2::timestamptz IS NULL OR x.created_at > $2::timestamptz)
         AND ($3::uuid IS NULL OR (x.created_at, x.id) ${input.inclusive ? '<=' : '<'} (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $3::uuid AND b.conversation_id = $1))
+        ${hiddenFor ? `AND ${notHiddenFor('x', '$5')}` : ''}
       ORDER BY x.created_at DESC, x.id DESC
       LIMIT $4`,
-    [input.conversationId, input.clearedAt, input.before, input.limit],
+    [input.conversationId, input.clearedAt, input.before, input.limit, ...(hiddenFor ? [hiddenFor] : [])],
   );
   const cipher = await messageCipher(db);
   return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: cipher.open(BODY, row.body), createdAt: iso(row.created_at) }));
+}
+
+/* ----------------- Thao tác tin theo từng người: lưu, xoá ở phía tôi, chưa đọc từ tin (migration 0095) ----------------- */
+
+/**
+ * Người xem đang THẤY tin `messageId` trong cuộc (nơi gọi đã kiểm quyền vào cuộc): đúng `audience` (tin hệ thống chỉ cho vài người), sau mốc
+ * "Xoá lịch sử" `clearedAt` và, khi `viewer.actions`, chưa bị chính họ "Xoá chỉ ở phía tôi".
+ */
+export async function isMessageVisible(db: ChatDb, messageId: string, viewer: MessageViewer, clearedAt: string | null): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM chat_schema.messages m
+      WHERE m.id = $1 AND ${visibleTo('m', '$2')}
+        AND ($3::timestamptz IS NULL OR m.created_at > $3::timestamptz)
+        ${viewer.actions ? `AND ${notHiddenFor('m', '$2')}` : ''}`,
+    [messageId, viewer.userId, clearedAt],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** "Xoá chỉ ở phía tôi": ẩn tin với `userId` (gọi lại không đổi gì) và bỏ lưu tin đó. Trả `true` khi vừa ẩn thật. */
+export async function hideMessage(db: ChatDb, input: { readonly userId: string; readonly messageId: string; readonly conversationId: string }): Promise<boolean> {
+  const inserted = await db.query(
+    `INSERT INTO chat_schema.message_hides (user_id, message_id, conversation_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+    [input.userId, input.messageId, input.conversationId],
+  );
+  const unsaved = await db.query(`DELETE FROM chat_schema.saved_messages WHERE user_id = $1 AND message_id = $2`, [input.userId, input.messageId]);
+  return (inserted.rowCount ?? 0) > 0 || (unsaved.rowCount ?? 0) > 0;
+}
+
+/** Thời điểm `userId` đã lưu tin này (ISO); null = chưa lưu. */
+export async function savedAtOf(db: ChatDb, userId: string, messageId: string): Promise<string | null> {
+  const result = await db.query<{ saved_at: Date }>(`SELECT saved_at FROM chat_schema.saved_messages WHERE user_id = $1 AND message_id = $2`, [userId, messageId]);
+  return result.rows[0] ? iso(result.rows[0].saved_at) : null;
+}
+
+/** Số tin đã lưu của một người tính vào hạn mức (tin đã thu hồi không còn hiện nên không tính). */
+export async function countSavedMessages(db: ChatDb, userId: string): Promise<number> {
+  const result = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM chat_schema.saved_messages s JOIN chat_schema.messages m ON m.id = s.message_id
+      WHERE s.user_id = $1 AND NOT m.is_deleted`,
+    [userId],
+  );
+  return Number(result.rows[0]?.n ?? 0);
+}
+
+/**
+ * Lưu tin cho `userId`; đã lưu thì giữ thời điểm cũ. Thời điểm lưu làm tròn tới mili giây để mốc phân trang (chuỗi ISO) so sánh đúng tuyệt đối.
+ */
+export async function saveMessage(db: ChatDb, input: { readonly userId: string; readonly messageId: string; readonly conversationId: string }): Promise<string> {
+  const result = await db.query<{ saved_at: Date }>(
+    `INSERT INTO chat_schema.saved_messages (user_id, message_id, conversation_id, saved_at)
+     VALUES ($1, $2, $3, date_trunc('milliseconds', clock_timestamp()))
+     ON CONFLICT (user_id, message_id) DO UPDATE SET saved_at = chat_schema.saved_messages.saved_at
+     RETURNING saved_at`,
+    [input.userId, input.messageId, input.conversationId],
+  );
+  return iso(result.rows[0]?.saved_at);
+}
+
+/** Bỏ lưu; trả `true` khi tin đang được lưu. */
+export async function unsaveMessage(db: ChatDb, userId: string, messageId: string): Promise<boolean> {
+  const result = await db.query(`DELETE FROM chat_schema.saved_messages WHERE user_id = $1 AND message_id = $2`, [userId, messageId]);
+  return (result.rowCount ?? 0) > 0;
+}
+
+/** Mốc phân trang "Tin nhắn đã lưu": thời điểm lưu (mili giây) + id tin của mục cuối trang trước. */
+export interface SavedCursor {
+  readonly savedAt: string;
+  readonly messageId: string;
+}
+
+/**
+ * Một trang tin đã lưu của `userId`, MỚI LƯU TRƯỚC (đã giải mã, `saved: true`). Chỉ tin còn mở được trong cuộc: chưa thu hồi, chưa "Xoá chỉ ở
+ * phía tôi", sau mốc "Xoá lịch sử" của người này, ở cuộc chung hoặc cuộc người này vẫn là thành viên (cùng luật với `ChatService.requireAccess`).
+ */
+export async function listSavedMessages(
+  db: ChatDb,
+  userId: string,
+  input: { readonly conversationId: string | null; readonly before: SavedCursor | null; readonly limit: number },
+): Promise<{
+  items: { readonly message: ChatMessageView; readonly conversationId: string; readonly savedAt: string }[];
+  hasMore: boolean;
+  /** Mốc của dòng cuối trang (để lấy trang kế); null khi trang rỗng. */
+  last: SavedCursor | null;
+}> {
+  const result = await db.query<{ message_id: string; conversation_id: string; saved_at: Date }>(
+    `SELECT s.message_id, s.conversation_id, s.saved_at
+       FROM chat_schema.saved_messages s
+       JOIN chat_schema.messages m ON m.id = s.message_id
+       JOIN chat_schema.conversations c ON c.id = s.conversation_id
+       LEFT JOIN chat_schema.members mb ON mb.conversation_id = s.conversation_id AND mb.user_id = s.user_id
+      WHERE s.user_id = $1 AND NOT m.is_deleted
+        AND (c.kind = 'company' OR (mb.user_id IS NOT NULL AND mb.left_at IS NULL))
+        AND (mb.cleared_at IS NULL OR m.created_at > mb.cleared_at)
+        AND ${notHiddenFor('m', '$1')}
+        AND ($2::uuid IS NULL OR s.conversation_id = $2::uuid)
+        AND ($3::timestamptz IS NULL OR (s.saved_at, s.message_id) < ($3::timestamptz, $4::uuid))
+      ORDER BY s.saved_at DESC, s.message_id DESC
+      LIMIT $5`,
+    [userId, input.conversationId, input.before?.savedAt ?? null, input.before?.messageId ?? null, input.limit + 1],
+  );
+  const page = result.rows.slice(0, input.limit);
+  const tail = page[page.length - 1];
+  if (!tail) return { items: [], hasMore: false, last: null };
+  const rows = await db.query<MessageRow>(`${MESSAGE_SELECT} WHERE m.id = ANY($1::uuid[])`, [page.map((row) => row.message_id)]);
+  const views = new Map((await hydrate(db, rows.rows, { userId, actions: true })).map((view) => [view.id, view]));
+  return {
+    items: page.flatMap((row) => {
+      const message = views.get(row.message_id);
+      return message ? [{ message, conversationId: row.conversation_id, savedAt: iso(row.saved_at) }] : [];
+    }),
+    hasMore: result.rows.length > input.limit,
+    last: { savedAt: iso(tail.saved_at), messageId: tail.message_id },
+  };
+}
+
+/** Tên cuộc như ở danh sách cuộc của `userId` (`ChatConversationView.title`/`peerUserId`), theo lô. */
+export async function conversationRefs(
+  db: ChatDb,
+  conversationIds: readonly string[],
+  userId: string,
+): Promise<Map<string, { readonly kind: ChatConversationKind; readonly title: string | null; readonly peerUserId: string | null }>> {
+  if (conversationIds.length === 0) return new Map();
+  const result = await db.query<{ id: string; kind: ChatConversationKind; title: string | null; peer_user_id: string | null }>(
+    `SELECT c.id, c.kind, c.title,
+            CASE WHEN c.kind = 'direct' THEN (
+              SELECT mm.user_id FROM chat_schema.members mm
+               WHERE mm.conversation_id = c.id AND mm.user_id <> $2::uuid AND mm.left_at IS NULL
+               ORDER BY mm.joined_at LIMIT 1) END AS peer_user_id
+       FROM chat_schema.conversations c
+      WHERE c.id = ANY($1::uuid[])`,
+    [[...new Set(conversationIds)], userId],
+  );
+  return new Map(
+    result.rows.map((row) => [
+      row.id,
+      {
+        kind: row.kind,
+        title: row.kind === 'company' ? companyTitle(row.title) : row.kind === 'group' ? row.title : null,
+        peerUserId: row.kind === 'direct' ? (row.peer_user_id ?? null) : null,
+      },
+    ]),
+  );
+}
+
+/**
+ * "Đánh dấu chưa đọc từ tin này": mốc đã đọc của `userId` lùi về ngay trước tin `messageId` (1 micro giây; chỉ lùi, không tiến — mốc hiện tại
+ * tính như `listConversations`: chưa từng đọc thì lúc vào nhóm, cuộc chung thì lúc tạo tài khoản) và bật `marked_unread`. Nơi gọi đã kiểm cột
+ * tuỳ chọn (migration 0022) và đã tạo dòng thành viên của cuộc chung. Không đổi mốc đã nhận.
+ */
+export async function markUnreadFrom(db: ChatDb, conversationId: string, userId: string, messageId: string): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE chat_schema.members m
+        SET last_read_at = LEAST(
+              COALESCE(m.last_read_at,
+                       CASE WHEN c.kind = 'company'
+                            THEN COALESCE((SELECT u.created_at FROM core_schema.users u WHERE u.id = $2), c.created_at)
+                            ELSE m.joined_at END),
+              msg.created_at - interval '1 microsecond'),
+            marked_unread = true
+       FROM chat_schema.messages msg
+       JOIN chat_schema.conversations c ON c.id = msg.conversation_id
+      WHERE msg.id = $3 AND msg.conversation_id = $1
+        AND m.conversation_id = $1 AND m.user_id = $2`,
+    [conversationId, userId, messageId],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 /* ------------------------- Cài đặt chat theo người (migration 0049) ------------------------- */
@@ -1870,12 +2116,13 @@ export const BADGE_USERS_CAP = 200;
 /**
  * Tổng chưa đọc của chat nội bộ cho từng người (số trên biểu tượng app iPhone/Android), cùng luật với chấm đỏ của web (`unreadWeight`): cuộc đang tắt thông báo
  * chỉ tính tin nhắc tên mình (cả `@all`); không có tin chưa đọc mà đã "Đánh dấu chưa đọc" thì tính 1; mỗi cuộc tối đa {@link UNREAD_COUNT_CAP}. Người không
- * có trong kết quả = 0. Tối đa {@link BADGE_USERS_CAP} người.
+ * có trong kết quả = 0. Tối đa {@link BADGE_USERS_CAP} người. Tin người đó đã "Xoá chỉ ở phía tôi" (migration 0095) không tính, như `listConversations`.
  */
 export async function chatUnreadTotals(db: ChatDb, userIds: readonly string[]): Promise<Map<string, number>> {
   const ids = [...new Set(userIds.map((id) => id.toLowerCase()))].slice(0, BADGE_USERS_CAP);
   const out = new Map<string, number>(ids.map((id) => [id, 0]));
   if (ids.length === 0) return out;
+  const notHidden = (await hasMessageActionTables(db)) ? `AND ${notHiddenFor('x', 'mine.user_id')}` : '';
   const result = await db.query<{ user_id: string; total: string | number }>(
     `WITH people AS (SELECT u.id AS user_id, u.created_at FROM core_schema.users u WHERE u.id = ANY($1::uuid[])),
      mine AS (
@@ -1897,13 +2144,13 @@ export async function chatUnreadTotals(db: ChatDb, userIds: readonly string[]): 
               (SELECT count(*) FROM (
                  SELECT 1 FROM chat_schema.messages x
                   WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> mine.user_id
-                    AND ${unreadKind('x', 'mine.user_id')} AND NOT x.is_deleted
+                    AND ${unreadKind('x', 'mine.user_id')} AND NOT x.is_deleted ${notHidden}
                   LIMIT ${UNREAD_COUNT_CAP}) unread) AS unread,
               (SELECT count(*) FROM (
                  SELECT 1 FROM chat_schema.messages x
                   WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> mine.user_id
                     AND x.kind = 'text' AND NOT x.is_deleted
-                    AND (x.mentions @> ARRAY[mine.user_id]::uuid[] OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
+                    AND (x.mentions @> ARRAY[mine.user_id]::uuid[] OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) ${notHidden}
                   LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS mentions
          FROM mine
      )

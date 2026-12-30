@@ -527,7 +527,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
   const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
   /** Tăng khi lịch sử cuộc đang mở vừa bị xoá: dựng lại khung chat để tải lại từ đầu. */
   const [threadEpoch, setThreadEpoch] = useState(0);
-  const drafts = useDraftTexts(me?.id ?? '', 'chat');
+  const drafts = useDraftTexts(me?.id ?? '', 'connect-customer');
   const t = useCallback((key: CxKey, vars?: Readonly<Record<string, string | number>>) => cxT(lang, key, vars), [lang]);
 
   useEffect(() => {

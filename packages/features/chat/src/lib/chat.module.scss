@@ -832,16 +832,31 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 /* Dòng của bộ khung chat-kit (cổng khách): máy cảm ứng mở menu bằng NHẤN GIỮ nên nút "…" không hiện đè lên giờ của tin. */
-.itemMoreKit {
-  @media (hover: none) {
-    opacity: 0;
-    pointer-events: none;
-
-    &:focus-visible {
-      opacity: 1;
-      pointer-events: auto;
-    }
+/* Màn cảm ứng (không rê chuột được): nút "⋯" của mọi dòng hội thoại luôn hiện, đặt giữa mép phải; dòng chừa chỗ cho nút (chuẩn thao tác chat, mục 4). */
+@media (hover: none) {
+  .itemRow > .item {
+    padding-right: 34px;
   }
+
+  .itemMore {
+    top: 50%;
+    right: 4px;
+    opacity: 1;
+    transform: translateY(-50%);
+  }
+
+  .itemRow.itemRowDetail > .item {
+    padding-right: 64px;
+  }
+
+  .itemRow.itemRowDetail .itemMore {
+    right: 34px;
+  }
+}
+
+.itemMoreKit {
+  /* Dòng của bộ khung dùng chung (cổng khách): cùng kiểu với dòng chat nội bộ. */
+  z-index: 1;
 }
 
 /* Menu chuột phải của cuộc trò chuyện (portal ra body). */
@@ -1374,16 +1389,29 @@ $danger: var(--ept-danger-500, #dc2626);
   color: $danger;
 }
 
-/* Giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu ERP Connect; chỉ khi nơi dùng truyền `receipt`). */
-.receipt {
+/* Giờ gửi trong bong bóng, góc dưới bên phải (HH:mm), mọi tin của mọi khung chat. */
+.bubbleTime {
   display: block;
   margin-top: 2px;
-  font-size: 10px;
+  color: inherit;
+  font-size: 10.5px;
   font-style: normal;
   line-height: 1.3;
   text-align: right;
   white-space: nowrap;
-  opacity: 0.85;
+  opacity: 0.6;
+}
+
+.bubbleImagesOnly .bubbleTime {
+  padding: 0 4px;
+  color: $muted;
+  opacity: 1;
+}
+
+/* Tin đang mở menu thao tác: viền vàng quanh bong bóng (chuẩn thao tác chat, mục 2). */
+.row[data-menu-open] .bubble {
+  outline: 3px solid var(--ept-warning-400, #f8b648);
+  outline-offset: 1px;
 }
 
 .readers {
@@ -5889,6 +5917,41 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.audios {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audioPlayer {
+  width: min(260px, 100%);
+  height: 36px;
+}
+
+.audioChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid $border;
+  border-radius: 9999px;
+  background: $surface;
+  color: $text;
+  font: inherit;
+  cursor: pointer;
+
+  svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+
+  &:disabled {
+    cursor: progress;
+  }
 }
 
 .videoThumb {

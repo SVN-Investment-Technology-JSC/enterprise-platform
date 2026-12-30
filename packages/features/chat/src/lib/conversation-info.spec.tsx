@@ -601,13 +601,13 @@ describe('Panel "Thông tin hội thoại" theo bố cục Zalo', () => {
   it('Tắt thông báo có hạn: menu 1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại; đang tắt thì "Bật thông báo"', () => {
     const props = setupGroup('owner');
     fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Trong 1 giờ', 'Trong 4 giờ', 'Cho đến 8:00 sáng mai', 'Cho đến khi mở lại']);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['1 giờ', '4 giờ', 'Đến 8 giờ sáng', 'Cho đến khi bật lại']);
+    fireEvent.click(screen.getByRole('menuitem', { name: '1 giờ' }));
     const patch = (props.onPrefs as jest.Mock).mock.calls[0][0] as { muted: boolean; mutedUntil: string };
     expect(patch.muted).toBe(true);
     expect(Date.parse(patch.mutedUntil) - Date.now()).toBeGreaterThan(3_500_000);
     fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect((props.onPrefs as jest.Mock).mock.calls[1][0]).toEqual({ muted: true, mutedUntil: null });
     props.rerender({ conversation: conversation({ myRole: 'owner', muted: true, mutedUntil: null }) });
     fireEvent.click(screen.getByRole('button', { name: 'Bật thông báo' }));

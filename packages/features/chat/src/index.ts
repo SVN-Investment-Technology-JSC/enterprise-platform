@@ -23,9 +23,26 @@ export {
   type ChatListViewer,
 } from './lib/chat-list-source';
 export { useThreadDrop } from './lib/thread-drop';
-export { MessageBubble, type BubbleProps } from './lib/message-bubble';
+export { MessageBubble, StatusLine, removedMessageText, type BubbleProps, type RemovedKind } from './lib/message-bubble';
+// Menu thao tác tin dùng chung (chuẩn thao tác chat, mục 2) và nhấn giữ trên màn cảm ứng: mọi khung chat chỉ truyền khả năng + hàm xử lý.
+export {
+  HIDE_CONFIRM,
+  MessageActionMenu,
+  MessagePressZone,
+  RECALL_CONFIRM,
+  messageExcerpt,
+  messageMenuModel,
+  useMessageActionMenu,
+  type MessageMenuAnchor,
+  type MessageMenuEntry,
+  type MessageMenuExtraItem,
+  type MessageMenuModel,
+  type MessageMenuOptions,
+} from './lib/message-action-menu';
+export { LONG_PRESS_MS, useLongPress, useTouchHold, type LongPressPoint } from './lib/use-long-press';
+export { SavedMessagesList, type SavedMessageRow, type SavedMessageRowsPage } from './lib/saved-messages';
 export { LocationBackendProvider, locationRequest, startLiveIfNeeded, useChannelLocationBackend, type LocationApi, type LocationBackend } from './lib/location/location-backend';
-export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
+export { Composer, composerPlaceholder, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { dayLabel as chatDayLabel, deliveryStatus, replyPreviewOf, type DeliveryStatus } from './lib/chat-model';
 export { BoardBar, NotesDialog, PollsDialog, type ChatBoardApi } from './lib/group-board';
 export { ConnectCallButtons } from './lib/call/connect-call-buttons';
@@ -98,3 +115,4 @@ export { draftPreviewText, type DraftKind } from './lib/chat-draft';
 export { ChatReminders, type ReminderDraft } from './lib/chat-reminders';
 export type { ReminderAdapter } from './lib/chat-reminders-api';
 export { maskLongNumbers, reminderTitleFromMessage } from './lib/reminder-format';
+export { useVoiceRecorder, VoiceRecordButton, VoiceRecordingStatus, type VoiceRecorder } from './lib/voice-record';

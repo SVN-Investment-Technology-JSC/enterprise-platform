@@ -32,12 +32,19 @@ const mockPreview = {
 };
 const mockFlash = jest.fn<boolean, [unknown, string, (string | null)?]>(() => true);
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  // Ghi âm dùng chung thật (nút + dòng trạng thái).
+  ...(jest.requireActual('../../../chat/src/lib/voice-record') as Record<string, unknown>),
   // Kênh vị trí trực tiếp: dùng bản thật (không có giao diện riêng).
   ...(() => {
     const actual = jest.requireActual('../../../chat/src/lib/location/location-backend') as Record<string, unknown>;
     return { LocationBackendProvider: actual.LocationBackendProvider, useChannelLocationBackend: actual.useChannelLocationBackend, locationRequest: actual.locationRequest, startLiveIfNeeded: actual.startLiveIfNeeded };
   })(),
   // Tóm tắt tin chưa đọc của Trợ lý: ngoài ChatProvider thì không có (kiểm riêng ở unread-summary.spec.tsx).
+  // Menu tin dùng chung thật (mục, thứ tự, hộp xác nhận như mọi khung chat).
+  ...(() => {
+    const actual = jest.requireActual('../../../chat/src/lib/message-action-menu') as Record<string, unknown>;
+    return { useMessageActionMenu: actual.useMessageActionMenu, MessagePressZone: actual.MessagePressZone };
+  })(),
   useChatUnreadRenderer: () => undefined,
   maskLongNumbers: (text: string) => text,
   reminderTitleFromMessage: (text: string) => text,
@@ -129,17 +136,15 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       <button type="button" onClick={() => void props.search('báo giá', null).then((page) => ((globalThis as unknown as { __hits: unknown }).__hits = page.hits))}>run-search</button>
     </div>
   ),
-  MessageBubble: (props: { message: { id: string; body: string; senderName: string; senderId: string }; status?: { kind: string }; onRetry?: () => void; first: boolean; last: boolean; onOpenDirect?: (id: string) => void; renderAttachments?: (m: unknown, pending: boolean) => unknown; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin?: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; onEdit: (m: unknown) => void; onForward?: (m: unknown) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string }) => (
-    <div data-testid="bubble" data-status={props.status?.kind ?? ''} data-first={String(props.first)} data-last={String(props.last)} data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''}>
+  MessageBubble: (props: { message: { id: string; body: string; senderName: string; senderId: string }; status?: { kind: string }; onRetry?: () => void; first: boolean; last: boolean; onOpenDirect?: (id: string) => void; renderAttachments?: (m: unknown, pending: boolean) => unknown; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onReply?: (m: unknown, attachmentId?: string) => void; onForward?: (m: unknown) => void; onOpenMenu?: (m: unknown, anchor: { x: number; y: number }) => void; pinned?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string; removedKind?: string }) => (
+    <div data-testid="bubble" data-message-id={props.message.id} data-status={props.status?.kind ?? ''} data-first={String(props.first)} data-last={String(props.last)} data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-can-reply={String(Boolean(props.onReply))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''} data-removed={props.removedKind ?? ''}>
       {props.onOpenDirect ? <button type="button" onClick={() => props.onOpenDirect?.(props.message.senderId)}>avatar {props.message.senderName}</button> : null}
       {props.message.senderName}: {props.message.body}
       {props.renderAttachments?.(props.message, false) as never}
       {props.onRetry ? <button type="button" onClick={props.onRetry}>Gửi lại</button> : null}
       <button type="button" onClick={() => props.onReact(props.message, 'like')}>react</button>
-      <button type="button" onClick={() => props.onRecall(props.message)}>recall</button>
-      {props.onPin ? <button type="button" onClick={() => props.onPin?.(props.message, true)}>pin</button> : null}
-      <button type="button" onClick={() => props.onReply(props.message, 'att-2')}>reply-image</button>
-      <button type="button" onClick={() => props.onEdit(props.message)}>edit</button>
+      {props.onOpenMenu ? <button type="button" onClick={() => props.onOpenMenu?.(props.message, { x: 10, y: 10 })}>menu</button> : null}
+      {props.onReply ? <button type="button" onClick={() => props.onReply?.(props.message, 'att-2')}>reply-image</button> : null}
       {props.onForward ? <button type="button" onClick={() => props.onForward?.(props.message)}>forward</button> : null}
     </div>
   ),
@@ -202,14 +207,19 @@ describe('StaffChatThread (bộ chuyển ConnectBackend → bong bóng/ô soạn
   });
 
   it('thao tác trên bong bóng đi đúng backend: cảm xúc, thu hồi, ghim; gửi tin kèm mã tệp; tải tệp lên trả đúng đính kèm', async () => {
-    const b = backend();
+    // Tin của mình vừa gửi (còn trong hạn thu hồi 15 phút).
+    const b = backend({ kind: 'direct' }, { messages: [msg('m1', 'cus-1', 'customer', 'Báo giá giúp em', 1), { ...msg('m2', ME, 'staff', 'Dạ vâng', 2), createdAt: new Date().toISOString() }] });
     render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
     await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
     fireEvent.click(screen.getAllByText('react')[0]);
     await waitFor(() => expect(b.react).toHaveBeenCalledWith('m1', 'like'));
-    fireEvent.click(screen.getAllByText('recall')[1]);
+    // Thu hồi, ghim: qua menu tin dùng chung (thu hồi hỏi lại bằng hộp chung).
+    fireEvent.click(screen.getAllByText('menu')[1]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Thu hồi/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Thu hồi tin nhắn?' })).getByRole('button', { name: 'Thu hồi' }));
     await waitFor(() => expect(b.recall).toHaveBeenCalledWith('m2'));
-    fireEvent.click(screen.getAllByText('pin')[0]);
+    fireEvent.click(screen.getAllByText('menu')[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Ghim tin nhắn/ }));
     await waitFor(() => expect(b.pin).toHaveBeenCalledWith('m1', true));
     await act(async () => {
       fireEvent.click(screen.getByText('submit'));
@@ -258,7 +268,7 @@ describe('StaffChatThread (bộ chuyển ConnectBackend → bong bóng/ô soạn
     const b = backend();
     render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
     await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
-    expect(screen.getAllByTestId('bubble')[0].getAttribute('data-reply-per-attachment')).toBe('true');
+    expect(screen.getAllByTestId('bubble')[0].getAttribute('data-can-reply')).toBe('true');
     expect(screen.getAllByTestId('bubble')[0].getAttribute('data-reply-thumb')).toBe('true');
     fireEvent.click(screen.getAllByText('reply-image')[0]);
     expect(screen.getByTestId('reply-attachment').textContent).toBe('att-2');
@@ -320,7 +330,7 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
   });
 
   it('gửi và sửa tin kèm người được nhắc tên; ô soạn có nháp riêng loại "connect" và danh sách người nhắc được', async () => {
-    const b = backend();
+    const b = backend({ kind: 'direct' }, { messages: [msg('m1', 'cus-1', 'customer', 'Báo giá giúp em', 1), { ...msg('m2', ME, 'staff', 'Dạ vâng', 2), createdAt: new Date().toISOString() }] });
     staffApi.editMessage.mockResolvedValue({});
     render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
     await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
@@ -331,7 +341,8 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
       fireEvent.click(screen.getByText('submit-mention'));
     });
     await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: 'Chào @Anh Nam', mentions: ['cus-1'] })));
-    fireEvent.click(screen.getAllByText('edit')[1]);
+    fireEvent.click(screen.getAllByText('menu')[1]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Sửa tin/ }));
     await act(async () => {
       fireEvent.click(screen.getByText('save-edit'));
     });
@@ -640,7 +651,8 @@ describe('StaffChatThread: đợt 2 (tin đang gửi, bảng tin nhóm, ảnh nh
       fireEvent.click(screen.getByRole('button', { name: 'Gửi lại' }));
     });
     expect((b.send.mock.calls[1][1] as { clientId: string }).clientId).toBe(clientId);
-    await waitFor(() => expect(screen.getAllByTestId('bubble').map((el) => el.getAttribute('data-status'))).toEqual(['', '', '']));
+    // Bản chờ biến mất; dòng trạng thái chỉ còn dưới tin CUỐI của mình (như chat nội bộ).
+    await waitFor(() => expect(screen.getAllByTestId('bubble').map((el) => el.getAttribute('data-status'))).toEqual(['', '', 'sent']));
   });
 
   it('nhóm: thanh bảng tin (ghi chú đã ghim, bình chọn đang mở) mở hộp ghi chú/bình chọn đi qua API nhóm của Connect', async () => {

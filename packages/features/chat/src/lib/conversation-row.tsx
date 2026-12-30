@@ -6,10 +6,11 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import styles from './chat.module.scss';
 import { ConversationMenu } from './conversation-menu';
 import type { MenuItemSpec } from './conversation-prefs';
+import { useTouchHold } from './use-long-press';
 
 /**
- * Một dòng của danh sách cuộc trò chuyện kèm menu tuỳ chọn: bấm chuột phải, nút "…" khi rê chuột/tab tới, hoặc phím Menu / Shift+F10.
- * Dùng chung cho chat nội bộ và trao đổi công việc. Nút chính và nút "…" là hai nút anh em (không lồng nhau).
+ * Một dòng của danh sách cuộc trò chuyện kèm menu tuỳ chọn: bấm chuột phải, nút "…" (hiện khi rê chuột/tab tới; màn cảm ứng luôn hiện), nhấn giữ trên màn
+ * cảm ứng, hoặc phím Menu / Shift+F10. Dùng chung cho chat nội bộ và trao đổi công việc. Nút chính và nút "…" là hai nút anh em (không lồng nhau).
  */
 export function ConversationRow({
   label,
@@ -36,6 +37,12 @@ export function ConversationRow({
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setPoint(null), []);
+  // Nhấn giữ trên màn cảm ứng mở menu tại chỗ ngón tay (như chuột phải); nhấc tay sau đó không mở cuộc trò chuyện.
+  const heldAt = useRef(0);
+  const hold = useTouchHold<true>((_target, at) => {
+    heldAt.current = Date.now();
+    setPoint({ x: at.x, y: at.y });
+  }, () => true);
 
   return (
     <div
@@ -43,7 +50,13 @@ export function ConversationRow({
       role="listitem"
       className={rowClassName ? `${styles.itemRow} ${rowClassName}` : styles.itemRow}
       data-menu-open={point ? 'true' : undefined}
+      {...hold.handlers}
       onContextMenu={(event) => {
+        // Android còn bắn `contextmenu` sau cú nhấn giữ vừa mở menu: bỏ qua để không mở thêm menu thứ hai.
+        if (Date.now() - heldAt.current < 1_500) {
+          event.preventDefault();
+          return;
+        }
         // Có menu chung của ứng dụng: góp mục của cuộc trò chuyện vào đó (kèm mục chung của màn).
         if (isContextMenuRootActive()) {
           addContextMenuSection(event, () => ({ id: 'conversation', title: label, items: buildMenu() }));
@@ -57,7 +70,17 @@ export function ConversationRow({
         } else setPoint({ x: event.clientX, y: event.clientY });
       }}
     >
-      <button type="button" aria-current={active ? 'true' : undefined} className={className} onClick={onOpen}>
+      <button
+        type="button"
+        aria-current={active ? 'true' : undefined}
+        className={className}
+        // Nhấn giữ không bật khung "sao chép/chia sẻ" của iOS đè lên menu của dòng.
+        style={{ WebkitTouchCallout: 'none' }}
+        onClick={() => {
+          if (hold.consumeFired()) return;
+          onOpen();
+        }}
+      >
         {children}
       </button>
       {trailing}

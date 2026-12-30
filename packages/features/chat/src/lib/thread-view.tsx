@@ -14,7 +14,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, Bell, BellOff, Lock, PanelRight, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Bell, BellOff, ListTodo, Lock, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { chatReplyThumbUrl, downloadChatAttachment } from './attachments';
 import { chatApi } from './chat-api';
@@ -24,6 +24,7 @@ import { deliveryStatus, mergeMessages, replyPreviewOf, systemText, threadItems,
 import { reconnectDelay } from './chat-refresh-plan';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
+import { useVoiceRecorder, VoiceRecordButton, VoiceRecordingStatus } from './voice-record';
 import { useThreadDrop } from './thread-drop';
 import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ChatReminders, type ReminderDraft } from './chat-reminders';
@@ -41,6 +42,8 @@ import { liveLocation } from './location/live-location';
 import { flashMessage } from './jump-to-message';
 import { useStickToBottom } from './stick-to-bottom';
 import { MessageBubble } from './message-bubble';
+import { MessagePressZone, useMessageActionMenu, type MessageMenuAnchor } from './message-action-menu';
+import { onMessageJump, takeMessageJump } from './message-jump';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
 import { maskLongNumbers, reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
@@ -583,6 +586,15 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
    * Gửi vị trí (tĩnh hoặc chia sẻ trực tiếp). Chia sẻ trực tiếp: máy chủ trả tin kèm hạn, từ đây trang này theo dõi vị trí và báo lên máy chủ cho tới khi
    * hết hạn hoặc bấm dừng. Lỗi được ném lại để hộp chia sẻ hiện ngay trong hộp.
    */
+  // Ghi âm (docs/chat-thao-tac-chuan.md §5): tải tệp âm thanh lên như tệp đính kèm rồi gửi qua cùng hàng chờ gửi (có "Đang gửi"/"Gửi lỗi").
+  const voice = useVoiceRecorder(
+    async (file) => {
+      const attachment = await chatApi.upload(id, file);
+      await send({ body: '', mentions: [], attachments: [attachment], replyTo: null });
+    },
+    (message) => setError(message),
+  );
+
   const sendLocation = useCallback(
     async (location: SendChatLocation) => {
       const result = await chatApi.send(id, { body: '', location, clientId: newClientId() });
@@ -606,14 +618,33 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setSharedVersion((value) => value + 1);
   };
 
+  /** Thu hồi (sau hộp xác nhận của menu tin): lỗi ném ra để hộp báo ngay trong hộp. */
   const recall = async (message: ChatMessageView) => {
-    try {
-      const updated = await chatApi.recall(message.id);
-      setMessages((current) => mergeMessages(current, [updated]));
-      setSharedVersion((value) => value + 1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không thu hồi được tin.');
-    }
+    const updated = await chatApi.recall(message.id);
+    setMessages((current) => mergeMessages(current, [updated]));
+    setSharedVersion((value) => value + 1);
+  };
+
+  /** Xoá chỉ ở phía tôi: tin biến mất khỏi dải tin của mình (mọi thiết bị), người khác vẫn thấy; tin cuối ở danh sách lùi về tin trước đó. */
+  const hide = async (message: ChatMessageView) => {
+    await chatApi.hideMessage(message.id);
+    setMessages((current) => current.filter((item) => item.id !== message.id));
+    setPins((current) => current.filter((pin) => pin.message.id !== message.id));
+    setSharedVersion((value) => value + 1);
+    void loadLatest();
+  };
+
+  /** Lưu / bỏ lưu (Tin nhắn đã lưu): đổi ngay dấu trên tin. */
+  const save = async (message: ChatMessageView, saved: boolean) => {
+    const result = await chatApi.saveMessage(message.id, saved);
+    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, saved: result.saved } : item)));
+  };
+
+  /** Đánh dấu chưa đọc từ tin này: cuộc hiện dấu chưa đọc ở danh sách; đóng khung để dấu còn đó (mở lại là đọc), như Đánh dấu chưa đọc ở danh sách. */
+  const markUnreadFrom = async (message: ChatMessageView) => {
+    const result = await chatApi.markUnreadFrom(message.id);
+    upsert({ ...conversation, markedUnread: true, unreadCount: result.unreadCount });
+    onBack();
   };
 
   const react = async (message: ChatMessageView, reaction: ChatReaction | null) => {
@@ -742,6 +773,68 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     if (target) void jumpTo(target.id).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
   };
 
+  // Mở từ "Tin nhắn đã lưu": tải xong trang tin đầu thì cuộn tới tin (khung đang mở đúng cuộc đó thì cuộn ngay).
+  useEffect(() => {
+    if (loading) return undefined;
+    const jump = () => {
+      const target = takeMessageJump(id);
+      if (target) void jumpTo(target).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+    };
+    jump();
+    return onMessageJump(jump);
+  }, [id, jumpTo, loading]);
+
+  const canPost = mayPostInGroup(conversation);
+  const startReply = (target: ChatMessageView, attachmentId?: string) => {
+    setEditing(null);
+    setReplyTo(target);
+    setReplyAttachment(attachmentId ?? null);
+  };
+  // Menu thao tác tin dùng chung (chuột phải, nút "⋯", Shift+F10, nhấn giữ): cùng mục, cùng thứ tự với chat khách.
+  const menu = useMessageActionMenu<ChatMessageView>({
+    meId: myId,
+    canPost,
+    isPinned: (target) => pins.some((pin) => pin.message.id === target.id),
+    onReact: (target, reaction) => void react(target, reaction),
+    onReply: startReply,
+    onForward: setForwarding,
+    onCopy: (target) => void copyMessageBody(target.body),
+    onDownloadAttachment: downloadChatAttachment,
+    ...(mayPinInGroup(conversation) ? { onPin: (target: ChatMessageView, pin: boolean) => void pinMessage(target, pin) } : {}),
+    onSave: save,
+    onRemind: (target) => setReminderDraft({ title: reminderTitleFromMessage(target.body || 'Tin nhắn'), messageId: target.id }),
+    onMarkUnread: markUnreadFrom,
+    onEdit: (target) => {
+      setReplyTo(null);
+      setReplyAttachment(null);
+      setEditing(target);
+    },
+    ...(canSetAvatar ? { onSetGroupAvatar: (_target: ChatMessageView, attachment: ChatAttachmentView) => void setGroupAvatar(attachment).catch(() => undefined) } : {}),
+    ...(createTask
+      ? {
+          extraItems: (target: ChatMessageView) =>
+            target.kind === 'text' && target.body && !target.sticker
+              ? [
+                  {
+                    id: 'task',
+                    label: 'Tạo việc',
+                    icon: <ListTodo />,
+                    onSelect: () => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId.toLowerCase() ? 'tôi' : nameOf(target.senderId))),
+                  },
+                ]
+              : [],
+        }
+      : {}),
+    onRecall: recall,
+    onHide: hide,
+    onError: (text) => setError(text),
+    onNotice: (text) => toast.success(text),
+  });
+  const openByLongPress = (messageId: string, point: MessageMenuAnchor) => {
+    const target = allMessages.find((message) => message.id === messageId);
+    if (target) menu.open(target, point);
+  };
+
   return (
     <div
       ref={setArea}
@@ -848,6 +941,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               Gửi lời chào để bắt đầu trò chuyện.
             </div>
           ) : null}
+          <MessagePressZone onLongPress={openByLongPress}>
           {items.map((item) => {
             if (item.kind === 'date') return <div key={item.key} className={styles.dateDivider}>{item.label}</div>;
             if (item.kind === 'system') {
@@ -876,42 +970,19 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 nameOf={nameOf}
                 mentionNameOf={mentionNameOf}
                 status={statusOf(message)}
-                onReply={(target, attachmentId) => {
-                  setEditing(null);
-                  setReplyTo(target);
-                  setReplyAttachment(attachmentId ?? null);
-                }}
-                onEdit={(target) => {
-                  setReplyTo(null);
-                  setReplyAttachment(null);
-                  setEditing(target);
-                }}
-                onRecall={(target) => void recall(target)}
+                {...(canPost ? { onReply: startReply } : {})}
                 onReact={(target, reaction) => void react(target, reaction)}
                 onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
                 onJump={(messageId, attachmentId) => void jumpTo(messageId, attachmentId).catch(() => undefined)}
                 onSetGroupAvatar={canSetAvatar ? setGroupAvatar : undefined}
-                onCopy={(target) => void copyMessageBody(target.body)}
                 onOpenDirect={(userId) => void openDirect(userId)}
-                onDownloadAttachment={downloadChatAttachment}
                 onForward={setForwarding}
-                onPin={mayPinInGroup(conversation) ? (target, pin) => void pinMessage(target, pin) : undefined}
-                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId.toLowerCase() ? 'tôi' : nameOf(target.senderId))))}
+                onOpenMenu={menu.open}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
-                extraMenuItems={(target) =>
-                  target.kind === 'text' && !target.isDeleted
-                    ? [
-                        {
-                          id: 'remind',
-                          label: 'Nhắc về tin này',
-                          onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
-                        },
-                      ]
-                    : []
-                }
               />
             );
           })}
+          </MessagePressZone>
         </div>
 
         {unseenBelow ? (
@@ -921,7 +992,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         ) : null}
 
         <div className={styles.typing} aria-live="polite">
-          {typingNames.length > 0 ? (
+          {voice.recording ? (
+            <VoiceRecordingStatus seconds={voice.seconds} />
+          ) : typingNames.length > 0 ? (
             <>
               <span className={styles.typingDots} aria-hidden="true">
                 <span />
@@ -940,7 +1013,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           ) : null}
         </div>
 
-        {mayPostInGroup(conversation) ? (
+        {canPost ? (
           <Composer
             ref={composer}
             conversationId={id}
@@ -965,6 +1038,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               send({ body: '', mentions: [], attachments: [], replyTo: reply, ...(attachmentId ? { replyAttachmentId: attachmentId } : {}), sticker: stickerId })
             }
             allowLiveLocation={conversation.kind !== 'company'}
+            trailingTools={<VoiceRecordButton voice={voice} disabled={Boolean(editing)} />}
+            conversationTitle={title}
             draftKind="chat"
             onRestoreContext={(context) => {
               if (context.editing) {
@@ -1024,6 +1099,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           />
         </>
       ) : null}
+
+      {menu.element}
 
       {forwarding ? (
         <ForwardDialog

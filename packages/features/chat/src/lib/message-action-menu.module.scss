@@ -1,0 +1,300 @@
+/*
+ * Menu thao tác tin nhắn dùng chung cho MỌI khung chat (chat nội bộ, chat khách hai phía, trao đổi công việc) và danh sách "Tin nhắn đã lưu".
+ * Màu lấy theo giao diện của ứng dụng (`--ep-*`, `--ept-*`) nên menu sáng/tối cùng khung chat, như menu của Zalo bản máy tính.
+ */
+$surface: var(--ep-surface, var(--ept-surface, #ffffff));
+$text: var(--ep-text, var(--ept-text, #18181b));
+$muted: var(--ept-neutral-500, #64748b);
+$border: var(--ept-neutral-200, #e2e8f0);
+$hover: var(--ept-neutral-100, #f1f5f9);
+$danger: var(--ept-danger-600, #c22121);
+
+/* Vùng dải tin: nhấn giữ mở menu. Màn cảm ứng: không hiện khung chọn chữ / "sao chép" của hệ điều hành khi nhấn giữ một tin. */
+.pressZone {
+  display: contents;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .pressZone [data-message-id] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.scrim {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  background: transparent;
+}
+
+.menu {
+  position: fixed;
+  z-index: 1201;
+  box-sizing: border-box;
+  width: 236px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid $border;
+  border-radius: 12px;
+  background: $surface;
+  box-shadow: 0 12px 32px rgb(15 23 42 / 18%);
+  color: $text;
+  font: 400 13.5px/1.35 var(--font-sans, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+  text-align: left;
+  scrollbar-width: thin;
+}
+
+.reactions {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  margin: 0 0 4px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid $border;
+}
+
+.reaction {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: $muted;
+  cursor: pointer;
+  place-items: center;
+  transition: transform 0.12s ease;
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: $hover;
+    transform: scale(1.12);
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--ept-primary-100, #fff6d8);
+    color: var(--ept-warning-800, #895806);
+  }
+}
+
+.item {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    outline: none;
+    background: $hover;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
+.icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: $muted;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.label {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note {
+  flex: none;
+  color: $muted;
+  font-size: 11.5px;
+}
+
+.danger {
+  color: $danger;
+
+  .icon {
+    color: $danger;
+  }
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: var(--ept-danger-50, #fceeee);
+  }
+}
+
+.separator {
+  height: 1px;
+  margin: 5px 4px;
+  background: $border;
+}
+
+.footnote {
+  margin: 2px 10px 4px;
+  color: $muted;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* ------------------------------ Tin nhắn đã lưu ------------------------------ */
+.saved {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.savedScope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.savedChip {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 10px;
+  border: 1px solid $border;
+  border-radius: 999px;
+  background: $surface;
+  color: $text;
+  font: inherit;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &[aria-selected='true'] {
+    border-color: var(--ept-accent-strong, #e0b109);
+    background: var(--ept-primary-100, #fff6d8);
+  }
+}
+
+.savedList {
+  display: grid;
+  gap: 8px;
+}
+
+.savedCard {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid $border;
+  border-radius: 12px;
+  background: $surface;
+}
+
+.savedHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: $muted;
+  font-size: 12px;
+
+  b {
+    overflow: hidden;
+    min-width: 0;
+    color: $text;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  span {
+    flex: none;
+  }
+}
+
+.savedBody {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.savedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.savedButton {
+  padding: 4px 10px;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: $surface;
+  color: $text;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: $hover;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+.savedPrimary {
+  border-color: var(--ept-accent, #ffc90a);
+  background: var(--ept-accent, #ffc90a);
+  color: var(--ept-primary-contrast, #18181b);
+
+  &:hover:not(:disabled) {
+    background: var(--ept-accent-strong, #e0b109);
+  }
+}
+
+.savedMuted {
+  margin: 0;
+  color: $muted;
+  font-size: 13px;
+}
+
+.savedError {
+  margin: 0;
+  color: $danger;
+  font-size: 13px;
+}

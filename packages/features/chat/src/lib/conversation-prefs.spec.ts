@@ -113,6 +113,46 @@ describe('conversationMenuItems', () => {
     items.find((item) => item.id === 'rename-group')?.onSelect?.();
     expect(onRenameGroup).toHaveBeenCalled();
   });
+  it('chuẩn mục 4: đủ mục theo đúng thứ tự (1-1 / nhóm / chủ nhóm), mục riêng sau Ẩn trò chuyện, nhóm đỏ sau một vạch', () => {
+    const direct = conversationMenuItems(input({ onRename: jest.fn(), onClearHistory: jest.fn(), extraItems: [{ id: 'assign', label: 'Chuyển phụ trách' }] }));
+    expect(direct.map((item) => item.label)).toEqual([
+      'Ghim hội thoại',
+      'Đánh dấu chưa đọc',
+      'Đổi tên gợi nhớ',
+      'Thêm vào nhóm',
+      'Tắt thông báo',
+      'Ẩn trò chuyện',
+      'Chuyển phụ trách',
+      'Xoá lịch sử trò chuyện',
+      'Xoá hội thoại',
+    ]);
+    expect(direct.filter((item) => item.separatorBefore).map((item) => item.label)).toEqual(['Xoá lịch sử trò chuyện']);
+    expect(direct.filter((item) => item.danger).map((item) => item.label)).toEqual(['Xoá lịch sử trò chuyện', 'Xoá hội thoại']);
+    const owner = conversationMenuItems(input({ canAddToGroup: false, onRenameGroup: jest.fn(), onClearHistory: jest.fn(), onLeave: jest.fn(), onDissolve: jest.fn() }));
+    expect(owner.map((item) => item.label)).toEqual([
+      'Ghim hội thoại',
+      'Đánh dấu chưa đọc',
+      'Đổi tên nhóm',
+      'Tắt thông báo',
+      'Ẩn trò chuyện',
+      'Xoá lịch sử trò chuyện',
+      'Rời nhóm',
+      'Giải tán nhóm',
+      'Xoá hội thoại',
+    ]);
+    // Thành viên thường: không có Giải tán nhóm.
+    expect(labels({ canAddToGroup: false, onLeave: jest.fn() }).slice(-2)).toEqual(['Rời nhóm', 'Xoá hội thoại']);
+  });
+  it('trao đổi công việc: "Xem chi tiết" là mục riêng sau Ẩn trò chuyện', () => {
+    expect(labels({ canAddToGroup: false, onOpenDetail: jest.fn(), detailLabel: 'Xem chi tiết công việc' })).toEqual([
+      'Ghim hội thoại',
+      'Đánh dấu chưa đọc',
+      'Tắt thông báo',
+      'Ẩn trò chuyện',
+      'Xem chi tiết công việc',
+      'Xoá hội thoại',
+    ]);
+  });
   it('nhãn đổi theo trạng thái: bỏ ghim, đã đọc, bật thông báo', () => {
     expect(labels({ pinned: true, unread: true, muted: true })).toEqual(['Bỏ ghim hội thoại', 'Đánh dấu đã đọc', 'Thêm vào nhóm', 'Bật thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
@@ -123,7 +163,7 @@ describe('conversationMenuItems', () => {
   it('tắt thông báo có 4 lựa chọn; chọn gọi onMute với hạn tương ứng', () => {
     const onMute = jest.fn();
     const mute = conversationMenuItems(input({ onMute })).find((item) => item.id === 'mute')!;
-    expect(mute.children!.map((item) => item.label)).toEqual(['Trong 1 giờ', 'Trong 4 giờ', 'Cho đến 8:00 sáng mai', 'Cho đến khi mở lại']);
+    expect(mute.children!.map((item) => item.label)).toEqual(['1 giờ', '4 giờ', 'Đến 8 giờ sáng', 'Cho đến khi bật lại']);
     mute.children![0]!.onSelect!();
     mute.children![3]!.onSelect!();
     expect(onMute).toHaveBeenNthCalledWith(1, new Date(NOW.getTime() + 3_600_000).toISOString());

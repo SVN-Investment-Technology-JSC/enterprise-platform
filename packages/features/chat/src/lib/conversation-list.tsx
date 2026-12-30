@@ -18,6 +18,8 @@ import { useDraftTexts } from './chat-draft-react';
 import { ConversationMenu } from './conversation-menu';
 import type { MenuItemSpec } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
+import { requestMessageJump } from './message-jump';
+import { ChatSavedMessagesDialog } from './saved-messages';
 import { ChatSearchBox } from './chat-search-box';
 import { rankByName } from './name-rank';
 import { AliasDialog } from './alias-dialog';
@@ -156,6 +158,7 @@ export function ConversationList({
     return () => observer.disconnect();
   }, []);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  const [savedOpen, setSavedOpen] = useState(false);
 
   // Chat 1-1 hiện tên gợi nhớ của mình nếu có; nhóm và cuộc chung luôn là tên nhóm.
   const titleOf = (conversation: ChatConversationView) =>
@@ -270,6 +273,7 @@ export function ConversationList({
       onClearHistory: actions.clearHistory ? () => setExternalDialog({ type: 'clear', item }) : undefined,
       onLeave: group && !item.dissolved && actions.leave ? () => setExternalDialog({ type: 'leave', item }) : undefined,
       onDissolve: group && !item.dissolved && item.myRole === 'owner' && actions.dissolve ? () => setExternalDialog({ type: 'dissolve', item }) : undefined,
+      ...(actions.menuExtras ? { extraItems: actions.menuExtras(item) } : {}),
     });
   };
   // Xong một thao tác qua hộp thoại: sửa tạm mục rồi xin nguồn tải lại.
@@ -321,7 +325,10 @@ export function ConversationList({
   if (onOpenSettings) commonMenuItems.push({ id: 'settings', label: 'Cài đặt chat', onSelect: onOpenSettings });
   const sourceTakesMenu = segment !== 'internal' && Boolean(external?.renderToolbar);
   const sourceMenuItems = sourceTakesMenu ? commonMenuItems : [];
-  const ownMenuItems = sourceTakesMenu ? [] : commonMenuItems;
+  // Tab Nội bộ: "Tin nhắn đã lưu" của chat nội bộ đứng đầu menu ⋯ (tab Khách hàng có mục cùng tên của nguồn).
+  const ownMenuItems: MenuItemSpec[] = sourceTakesMenu
+    ? []
+    : [...(customersOnly ? [] : [{ id: 'saved-messages', label: 'Tin nhắn đã lưu', onSelect: () => setSavedOpen(true) }]), ...commonMenuItems];
 
   const peerOf = (conversation: ChatConversationView) =>
     people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
@@ -568,6 +575,18 @@ export function ConversationList({
           description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện 1-1. Tên thật và tên trong nhóm không thay đổi."
           onSave={(alias) => saveAlias(renaming.userId, alias)}
           onClose={() => setRenaming(null)}
+        />
+      ) : null}
+      {savedOpen ? (
+        <ChatSavedMessagesDialog
+          me={me.userId}
+          nameOf={nameOf}
+          onOpen={(conversationId, messageId) => {
+            segments?.onChange('internal');
+            setActiveId(conversationId);
+            requestMessageJump(conversationId, messageId);
+          }}
+          onClose={() => setSavedOpen(false)}
         />
       ) : null}
       {renamingGroup ? (

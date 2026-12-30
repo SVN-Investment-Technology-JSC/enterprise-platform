@@ -17,11 +17,15 @@ import {
   type SaveChatNoteRequest,
   type UpdateChatGroupSettingsRequest,
   type ChatLocationTrailResponse,
+  type ChatMarkUnreadResponse,
   type ChatMessagePage,
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
   type ChatReadAllResponse,
+  type ChatSaveMessageResponse,
+  type ChatSavedMessagePage,
+  type ChatSavedMessagesQuery,
   type ChatSettings,
   type UpdateChatSettingsRequest,
   type ChatReaction,
@@ -167,6 +171,22 @@ export const chatApi = {
   /** Ghim / bỏ ghim một tin ở đầu cuộc (cả cuộc đều thấy); trả danh sách tin ghim. */
   pin: (id: string) => request<ChatPinList>(`${message(id)}/pin`, { method: 'PUT' }),
   unpin: (id: string) => request<ChatPinList>(`${message(id)}/pin`, { method: 'DELETE' }),
+  /* ---- Thao tác tin theo từng người (migration 0095): chỉ phía mình, người khác không biết ---- */
+  /** "Xoá chỉ ở phía tôi": tin biến mất với mình trên mọi thiết bị (tin đã lưu thì bỏ lưu luôn); người khác vẫn thấy. */
+  hideMessage: (id: string) => request<void>(`${message(id)}/hide`, { method: 'POST' }),
+  /** Lưu (`saved: true`) / bỏ lưu một tin; vượt `CHAT_SAVED_MESSAGES_MAX` hoặc tin đã thu hồi thì máy chủ trả 409 kèm lời báo. */
+  saveMessage: (id: string, saved: boolean) => request<ChatSaveMessageResponse>(`${message(id)}/save`, { method: saved ? 'PUT' : 'DELETE' }),
+  /** "Tin nhắn đã lưu", mới lưu trước; trang kế bằng `before` = `nextBefore`. */
+  savedMessages: (params: ChatSavedMessagesQuery = {}) => {
+    const query = new URLSearchParams();
+    if (params.conversationId) query.set('conversationId', params.conversationId);
+    if (params.before) query.set('before', params.before);
+    if (params.limit) query.set('limit', String(params.limit));
+    const suffix = query.toString();
+    return request<ChatSavedMessagePage>(`${CHAT_API_ROOT}/saved-messages${suffix ? `?${suffix}` : ''}`);
+  },
+  /** "Đánh dấu chưa đọc từ tin này": trả số chưa đọc mới của cuộc (mở/đọc lại cuộc là hết). */
+  markUnreadFrom: (id: string) => request<ChatMarkUnreadResponse>(`${message(id)}/unread`, { method: 'POST' }),
   /** Chuyển tiếp tin (chữ và tệp) sang các cuộc khác của mình. */
   forward: (id: string, conversationIds: readonly string[]) =>
     request<ForwardChatMessageResponse>(`${message(id)}/forward`, json('POST', { conversationIds })),

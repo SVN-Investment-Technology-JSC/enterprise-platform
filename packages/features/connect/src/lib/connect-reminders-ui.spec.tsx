@@ -102,7 +102,7 @@ describe('Nhắc hẹn trong chat với khách (giao diện)', () => {
     expect(connectReminderAdapter({ kind: 'staff' } as never, 'c1')).toBeNull();
   });
 
-  it('khách: nút "Nhắc hẹn" ở đầu khung mở danh sách (thấy nhắc cả cuộc của nhân viên); "Nhắc về tin này" mở hộp tạo điền sẵn, không có "Cả cuộc"', async () => {
+  it('khách: nút "Nhắc hẹn" ở đầu khung mở danh sách (thấy nhắc cả cuộc của nhân viên); mục "Nhắc hẹn" của tin mở hộp tạo điền sẵn, không có "Cả cuộc"', async () => {
     const { b, reminders } = backend('customer', [reminder({})]);
     render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);
     await screen.findByText('Mai giao hàng nhé');
@@ -113,7 +113,7 @@ describe('Nhắc hẹn trong chat với khách (giao diện)', () => {
     expect(reminders.list).toHaveBeenCalledWith('c1');
 
     fireEvent.contextMenu(bubbleOf('Mai giao hàng nhé'), { clientX: 20, clientY: 20 });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Nhắc về tin này/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Nhắc hẹn/ }));
     const title = (await screen.findByPlaceholderText('Ví dụ: Gửi báo giá cho khách')) as HTMLInputElement;
     expect(title.value).toBe('Mai giao hàng nhé');
     expect(screen.queryByLabelText('Cả cuộc')).toBeNull();

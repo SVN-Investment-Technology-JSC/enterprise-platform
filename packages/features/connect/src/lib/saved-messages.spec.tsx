@@ -57,7 +57,7 @@ describe('Tin nhắn đã lưu', () => {
   });
 
   it('chữ ngắn của tin: thu hồi, thẻ nghiệp vụ, nhãn dán, tệp', () => {
-    expect(messageExcerpt({ body: 'x', attachments: [], kind: 'text', isDeleted: true } as never)).toBe('Tin nhắn đã bị thu hồi');
+    expect(messageExcerpt({ body: 'x', attachments: [], kind: 'text', isDeleted: true } as never)).toBe('Tin nhắn đã được thu hồi');
     expect(messageExcerpt({ body: '', attachments: [], kind: 'erp_card', isDeleted: false, erpCard: { code: 'SO-1042', title: 'Đơn hàng' } } as never)).toBe('SO-1042 Đơn hàng');
     expect(messageExcerpt({ body: '[Nhãn dán]', attachments: [], kind: 'text', sticker: 'noto-1f600', isDeleted: false } as never)).toBe('[Nhãn dán]');
     expect(messageExcerpt({ body: '', attachments: [{}, {}], kind: 'text', isDeleted: false } as never)).toBe('2 tệp đính kèm');

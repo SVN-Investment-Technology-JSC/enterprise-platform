@@ -111,7 +111,7 @@ describe('ConversationList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('direct', { pinned: true });
     openMenu('Nguyễn An');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect(mockSetPrefs).toHaveBeenCalledWith('direct', { muted: true, mutedUntil: null });
     openMenu('Nguyễn An');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
@@ -410,7 +410,7 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
   });
   const groupItem = (over: Partial<ChatListItem> = {}): ChatListItem =>
     customer({ id: 'g1', title: 'Nhóm Solar', kind: 'group', myRole: 'owner', lastMessageAt: '2026-12-04T01:00:00Z', ...over });
-  const makeActions = (): jest.Mocked<Required<Omit<ChatListActions, 'AddToGroup'>>> & Pick<ChatListActions, 'AddToGroup'> => ({
+  const makeActions = (): jest.Mocked<Required<Omit<ChatListActions, 'AddToGroup' | 'menuExtras'>>> & Pick<ChatListActions, 'AddToGroup' | 'menuExtras'> => ({
     setPrefs: jest.fn().mockResolvedValue(undefined),
     markRead: jest.fn().mockResolvedValue(undefined),
     readAll: jest.fn().mockResolvedValue(2),
@@ -455,6 +455,13 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
     expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Giải tán nhóm', 'Xoá hội thoại']);
   });
 
+  it('mục riêng của nguồn (nhân viên với khách: chuyển phụ trách…) đứng sau "Ẩn trò chuyện", trước nhóm mục đỏ', () => {
+    const actions = { ...makeActions(), menuExtras: () => [{ id: 'assign', label: 'Chuyển phụ trách' }] };
+    render(<Harness items={[customer()]} actions={actions} />);
+    openMenu('Chị Mai');
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Chuyển phụ trách', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại']);
+  });
+
   it('nhóm: thành viên thường không có Giải tán; nhóm đã giải tán không đổi tên/rời/giải tán', () => {
     render(<Harness items={[groupItem({ myRole: 'member' }), groupItem({ id: 'g2', title: 'Nhóm cũ', dissolved: true })]} actions={makeActions()} />);
     openMenu('Nhóm Solar');
@@ -479,7 +486,7 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     openMenu('Chị Mai');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '1 giờ' }));
     expect(actions.setPrefs).toHaveBeenCalledWith('k1', { muted: true, mutedUntil: expect.any(String) });
     openMenu('Chị Mai');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu chưa đọc' }));
@@ -679,7 +686,7 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.queryByRole('button', { name: 'Cài đặt chat' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Cài đặt chat']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Cài đặt chat']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cài đặt chat' }));
     expect(onOpenSettings).toHaveBeenCalled();
   });
@@ -689,13 +696,15 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     const view = render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Đánh dấu đã đọc tất cả']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Đánh dấu đã đọc tất cả']);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
     width = 420;
     act(() => observed?.());
     view.rerender(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
+    // Menu ⋯ chỉ còn "Tin nhắn đã lưu".
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    expect(labels()).toEqual(['Tin nhắn đã lưu']);
   });
 
   it('nguồn ngoài tự vẽ ảnh dòng (ảnh nhóm khách thật); trả null thì dùng ảnh mặc định', () => {

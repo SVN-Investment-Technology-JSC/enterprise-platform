@@ -245,6 +245,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0093-nhat-ky-hoat-dong', path: 'tenant/core/0093-nhat-ky-hoat-dong.sql' },
   // Ẩn trạng thái hoạt động: cột `chat_schema.user_settings.hide_presence`. Không gán quyền.
   { version: '0094-an-trang-thai-hoat-dong', path: 'tenant/core/0094-an-trang-thai-hoat-dong.sql' },
+  // Chat nội bộ: "Lưu tin nhắn" (`chat_schema.saved_messages`) và "Xoá chỉ ở phía tôi" (`chat_schema.message_hides`) theo từng người. Không gán quyền.
+  { version: '0095-chat-luu-an-tin', path: 'tenant/core/0095-chat-luu-an-tin.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

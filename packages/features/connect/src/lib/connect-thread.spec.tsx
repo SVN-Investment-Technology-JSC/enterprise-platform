@@ -93,8 +93,10 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     expect(screen.getByRole('link', { name: /Mở bản đồ/ }).getAttribute('href')).toContain('10.5');
     await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toBe('https://files.test/a1'));
     expect(screen.getByRole('button', { name: 'Mở bao-gia.pdf' })).toBeTruthy();
-    // Tin của mình: giờ + trạng thái ngay trong bong bóng như mẫu màn 12 ("10:42 ✔✔ Đã xem").
-    expect(screen.getByText(/^\d{2}:\d{2} ✔✔ Đã xem$/)).toBeTruthy();
+    // Tin CUỐI của mình: dòng "Đã xem" dưới bong bóng (như chat nội bộ), không có dấu ✔ trong bong bóng; giờ HH:mm trong mọi bong bóng.
+    expect(screen.getByText('Đã xem')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/✔/);
+    expect(document.querySelectorAll('time').length).toBeGreaterThan(0);
     // Ngày phân cách và ô soạn của chat nội bộ (emoji/nhãn dán, đính kèm, ghi âm).
     expect(screen.getAllByText(dayLabel('2026-12-16T09:00:00Z')).length).toBeGreaterThan(0);
     expect(screen.getByRole('textbox', { name: 'Nhập tin nhắn' })).toBeTruthy();
@@ -156,9 +158,9 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     for (const hidden of [/Phụ trách/, /Ghi chú nội bộ/, /Nhãn/, /Chia sẻ/]) expect(panel.textContent).not.toMatch(hidden);
     // Tắt thông báo có hạn như chat nội bộ: chọn thời hạn trong menu.
     fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
-    expect(screen.getByRole('menuitem', { name: 'Trong 1 giờ' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Cho đến 8:00 sáng mai' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    expect(screen.getByRole('menuitem', { name: '1 giờ' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Đến 8 giờ sáng' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: null }));
     // 1-1: có "Đổi tên gợi nhớ", "Xoá hội thoại"; không có "Rời nhóm"/"Giải tán nhóm".
     expect(screen.getByRole('button', { name: 'Đổi tên gợi nhớ' })).toBeTruthy();
@@ -496,7 +498,7 @@ describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo 
     expect(onCall).toHaveBeenCalledWith('video', 'Nhân viên An');
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác hội thoại' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /Tắt thông báo cuộc này/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: null }));
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác hội thoại' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Tìm tin nhắn' }));

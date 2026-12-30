@@ -1,0 +1,27 @@
+.recording {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ept-danger-600, #b91c1c);
+  font-weight: 600;
+}
+
+.recordDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--ept-danger-500, #dc2626);
+  animation: recordPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes recordPulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recordDot {
+    animation: none;
+  }
+}

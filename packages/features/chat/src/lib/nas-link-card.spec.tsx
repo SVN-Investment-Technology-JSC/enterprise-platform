@@ -39,7 +39,7 @@ function view(body: string): ChatMessageView {
 
 function show(body: string) {
   return render(
-    <MessageBubble message={view(body)} me={ME} mine={false} first last showSender nameOf={() => 'Nguyễn Văn An'} onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} />,
+    <MessageBubble message={view(body)} me={ME} mine={false} first last showSender nameOf={() => 'Nguyễn Văn An'} onReply={jest.fn()} onReact={jest.fn()} />,
   );
 }
 
