@@ -26,7 +26,9 @@ import {
   leaveDescription,
   REMOTE_ON_HALF_SYMBOL,
   REMOTE_ON_LABEL,
+  isRestDayTrip,
   remoteOnSymbol,
+  restDayTripNote,
 } from './timesheet-board-format';
 
 function Kpi({
@@ -402,6 +404,17 @@ function DayStatusChip({ day }: { day: HrmBoardDay }) {
         <span aria-hidden="true" className={`size-1.5 rounded-full ${DAY_TONE_DOT[dayTone(day, todayIso())]}`} />
         {boardStatusLabel(day.status)}
       </span>
+      {isRestDayTrip(day) && (
+        <span
+          data-testid="day-rest-trip"
+          title={restDayTripNote(day) ?? undefined}
+          className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700"
+        >
+          {day.kind === 'HOLIDAY'
+            ? `Ngày lễ${day.holidayName ? ` ${day.holidayName}` : ''} · có công tác phí`
+            : 'Ngày nghỉ · 0 công, có công tác phí'}
+        </span>
+      )}
       <AttendanceSourceChip source={day.attendanceSource} />
       {day.remote === true && (
         <span

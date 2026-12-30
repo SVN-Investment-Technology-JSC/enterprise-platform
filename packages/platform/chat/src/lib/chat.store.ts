@@ -80,6 +80,22 @@ const unreadKind = (alias: string, userParam: string) =>
   `(${alias}.kind = 'text' OR (${alias}.kind = 'call' AND ${alias}.call_meta -> 'participants' @> ` +
   `jsonb_build_array(jsonb_build_object('userId', ${userParam}::uuid::text, 'status', 'missed'))))`;
 
+/**
+ * Tin chỉ dành cho một số người: `system_event.audience` (mảng id viết thường) — hiện dùng cho "Rời nhóm trong im lặng", chỉ
+ * trưởng/phó nhóm lúc đó thấy. Tin không có `audience` thì ai trong cuộc cũng thấy (mọi tin cũ).
+ */
+const visibleTo = (alias: string, userParam: string) =>
+  `(${alias}.system_event IS NULL OR NOT (${alias}.system_event ? 'audience') OR ${alias}.system_event -> 'audience' ? lower(${userParam}::text))`;
+
+/** Bỏ danh sách người được xem (`audience`) trước khi trả tin ra ngoài: chỉ máy chủ cần nó. */
+function publicSystemEvent(event: ChatSystemEvent | null | undefined): ChatSystemEvent | null {
+  if (!event) return null;
+  if (!('audience' in event)) return event;
+  const rest: Record<string, unknown> = { ...event };
+  delete rest['audience'];
+  return rest as unknown as ChatSystemEvent;
+}
+
 function iso(value: unknown): string {
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 }
@@ -822,6 +838,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
          SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.call_meta, x.created_at, x.mentions
            FROM chat_schema.messages x
           WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
+            AND ${visibleTo('x', '$1')}
           ORDER BY x.created_at DESC, x.id DESC
           LIMIT 1
        ) last ON true
@@ -848,7 +865,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
         attachmentCount: row.m_is_deleted ? 0 : Number(row.m_attachments ?? 0),
         hasImage: !row.m_is_deleted && Boolean(row.m_has_image),
         isDeleted: Boolean(row.m_is_deleted),
-        systemEvent: row.m_system_event ?? null,
+        systemEvent: publicSystemEvent(row.m_system_event),
         ...(row.m_call_meta ? { call: row.m_call_meta } : {}),
         createdAt: iso(row.m_created_at),
         mentionsMe: !row.m_is_deleted && Boolean(row.m_mentions_me),
@@ -971,6 +988,7 @@ export async function listMessages(
   before: string | null,
   limit: number,
   clearedAt: string | null = null,
+  viewerId: string | null = null,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
   const result = await db.query<MessageRow>(
     `${MESSAGE_SELECT}
@@ -978,9 +996,10 @@ export async function listMessages(
         AND ($4::timestamptz IS NULL OR m.created_at > $4::timestamptz)
         AND ($2::uuid IS NULL OR (m.created_at, m.id) < (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $2::uuid AND b.conversation_id = $1))
+        AND ($5::uuid IS NULL OR ${visibleTo('m', '$5')})
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT $3`,
-    [conversationId, before, limit + 1, clearedAt],
+    [conversationId, before, limit + 1, clearedAt, viewerId],
   );
   const rows = result.rows.slice(0, limit).reverse();
   return { messages: await hydrate(db, rows), hasMore: result.rows.length > limit };
@@ -1160,7 +1179,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
       : null,
     attachments: row.is_deleted ? [] : (filesOf.get(row.id) ?? []),
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
-    systemEvent: openSystemEvent(cipher, row.system_event ?? null),
+    systemEvent: publicSystemEvent(openSystemEvent(cipher, row.system_event ?? null)),
     ...(row.call_meta ? { call: row.call_meta } : {}),
     ...((stored) => (stored ? { location: locationView(stored, new Date()) } : {}))(locationOf(cipher, row)),
     ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
@@ -1285,6 +1304,11 @@ export async function insertMessage(
     readonly stickerId?: string;
     /** Ảnh/tệp cụ thể của tin `replyToId` được trả lời (migration 0069); chỉ truyền khi tenant đã có cột và người gửi chọn một ảnh. */
     readonly replyToAttachmentId?: string;
+    /**
+     * `false`: không dời `last_message_at` của cuộc (cuộc không nhảy lên đầu danh sách). Dùng cho tin chỉ vài người thấy
+     * (rời nhóm trong im lặng), để người khác không thấy nhóm bỗng lên đầu mà không có tin nào.
+     */
+    readonly touchConversation?: boolean;
   },
 ): Promise<{ id: string; createdAt: string }> {
   // Mã hoá khi lưu: `has_link`, `mentions` đã tính từ bản rõ ở tầng gọi; độ dài bản rõ cũng đã kiểm ở tầng gọi (CHAT_MAX_BODY_LENGTH).
@@ -1339,10 +1363,12 @@ export async function insertMessage(
     values,
   );
   const row = result.rows[0];
-  await db.query(
-    `UPDATE chat_schema.conversations SET last_message_at = GREATEST(COALESCE(last_message_at, $2), $2), updated_at = now() WHERE id = $1`,
-    [input.conversationId, row.created_at],
-  );
+  if (input.touchConversation !== false) {
+    await db.query(
+      `UPDATE chat_schema.conversations SET last_message_at = GREATEST(COALESCE(last_message_at, $2), $2), updated_at = now() WHERE id = $1`,
+      [input.conversationId, row.created_at],
+    );
+  }
   return { id: row.id, createdAt: iso(row.created_at) };
 }
 

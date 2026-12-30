@@ -11,6 +11,7 @@ import {
   dayRequestKindLabel,
   formatDateTimeVn,
   formatUnits,
+  isRestDayTrip,
   remoteOnSymbol,
 } from './timesheet-board-format';
 
@@ -126,6 +127,8 @@ export function myCellText(day: HrmBoardDay | undefined, today: string): string 
     return '-';
   }
   if (day.status === 'NO_SCHEDULE') return '-';
+  // Công tác vào ngày nghỉ tuần / lễ: ô ghi CT (ngày nghỉ 0 công; công lễ có lương vẫn ở chi tiết ngày).
+  if (isRestDayTrip(day)) return 'CT';
   if (day.workdayUnits > 0) return dayCoefficient(day).text;
   if (day.kind === 'HOLIDAY') return 'L';
   if (day.kind === 'OFF') return 'OFF';
@@ -166,6 +169,11 @@ export function monthCellNumber(day: HrmBoardDay, today: string): MonthCellNumbe
   if (day.status === 'HOLIDAY') {
     const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
     return { text: `${formatUnits(units > 0 ? units : 1)}L`, tone: 'ok' };
+  }
+  if (isRestDayTrip(day)) {
+    // Ngày nghỉ / lễ có công tác: không có công công tác; lễ có lương giữ số công lễ.
+    const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
+    return { text: units > 0 ? `${formatUnits(units)}CT` : 'CT', tone: 'ok' };
   }
   if (day.status === 'TRIP') return { text: `${formatUnits(tripUnits(day))}CT`, tone: 'ok' };
   const leave = day.leave;
@@ -261,7 +269,7 @@ export function myMonthStats(employee: HrmBoardEmployee): MyStat[] {
       key: 'standard',
       label: 'Công chuẩn',
       value: standard ? formatUnits(standard.workdays) : formatUnits(plannedDays),
-      hint: standard?.mode === 'FIXED' || standard?.mode === 'MINUTES' ? 'Cố định theo cấu hình' : 'Động theo ngày công của tháng',
+      hint: standard?.mode === 'FIXED' || standard?.mode === 'MINUTES' ? 'Cố định theo cấu hình' : 'Động theo các ngày đã phân ca',
     },
     { key: 'late', label: 'Đi trễ', value: `${t.lateDays} ngày`, hint: `${t.lateMinutes} phút`, alert: t.lateDays > 0 },
     { key: 'early', label: 'Về sớm', value: `${t.earlyLeaveDays} ngày`, hint: `${t.earlyLeaveMinutes} phút`, alert: t.earlyLeaveDays > 0 },
@@ -533,6 +541,7 @@ export function gridCellText(day: HrmBoardDay | undefined, today: string): strin
   if (isFutureDay(day, today)) return isHolidayDay(day) ? 'L' : day.shiftCode ? shortShiftCode(day.shiftCode) : day.kind === 'OFF' ? '' : '-';
   if (day.status === 'ABSENT') return 'KP';
   if (day.status === 'ABNORMAL') return '!';
+  if (isRestDayTrip(day)) return 'CT';
   if (day.kind === 'OFF') return '';
   if (day.status === 'NO_SCHEDULE') return '-';
   if (day.workdayUnits > 0) return formatUnits(day.workdayUnits);
@@ -606,6 +615,7 @@ export function myCellContent(
   if (day.status === 'HOLIDAY') return { text: 'L', units: '' };
   if (day.status === 'OFF') return { text: 'OFF', units: '' };
   if (day.status === 'NO_SCHEDULE') return { text: '-', units: '' };
+  if (isRestDayTrip(day)) return { text: 'CT', units: '' };
   // Vắng không phép hoặc thiếu dữ liệu chấm công: số công 0 (hiện đỏ).
   if (day.status === 'ABSENT') return { text: '', units: '0' };
   if (day.workedMinutes > 0 || day.leave) return { text: '', units: dayCoefficient(day).text };
@@ -641,7 +651,10 @@ export function dayStatusPill(day: HrmBoardDay, today: string): DayStatusPill {
     case 'absent':
       return { label: 'Nghỉ không phép', className: 'border-red-200 bg-red-50 text-red-700' };
     case 'trip':
-      return { label: 'Công tác', className: 'border-indigo-200 bg-indigo-50 text-indigo-700' };
+      return {
+        label: day.kind === 'HOLIDAY' ? 'Công tác (ngày lễ)' : day.kind === 'OFF' ? 'Công tác (ngày nghỉ)' : 'Công tác',
+        className: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+      };
     case 'abnormal':
       return { label: 'Bất thường', className: 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700' };
     case 'off':

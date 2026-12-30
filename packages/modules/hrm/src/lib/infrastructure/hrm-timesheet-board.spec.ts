@@ -6,6 +6,8 @@ import {
   loadBoard,
   resolveScheduleBatch,
   shiftWindowOf,
+  standardScheduledUnits,
+  storedDay,
   sumBoardTotals,
   zonedMs,
   type BoardDayInput,
@@ -343,6 +345,12 @@ const scenarios: Scenario[] = [
   { name: 'nghỉ không lương cả ngày nhưng có chấm vào lẻ', leaves: [{ paid_minutes: 0, quantity: 1, annual: false, paid: false }], events: [punch(MON, '08:00', 'IN')] },
   { name: 'công tác nhưng có chấm vào lẻ', trip: true, events: [punch(MON, '08:00', 'IN')] },
   { name: 'công tác ngày chưa phân ca', trip: true, noShift: true, scheduleDayType: null },
+  { name: 'công tác Chủ nhật chưa phân ca', date: SUN, trip: true, noShift: true, scheduleDayType: null },
+  { name: 'công tác ngày OFF theo lịch phân ca', trip: true, noShift: true, scheduleDayType: 'OFF' },
+  { name: 'công tác Chủ nhật có tăng ca đã duyệt', date: SUN, trip: true, noShift: true, scheduleDayType: null, ot: { approved: 120, start: '08:00', end: '10:00' } },
+  { name: 'công tác ngày lễ có lương (lễ còn ca)', trip: true, calendar: { day_kind: 'HOLIDAY', paid: true } },
+  { name: 'công tác ngày lễ không lương (lễ còn ca)', trip: true, calendar: { day_kind: 'HOLIDAY', paid: false } },
+  { name: 'công tác ngày lễ không lương, không ca', trip: true, noShift: true, scheduleDayType: null, calendar: { day_kind: 'HOLIDAY', paid: false } },
   { name: 'nghỉ nửa ngày + quên ra buổi chiều', leaves: [{ paid_minutes: 240, quantity: 0.5, annual: true }], events: [punch(MON, '13:00', 'IN')] },
 ];
 
@@ -653,6 +661,43 @@ describe('computeBoardDay: nghỉ, công tác và lỗi chấm công (quy tắc 
     });
   });
 
+  it('công tác vào Chủ nhật / ngày OFF: hiện CT (TRIP), loại ngày giữ OFF, 0 công', () => {
+    for (const over of [
+      { date: SUN, shift: null, scheduleDayType: null },
+      { shift: null, scheduleDayType: 'OFF' as const },
+    ]) {
+      expect(computeBoardDay(input({ ...over, tripIds: ['t'] }))).toMatchObject({
+        status: 'TRIP',
+        kind: 'OFF',
+        tripId: 't',
+        scheduledMinutes: 0,
+        paidMinutes: 0,
+        workdayUnits: 0,
+        anomalies: [],
+      });
+    }
+    // Có đơn tăng ca: giờ tăng ca như cũ, số công vẫn 0.
+    expect(
+      computeBoardDay(
+        input({ date: SUN, shift: null, scheduleDayType: null, tripIds: ['t'], ot: [{ approvedMinutes: 120, paid: true, startMs: 0, endMs: 0 }] }),
+      ),
+    ).toMatchObject({ status: 'TRIP', kind: 'OFF', otMinutes: 120, workdayUnits: 0 });
+    // Ngày OFF không công tác giữ nguyên.
+    expect(computeBoardDay(input({ date: SUN, shift: null, scheduleDayType: null })).status).toBe('OFF');
+  });
+
+  it('công tác vào ngày lễ: hiện CT, giữ tên lễ và công lễ có lương', () => {
+    expect(
+      computeBoardDay(input({ calendarKind: 'HOLIDAY', calendarPaid: true, calendarName: 'Quốc khánh', tripIds: ['t'] })),
+    ).toMatchObject({ status: 'TRIP', kind: 'HOLIDAY', holidayName: 'Quốc khánh', paidMinutes: 480, workdayUnits: 1 });
+    expect(computeBoardDay(input({ calendarKind: 'HOLIDAY', calendarPaid: false, tripIds: ['t'] }))).toMatchObject({
+      status: 'TRIP',
+      kind: 'HOLIDAY',
+      paidMinutes: 0,
+      workdayUnits: 0,
+    });
+  });
+
   it('công tác ngày chưa có ca: ABNORMAL NO_SHIFT (không che), công tác có ca: trả đủ công', () => {
     expect(
       computeBoardDay(input({ shift: null, scheduleDayType: null, tripIds: ['t'] })),
@@ -676,5 +721,76 @@ describe('computeBoardDay: nghỉ, công tác và lỗi chấm công (quy tắc 
       { kind: 'CORRECTION', id: 'c1', minutes: null, label: null },
       { kind: 'SHIFT_CHANGE', id: 's1', minutes: null, label: null },
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Công tác vào ngày nghỉ / lễ trên dòng đã lưu, tổng tháng và công chuẩn động
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('công tác ngày nghỉ / lễ: dòng đã lưu, tổng và công chuẩn', () => {
+  const shifts = new Map([[SHIFT.id, SHIFT]]);
+  const row = (over: Record<string, unknown>) => ({
+    status: 'OFF',
+    shift_id: null,
+    scheduled_minutes: 0,
+    worked_minutes: 0,
+    paid_minutes: 0,
+    workday_units: 0,
+    late_minutes: 0,
+    early_leave_minutes: 0,
+    ot_minutes: 0,
+    business_trip_request_id: 'trip-1',
+    calculation_snapshot: { dayKind: 'OFF', timezone: TZ },
+    ...over,
+  });
+
+  it('dòng BUSINESS_TRIP của ngày OFF / lễ hiện TRIP, loại ngày giữ nguyên', () => {
+    expect(storedDay(SUN, row({ status: 'BUSINESS_TRIP' }), shifts, [], null, undefined)).toMatchObject({
+      status: 'TRIP',
+      kind: 'OFF',
+      workdayUnits: 0,
+      tripId: 'trip-1',
+    });
+    expect(
+      storedDay(
+        MON,
+        row({ status: 'BUSINESS_TRIP', shift_id: SHIFT.id, scheduled_minutes: 480, paid_minutes: 480, workday_units: 1, calculation_snapshot: { dayKind: 'HOLIDAY', timezone: TZ } }),
+        shifts,
+        [],
+        null,
+        { day_kind: 'HOLIDAY', name: 'Quốc khánh' },
+      ),
+    ).toMatchObject({ status: 'TRIP', kind: 'HOLIDAY', holidayName: 'Quốc khánh', workdayUnits: 1 });
+  });
+
+  it('dòng tính theo quy tắc cũ (OFF / HOLIDAY có đơn công tác) giữ nguyên trạng thái: tháng đã khoá không đổi', () => {
+    expect(storedDay(SUN, row({}), shifts, [], null, undefined).status).toBe('OFF');
+    expect(
+      storedDay(MON, row({ status: 'HOLIDAY', calculation_snapshot: { dayKind: 'HOLIDAY', timezone: TZ } }), shifts, [], null, undefined).status,
+    ).toBe('HOLIDAY');
+  });
+
+  it('tổng tháng: ngày công tác ngày nghỉ đếm vào số ngày công tác, không cộng công', () => {
+    const days = [
+      computeBoardDay(input({ tripIds: ['t1'] })),
+      computeBoardDay(input({ date: SUN, shift: null, scheduleDayType: null, tripIds: ['t2'] })),
+    ];
+    expect(sumBoardTotals(days)).toMatchObject({ tripDays: 2, workdayUnits: 1, offDays: 0 });
+  });
+
+  it('công chuẩn động chỉ tính ngày đã phân ca: Chủ nhật, ngày chưa phân ca, ngày nghỉ có công tác đều không tính', () => {
+    const days = [
+      computeBoardDay(input({ events: inOut(MON, '08:00', '17:00') })),
+      // Thứ Bảy ca sáng 4 giờ: 0,5 công chuẩn.
+      computeBoardDay(input({ date: '2026-10-10', shift: { ...SHIFT, endTime: '12:00:00', breakStartTime: null, breakEndTime: null, breakMinutes: 0 } })),
+      computeBoardDay(input({ date: SUN, shift: null, scheduleDayType: null })),
+      computeBoardDay(input({ date: '2026-10-18', shift: null, scheduleDayType: null, tripIds: ['t'] })),
+      computeBoardDay(input({ date: '2026-10-06', shift: null, scheduleDayType: null })),
+      computeBoardDay(input({ date: '2026-10-07', shift: null, scheduleDayType: 'OFF', tripIds: ['t'] })),
+      // Lễ còn giữ ca (đã phân ca): vẫn tính công chuẩn.
+      computeBoardDay(input({ date: '2026-10-08', calendarKind: 'HOLIDAY', calendarPaid: true })),
+    ];
+    expect(standardScheduledUnits(days)).toBe(2.5);
   });
 });

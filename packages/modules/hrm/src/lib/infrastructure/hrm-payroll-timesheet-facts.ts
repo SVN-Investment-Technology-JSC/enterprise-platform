@@ -165,6 +165,7 @@ export async function loadPayrollTimesheetFactsBatch(
     list.push({
       date,
       status: board.status,
+      kind: board.kind,
       // Số phút lấy nguyên từ dòng đã khoá (giống tổng của công thức cũ), chỉ trạng thái lấy theo Bảng công.
       scheduledMinutes: Number(row.scheduled_minutes || 0),
       workedMinutes: Number(row.worked_minutes || 0),
