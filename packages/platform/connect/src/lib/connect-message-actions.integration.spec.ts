@@ -248,6 +248,41 @@ integration('ERP Connect: thao tác tin nhắn và mẫu trả lời nhanh (Post
     expect((await actions.search(A().id, one.sv.viewer, scope, { q: 'xuat kho' })).hits.map((x) => x.message.id)).toEqual([hit1.id]);
   });
 
+  it('tìm tệp trên mọi hội thoại (tab File): tên không dấu, so theo từ; chỉ hội thoại của người gọi; bỏ tin đã thu hồi / đã ẩn; nhân viên cùng phạm vi', async () => {
+    const one = await pair(A(), 'Khách Tệp');
+    const two = await pair(A(), 'Khách Tệp Khác');
+    const attach = async (conv: string, messageId: string, fileName: string) => {
+      const id = randomUUID();
+      await A().pool.query(
+        `INSERT INTO connect_schema.attachments (id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes, storage_key, is_image, completed)
+         VALUES ($1, $2, $3, 'staff', $4, $5, 'application/pdf', 2048, $6, false, true)`,
+        [id, conv, messageId, one.staff.userId, fileName, `k/${id}`],
+      );
+      return id;
+    };
+    const m1 = (await one.sv.chat.send(one.sv.tenantId, one.sv.viewer, one.conv, { body: 'gửi anh tệp' })).message;
+    const f1 = await attach(one.conv, m1.id, 'Thong_Bao_Cong_No.pdf');
+    const m2 = (await one.sv.chat.send(one.sv.tenantId, one.sv.viewer, one.conv, { body: 'tệp 2' })).message;
+    const f2 = await attach(one.conv, m2.id, 'Giấy thông báo nộp thuế.PDF');
+    const m3 = (await two.sv.chat.send(two.sv.tenantId, two.sv.viewer, two.conv, { body: 'tệp khách khác' })).message;
+    await attach(two.conv, m3.id, 'Thông báo riêng.pdf');
+    const ids = await h.customers.conversationIds(one.principal);
+    const found = await actions.searchFiles(A().id, one.viewer, ids, { q: 'thong bao' });
+    expect(found.hits.map((x) => x.attachment.id).sort()).toEqual([f1, f2].sort());
+    expect(found.hits.find((x) => x.attachment.id === f1)).toMatchObject({ conversation: { id: one.conv }, messageId: m1.id, senderType: 'staff', attachment: { fileName: 'Thong_Bao_Cong_No.pdf', sizeBytes: 2048 } });
+    expect((await actions.searchFiles(A().id, one.viewer, ids, { q: 'NỘP THUẾ' })).hits.map((x) => x.attachment.id)).toEqual([f2]);
+    expect(await actions.searchFiles(A().id, one.viewer, ids, { q: 't' })).toEqual({ hits: [], hasMore: false });
+    expect((await actions.searchFiles(A().id, one.viewer, ids, { q: 'thong bao', limit: '1' })).hasMore).toBe(true);
+    // Ẩn với mình / thu hồi: tệp không tìm ra nữa.
+    await actions.hide(A().id, one.viewer, m2.id);
+    expect((await actions.searchFiles(A().id, one.viewer, ids, { q: 'thong bao' })).hits.map((x) => x.attachment.id)).toEqual([f1]);
+    // Nhân viên: cùng phạm vi với tìm tin (danh sách chat của mình + nhóm mình tham gia).
+    const scope = await actions.staffSearchScope(A().id, one.staff.userId, (await h.staff.chatList(one.staff)).map((c) => c.id));
+    expect((await actions.searchFiles(A().id, one.sv.viewer, scope, { q: 'cong no' })).hits.map((x) => x.attachment.id)).toEqual([f1]);
+    await one.sv.chat.recall(one.sv.tenantId, one.sv.viewer, m1.id);
+    expect((await actions.searchFiles(A().id, one.sv.viewer, scope, { q: 'cong no' })).hits).toEqual([]);
+  });
+
   it('mẫu trả lời nhanh: mẫu riêng của mình, mẫu chung cần quyền, trùng từ gõ tắt 409, hạn mức theo công ty, người khác không sửa được (404/403), xoá mềm, nhật ký mẫu chung', async () => {
     const lan = await A().newStaff('Lan', [], ['connect.inbox.view']);
     const binh = await A().newStaff('Bình', [], ['connect.inbox.view']);
