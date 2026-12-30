@@ -363,7 +363,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     // Nhân viên đang là khách ở doanh nghiệp khác: trực tuyến như khách đó ở doanh nghiệp đó (mỗi doanh nghiệp một khoá). Ghi SAU khi đã lưu danh sách phòng để lúc
     // ngắt kết nối bỏ được đúng các khoá này.
     const known = new Set(previous.map((room) => connectCustomerRoom(room.tenantId, room.customerId)));
-    for (const room of rooms) {
+    // Đã bật "Ẩn trạng thái hoạt động": không hiện là khách trực tuyến ở doanh nghiệp khác (nhân viên ở đó không thấy).
+    const hidden = rooms.length > 0 && typeof this.presence?.isHidden === 'function'
+      ? await this.presence.isHidden(principal.tenantId, principal.userId).catch(() => false)
+      : false;
+    for (const room of hidden ? [] : rooms) {
       if (client.connected && !known.has(connectCustomerRoom(room.tenantId, room.customerId))) {
         void this.connect?.presence?.track(connectPresenceSpace(room.tenantId), room.customerId, partnerPresenceKey(client.id, room.tenantId)).catch(() => undefined);
       }

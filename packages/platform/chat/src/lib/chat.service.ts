@@ -75,7 +75,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent, writePresencePrivacyChanged } from './chat-events.js';
 import {
   CHAT_DEDUP_BACKGROUND_TIMEOUT_MS,
   CHAT_DEDUP_INLINE_MAX_BYTES,
@@ -879,24 +879,40 @@ export class ChatService {
   /** Cài đặt của chính người gọi (bảng chưa có thì mặc định: không ẩn). */
   async getSettings(principal: TenantUserPrincipal): Promise<ChatSettings> {
     const pool = await this.databases.pool(principal.tenantId);
-    if (!(await this.settingsReady(pool, principal.tenantId))) return { hideReadReceipts: false };
+    if (!(await this.settingsReady(pool, principal.tenantId))) return { hideReadReceipts: false, hidePresence: false };
     return store.readUserSettings(pool, principal.userId);
   }
 
   /**
-   * Đổi cài đặt của chính người gọi (id lấy từ phiên, không nhận từ client). Phát `prefs.changed` cho các thiết bị khác của họ; người khác không
-   * được báo gì. Chưa có bảng (migration 0049) thì 503 như các tuỳ chọn khác.
+   * Đổi cài đặt của chính người gọi (id lấy từ phiên, không nhận từ client). Chỉ đổi trường được gửi (bản app cũ chỉ gửi `hideReadReceipts`). Phát `prefs.changed`
+   * cho các thiết bị khác của họ; đổi "Ẩn trạng thái hoạt động" thì phát thêm `core.presence.privacy-changed` để realtime-api báo đồng nghiệp. Chưa có bảng
+   * (migration 0049) thì 503 như các tuỳ chọn khác; chưa có cột của 0094 mà đổi trạng thái hoạt động: 503.
    */
   async updateSettings(principal: TenantUserPrincipal, input: UpdateChatSettingsRequest): Promise<ChatSettings> {
-    if (typeof input?.hideReadReceipts !== 'boolean') throw new BadRequestException('Cài đặt không hợp lệ.');
-    const hideReadReceipts = input.hideReadReceipts;
-    await this.databases.transaction(principal.tenantId, async (db) => {
+    const receipts = input?.hideReadReceipts;
+    const presence = input?.hidePresence;
+    if ((receipts !== undefined && typeof receipts !== 'boolean') || (presence !== undefined && typeof presence !== 'boolean') || (receipts === undefined && presence === undefined)) {
+      throw new BadRequestException('Cài đặt không hợp lệ.');
+    }
+    return this.databases.transaction(principal.tenantId, async (db) => {
       if (!(await this.settingsReady(db, principal.tenantId))) throw prefsUnavailable();
-      await store.writeUserSettings(db, principal.userId, { hideReadReceipts });
+      const withPresence = await store.hasHidePresenceColumn(db);
+      if (presence !== undefined && !withPresence) throw prefsUnavailable();
+      // Khoá dòng của người này (nếu có) để hai thiết bị đổi cùng lúc không ghi đè nhau.
+      await db.query(`SELECT 1 FROM chat_schema.user_settings WHERE user_id = $1 FOR UPDATE`, [principal.userId]);
+      const current = await store.readUserSettings(db, principal.userId);
+      const next: ChatSettings = { hideReadReceipts: receipts ?? current.hideReadReceipts, hidePresence: presence ?? current.hidePresence };
+      await store.writeUserSettings(db, principal.userId, next, withPresence);
       // Đồng bộ các thiết bị khác của chính người này: cài đặt không thuộc cuộc nào (như tên gợi nhớ) nên dùng mã mốc cố định.
       await this.signalSelf(db, principal, CHAT_SELF_SIGNAL_CONVERSATION_ID);
+      if (next.hidePresence !== current.hidePresence) await writePresencePrivacyChanged(db, principal.tenantId, principal.userId, next.hidePresence, this.newId);
+      return next;
     });
-    return { hideReadReceipts };
+  }
+
+  /** Người đã bật "Ẩn trạng thái hoạt động" của một doanh nghiệp (realtime-api đọc cùng luật ở `PostgresPresenceHidden`). */
+  async presenceHiddenUserIds(tenantId: string): Promise<string[]> {
+    return store.presenceHiddenUserIds(await this.databases.pool(tenantId));
   }
 
   /** Người dùng đã xem tới tin `messageId` (giao diện gọi khi cuộc đang mở và cửa sổ đang hiện). */

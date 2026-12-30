@@ -6,6 +6,8 @@ import {
   CORE_CHAT_MENTION_EVENT,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
+  CORE_PRESENCE_PRIVACY_CHANGED_EVENT,
+  type CorePresencePrivacyChangedPayload,
   type CoreChatConversationReadPayload,
   type CoreChatMessagePayload,
   type CoreChatMessageRecalledPayload,
@@ -60,6 +62,12 @@ async function insertOutbox(
      VALUES ($1, 'core-chat-conversation', $2, $3, 1, $4::jsonb, $5)`,
     [event.id, aggregateId, event.type, JSON.stringify(event), event.occurredAt],
   );
+}
+
+/** Một người vừa bật/tắt "Ẩn trạng thái hoạt động": realtime-api làm mới danh sách ẩn của công ty và báo đồng nghiệp (ẩn = như vừa rời mạng). */
+export async function writePresencePrivacyChanged(db: ChatDb, tenantId: string, userId: string, hidden: boolean, newId: () => string = randomUUID): Promise<void> {
+  const payload: CorePresencePrivacyChangedPayload = { userId: userId.toLowerCase(), hidden };
+  await insertOutbox(db, tenantId, CORE_PRESENCE_PRIVACY_CHANGED_EVENT, userId, payload, newId);
 }
 
 /**

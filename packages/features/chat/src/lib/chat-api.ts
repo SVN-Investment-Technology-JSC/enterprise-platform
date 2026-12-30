@@ -23,6 +23,7 @@ import {
   type ChatPinList,
   type ChatReadAllResponse,
   type ChatSettings,
+  type UpdateChatSettingsRequest,
   type ChatReaction,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -150,7 +151,7 @@ export const chatApi = {
     request<ChatLocationTrailResponse>(`${conversation(conversationId)}/messages/${encodeURIComponent(messageId)}/location/trail`),
   /** Cài đặt chat của chính mình (ví dụ "Ẩn trạng thái đã xem"). */
   settings: () => request<ChatSettings>(`${CHAT_API_ROOT}/settings`),
-  updateSettings: (settings: ChatSettings) => request<ChatSettings>(`${CHAT_API_ROOT}/settings`, json('PUT', settings)),
+  updateSettings: (settings: UpdateChatSettingsRequest) => request<ChatSettings>(`${CHAT_API_ROOT}/settings`, json('PUT', settings)),
   /** "Đánh dấu đã đọc tất cả": mọi cuộc của mình trong một lệnh; trả số cuộc vừa chuyển sang đã đọc (0 nếu bấm lặp trong vài giây). */
   readAll: () => request<ChatReadAllResponse>(`${CHAT_API_ROOT}/conversations/read-all`, { method: 'POST' }),
   markRead: (id: string, messageId: string) => request<ChatConversationView>(`${conversation(id)}/read`, json('POST', { messageId })),

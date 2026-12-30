@@ -19,8 +19,10 @@ const staff: Viewer = { type: 'staff', id: ME, name: 'Tôi', scope: { userId: ME
 const customer: Viewer = { type: 'customer', id: K1, name: 'Khách' };
 
 /** DB giả: trả theo câu SQL (bảng nào) — chỉ những truy vấn ConnectPresence dùng. */
-function fakeDb(data: { conversations?: unknown[]; customerConversations?: unknown[]; posters?: unknown[]; recipients?: unknown[] }) {
+function fakeDb(data: { conversations?: unknown[]; customerConversations?: unknown[]; posters?: unknown[]; recipients?: unknown[]; presenceHidden?: string[] }) {
   const query = jest.fn(async (sql: string, params: unknown[]) => {
+    if (sql.includes('information_schema.columns')) return { rows: [{ ready: data.presenceHidden !== undefined }] };
+    if (sql.includes('FROM chat_schema.user_settings')) return { rows: (data.presenceHidden ?? []).filter((id) => (params[0] as string[]).includes(id)).map((user_id) => ({ user_id })) };
     if (sql.includes('row_number()')) return { rows: data.posters ?? [] };
     if (sql.includes('JOIN connect_schema.participants p ON p.conversation_id = c.id')) return { rows: (data.customerConversations ?? []).filter((row) => (params[0] as string[]).includes((row as { id: string }).id)) };
     if (sql.includes('SELECT DISTINCT s.id')) return { rows: data.recipients ?? [] };
@@ -107,6 +109,19 @@ describe('ConnectPresence: khách xem nhân viên', () => {
     expect(reads).toEqual([{ space: TENANT, ids: [OTHER_STAFF, POSTER] }]);
     // Câu hỏi luôn ràng buộc chính khách đang xem (không lấy hội thoại của khách khác).
     expect(db.query.mock.calls.find(([sql]) => String(sql).includes('participant_id = $2'))?.[1]).toEqual([[C1, C2], K1]);
+  });
+
+  it('nhân viên bật "Ẩn trạng thái hoạt động" (chat nội bộ): khách không thấy, không đọc trạng thái của họ', async () => {
+    const db = fakeDb({
+      customerConversations: [{ id: C1, owner: OTHER_STAFF }],
+      posters: [{ conversation_id: C1, sender_id: POSTER }],
+      presenceHidden: [POSTER],
+    });
+    const { presence, reads } = build({ db, states: { [OTHER_STAFF]: { online: true, lastSeenAt: null }, [POSTER]: { online: true, lastSeenAt: null } } });
+    expect((await presence.forCustomer(TENANT, customer, [C1])).items).toEqual([
+      { conversationId: C1, participantType: 'staff', participantId: OTHER_STAFF, online: true, lastSeenAt: null },
+    ]);
+    expect(reads).toEqual([{ space: TENANT, ids: [OTHER_STAFF] }]);
   });
 
   it('không là thành viên / nhân viên gọi đường khách: rỗng', async () => {

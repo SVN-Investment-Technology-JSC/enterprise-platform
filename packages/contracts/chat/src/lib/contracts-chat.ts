@@ -652,10 +652,25 @@ export function chatLocationMapLink(lat: number, lng: number): string {
  */
 export interface ChatSettings {
   readonly hideReadReceipts: boolean;
+  /**
+   * "Ẩn trạng thái hoạt động": bật thì đồng nghiệp và khách không thấy mình đang trực tuyến hay "hoạt động lúc …" (ảnh chụp `GET /api/realtime/v1/presence`
+   * và tín hiệu `core.presence.changed` bỏ mình; chat với khách cũng bỏ). Không đối ứng: vẫn thấy người khác. Máy chủ cũ không có trường này: coi là `false`.
+   */
+  readonly hidePresence: boolean;
 }
 
+/** Chỉ gửi trường muốn đổi (bản app cũ chỉ gửi `hideReadReceipts`: cài đặt còn lại giữ nguyên). Phải có ít nhất một trường. */
 export interface UpdateChatSettingsRequest {
-  readonly hideReadReceipts: boolean;
+  readonly hideReadReceipts?: boolean;
+  readonly hidePresence?: boolean;
+}
+
+/** Sự kiện tích hợp: một người vừa bật/tắt "Ẩn trạng thái hoạt động" (realtime-api làm mới danh sách ẩn và báo đồng nghiệp). */
+export const CORE_PRESENCE_PRIVACY_CHANGED_EVENT = 'core.presence.privacy-changed';
+
+export interface CorePresencePrivacyChangedPayload {
+  readonly userId: string;
+  readonly hidden: boolean;
 }
 
 export interface SendChatMessageRequest {

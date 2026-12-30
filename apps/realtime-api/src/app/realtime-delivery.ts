@@ -2,7 +2,8 @@ import {
   PermanentMessageError,
   RabbitMqConsumer,
 } from '@enterprise-platform/adapter-events';
-import { CORE_CHAT_CHANGED_EVENT, isCoreChatChange } from '@enterprise-platform/contracts-chat';
+import type { RealtimePresence } from './realtime-presence';
+import { CORE_CHAT_CHANGED_EVENT, CORE_PRESENCE_PRIVACY_CHANGED_EVENT, type CorePresencePrivacyChangedPayload, isCoreChatChange } from '@enterprise-platform/contracts-chat';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import {
   SOCIAL_FEED_SOURCE_EVENT_TYPES,
@@ -65,6 +66,8 @@ export class RealtimeDeliveryHandler {
      */
     private readonly connectAlerted?: (tenantId: string, payload: unknown) => Promise<readonly string[]>,
     private readonly audienceMemory = new ConnectAudienceMemory(),
+    /** "Ẩn trạng thái hoạt động": sự kiện `core.presence.privacy-changed` làm mới danh sách ẩn và báo đồng nghiệp. */
+    private readonly presence?: Pick<RealtimePresence, 'privacyChanged'>,
   ) {}
 
   /** Tín hiệu Connect tới nhân viên: theo từng người thấy được hội thoại; không tính được thì bản không mã tới phòng công ty. */
@@ -186,6 +189,15 @@ export class RealtimeDeliveryHandler {
       });
       return;
     }
+    if (event.type === CORE_PRESENCE_PRIVACY_CHANGED_EVENT) {
+      const payload = event.payload as Partial<CorePresencePrivacyChangedPayload> | null;
+      if (typeof payload?.userId !== 'string' || typeof payload.hidden !== 'boolean') throw new PermanentMessageError('Presence privacy payload is incomplete.');
+      const { userId, hidden } = payload;
+      await this.withActiveTenant(event.tenantId, async () => {
+        await this.presence?.privacyChanged(event.tenantId, userId.toLowerCase(), hidden);
+      });
+      return;
+    }
     if (event.type === CORE_CHAT_CHANGED_EVENT) {
       const { audience, recipients, signal } = coreChatSignal(event.payload);
       await this.withActiveTenant(event.tenantId, async () => {
@@ -297,6 +309,7 @@ export class RealtimeDeliveryConsumer {
           'procedure.instance.changed',
           'core.authorization.changed',
           CORE_CHAT_CHANGED_EVENT,
+          CORE_PRESENCE_PRIVACY_CHANGED_EVENT,
           ...CONNECT_EVENT_TYPES,
           ...SOCIAL_FEED_SOURCE_EVENT_TYPES,
           // Trợ lý máy tính: nội dung tin chat để báo (chat nội bộ, chat công việc, nhắc tên).

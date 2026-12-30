@@ -3,6 +3,7 @@ import { parsePresenceIds, type ConnectPresenceItem, type ConnectPresenceRespons
 import { connectPresenceSpace, PRESENCE_KEYS } from '@enterprise-platform/contracts-realtime';
 import { Controller, Get, Header, Inject, NotFoundException, Param, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
+import type { Pool } from 'pg';
 import { createClient } from 'redis';
 import { ConnectAuthService } from './connect-auth.service.js';
 import type { ConnectChat, Viewer } from './connect-chat.service.js';
@@ -77,6 +78,25 @@ export function presenceSourceFromEnv(env: NodeJS.ProcessEnv = process.env): Pre
   return url ? new ValkeyPresenceSource(url) : NO_PRESENCE;
 }
 
+/** Nhân viên trong `ids` đã bật "Ẩn trạng thái hoạt động" (chat nội bộ, migration core 0094): khách không thấy họ trực tuyến. Chưa có bảng/cột: không ai. */
+async function presenceHiddenStaff(db: Pick<Pool, 'query'>, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  try {
+    const ready = (await db.query<{ ready: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'chat_schema' AND table_name = 'user_settings' AND column_name = 'hide_presence') AS ready`,
+    )).rows[0]?.ready;
+    if (!ready) return new Set();
+    const rows = (await db.query<{ user_id: string }>(
+      `SELECT user_id::text AS user_id FROM chat_schema.user_settings WHERE hide_presence AND user_id = ANY($1::uuid[])`,
+      [ids.filter((id) => UUID.test(id))],
+    )).rows;
+    return new Set(rows.map((row) => row.user_id.toLowerCase()));
+  } catch {
+    // Không đọc được: thà không hiện ai còn hơn hiện người đã ẩn.
+    return new Set(ids.map((id) => id.toLowerCase()));
+  }
+}
+
 /**
  * Trạng thái trực tuyến trong chat với khách (hợp đồng `connect-presence.ts` của contracts-connect).
  *  - Nhân viên xem KHÁCH của các hội thoại 1-1 mình xem được (đúng luật của `ConnectChat.access` cho hội thoại 1-1, gom một lượt: hội thoại riêng của nhân viên khác bị
@@ -148,7 +168,8 @@ export class ConnectPresence {
       const list = staffOf.get(poster.conversation_id);
       if (list && !list.includes(poster.sender_id) && list.length < STAFF_PER_CONVERSATION) list.push(poster.sender_id);
     }
-    const staffIds = [...new Set([...staffOf.values()].flat())];
+    const hidden = await presenceHiddenStaff(db, [...new Set([...staffOf.values()].flat())]);
+    const staffIds = [...new Set([...staffOf.values()].flat())].filter((id) => !hidden.has(id.toLowerCase()));
     const states = await this.source.read(tenantId, staffIds, this.now());
     const items: ConnectPresenceItem[] = [];
     for (const [conversationId, list] of staffOf) {

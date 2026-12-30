@@ -1818,17 +1818,50 @@ export async function hasUserSettingsTable(db: ChatDb): Promise<boolean> {
   return Boolean(result.rows[0]?.ready);
 }
 
-export async function readUserSettings(db: ChatDb, userId: string): Promise<{ hideReadReceipts: boolean }> {
-  const result = await db.query<{ hide_read_receipts: boolean }>(`SELECT hide_read_receipts FROM chat_schema.user_settings WHERE user_id = $1`, [userId]);
-  return { hideReadReceipts: Boolean(result.rows[0]?.hide_read_receipts) };
+export interface StoredChatSettings {
+  readonly hideReadReceipts: boolean;
+  readonly hidePresence: boolean;
 }
 
-export async function writeUserSettings(db: ChatDb, userId: string, settings: { readonly hideReadReceipts: boolean }): Promise<void> {
-  await db.query(
-    `INSERT INTO chat_schema.user_settings (user_id, hide_read_receipts) VALUES ($1, $2)
-     ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, updated_at = now()`,
-    [userId, settings.hideReadReceipts],
+/** Đọc cài đặt (cột `hide_presence` của 0094 chưa có thì coi là `false`: đọc qua `to_jsonb` nên không lỗi). */
+export async function readUserSettings(db: ChatDb, userId: string): Promise<StoredChatSettings> {
+  const result = await db.query<{ hide_read_receipts: boolean; hide_presence: boolean | null }>(
+    `SELECT s.hide_read_receipts, (to_jsonb(s)->>'hide_presence')::boolean AS hide_presence FROM chat_schema.user_settings s WHERE s.user_id = $1`,
+    [userId],
   );
+  return { hideReadReceipts: Boolean(result.rows[0]?.hide_read_receipts), hidePresence: Boolean(result.rows[0]?.hide_presence) };
+}
+
+/** Doanh nghiệp đã có cột `hide_presence` (migration 0094)? */
+export async function hasHidePresenceColumn(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'chat_schema' AND table_name = 'user_settings' AND column_name = 'hide_presence') AS ready`,
+  );
+  return Boolean(result.rows[0]?.ready);
+}
+
+/** Ghi cài đặt. `withPresence = false` (chưa có cột 0094): chỉ ghi `hide_read_receipts`. */
+export async function writeUserSettings(db: ChatDb, userId: string, settings: StoredChatSettings, withPresence = true): Promise<void> {
+  if (!withPresence) {
+    await db.query(
+      `INSERT INTO chat_schema.user_settings (user_id, hide_read_receipts) VALUES ($1, $2)
+       ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, updated_at = now()`,
+      [userId, settings.hideReadReceipts],
+    );
+    return;
+  }
+  await db.query(
+    `INSERT INTO chat_schema.user_settings (user_id, hide_read_receipts, hide_presence) VALUES ($1, $2, $3)
+     ON CONFLICT (user_id) DO UPDATE SET hide_read_receipts = EXCLUDED.hide_read_receipts, hide_presence = EXCLUDED.hide_presence, updated_at = now()`,
+    [userId, settings.hideReadReceipts, settings.hidePresence],
+  );
+}
+
+/** Người đã bật "Ẩn trạng thái hoạt động" (cho realtime-api; chưa có bảng/cột thì rỗng). */
+export async function presenceHiddenUserIds(db: ChatDb): Promise<string[]> {
+  if (!(await hasUserSettingsTable(db)) || !(await hasHidePresenceColumn(db))) return [];
+  const result = await db.query<{ user_id: string }>(`SELECT user_id::text AS user_id FROM chat_schema.user_settings WHERE hide_presence`);
+  return result.rows.map((row) => row.user_id.toLowerCase());
 }
 
 /** Trần số người tính số chưa đọc trong MỘT lần đẩy (cuộc chung toàn công ty đông người: người ngoài trần không có số, app giữ số cũ). */

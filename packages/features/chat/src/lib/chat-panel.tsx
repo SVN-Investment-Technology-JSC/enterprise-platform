@@ -5,7 +5,7 @@ import { BellRing, Bot, Briefcase, CheckCircle2, Headset, Maximize2, MessageCirc
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AssistantPane, useAssistantAvailable } from './assistant-pane';
 import { useChat } from './chat-context';
-import { refreshServerSettings, setHideReadReceipts, useServerChatSettings } from './chat-server-settings';
+import { refreshServerSettings, setHidePresence, setHideReadReceipts, useServerChatSettings } from './chat-server-settings';
 import styles from './chat.module.scss';
 import { ConversationList } from './conversation-list';
 import { requestDesktopPermission, updateChatSettings, useChatSettings } from './desktop-notify';
@@ -77,7 +77,7 @@ function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void
   }, [onClose]);
   const desktopOn = settings.desktop && permission === 'granted';
   const server = useServerChatSettings();
-  // Cài đặt theo tài khoản (ẩn trạng thái đã xem) lấy từ máy chủ mỗi lần mở hộp.
+  // Cài đặt theo tài khoản (ẩn trạng thái đã xem / hoạt động) lấy từ máy chủ mỗi lần mở hộp.
   useEffect(() => {
     void refreshServerSettings();
   }, []);
@@ -130,6 +130,18 @@ function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void
           className={styles.switch}
           disabled={!server.loaded || server.saving}
           onClick={() => void setHideReadReceipts(!server.settings.hideReadReceipts)}
+        />
+      </div>
+      <div className={styles.toggleRow}>
+        <span>Ẩn trạng thái hoạt động</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={server.settings.hidePresence}
+          aria-label="Ẩn trạng thái hoạt động"
+          className={styles.switch}
+          disabled={!server.loaded || server.saving}
+          onClick={() => void setHidePresence(!server.settings.hidePresence)}
         />
       </div>
       {server.error ? (
