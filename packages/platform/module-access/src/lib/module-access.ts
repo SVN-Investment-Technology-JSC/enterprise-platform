@@ -230,7 +230,7 @@ export class ModuleAccess {
 }
 
 /** Bộ xác minh JWT của Platform: RS256, đúng issuer và audience. */
-function platformTokenVerifier(): (token: string) => Promise<AuthenticatedPrincipal> {
+export function platformTokenVerifier(): (token: string) => Promise<AuthenticatedPrincipal> {
   const jwks = createRemoteJWKSet(
     new URL(process.env.PLATFORM_JWKS_URL ?? 'http://localhost:3333/api/auth/v1/jwks'),
   );

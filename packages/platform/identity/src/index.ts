@@ -6,3 +6,5 @@ export * from './lib/tenant-limit-gate.js';
 export * from './lib/tenant-limits.js';
 export * from './lib/tenant-usage.js';
 export * from './lib/turnstile.service.js';
+export * from './lib/audit/audit.service.js';
+export { requestTrace } from './lib/audit/audit-trace.js';

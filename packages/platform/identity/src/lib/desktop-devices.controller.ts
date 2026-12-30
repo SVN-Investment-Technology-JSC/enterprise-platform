@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Query,
@@ -15,12 +16,14 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { AUDIT_AUTH_ACTIONS, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { Request, Response } from 'express';
 import { DESKTOP_CHAT_PATH, DesktopDevicesService, DesktopLinkError, hashSecret, type LinkRequestInput } from './desktop-devices.js';
 import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, INSTALLER_FILE_NAME, withLinkCode } from './desktop-installer.js';
 import { writeSessionCookies } from './session-cookies.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { AuditService } from './audit/audit.service.js';
+import { requestTrace } from './audit/audit-trace.js';
 
 const ACCESS_COOKIE = 'ep_access';
 const CSRF_COOKIE = 'ep_csrf';
@@ -100,6 +103,7 @@ export class DesktopDevicesController {
   constructor(
     private readonly devices: DesktopDevicesService,
     private readonly identity: PlatformIdentityService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   /** App xin mã liên kết (chưa đăng nhập). */
@@ -263,6 +267,30 @@ export class DesktopDevicesController {
     try {
       const session = await this.identity.createDesktopWebSession(redeemed.tenantId, redeemed.userId, redeemed.deviceId);
       writeSessionCookies(response, session);
+      // Nhật ký hoạt động: đăng nhập trên trợ lý máy tính (phiên web của cửa sổ chat, không dùng mật khẩu).
+      this.audit?.recordTenantQuietly(redeemed.tenantId, [
+        {
+          ...requestTrace(request),
+          tenantId: redeemed.tenantId,
+          actorId: redeemed.userId,
+          actorKind: 'tenant-user',
+          actorName: session.principal.displayName,
+          actorEmail: session.principal.email,
+          sessionId: session.principal.sessionId,
+          device: 'Trợ lý máy tính',
+          occurredAt: new Date().toISOString(),
+          category: 'auth',
+          action: AUDIT_AUTH_ACTIONS.desktopSession,
+          module: 'auth',
+          service: 'api',
+          method: 'GET',
+          route: '/api/auth/v1/desktop/web-session/redeem',
+          targetType: 'desktop-device',
+          targetId: redeemed.deviceId,
+          outcome: 'success',
+          status: 303,
+        },
+      ]);
       response.redirect(303, redeemed.next);
     } catch (error) {
       if (!(error instanceof UnauthorizedException)) throw error;

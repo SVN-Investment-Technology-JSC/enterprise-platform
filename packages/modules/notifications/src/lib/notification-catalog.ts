@@ -7,7 +7,7 @@ import type {
   NotificationWithdrawalRule,
 } from './notification-policy.js';
 import { pendingAction } from './notification-policy.js';
-import { PLATFORM_ANNOUNCEMENT_PUBLISHED, platformAnnouncementDeepLink } from '@enterprise-platform/contracts-integration';
+import { CORE_SECURITY_ALERT, PLATFORM_ANNOUNCEMENT_PUBLISHED, SECURITY_ALERT_SELF_LINK, platformAnnouncementDeepLink } from '@enterprise-platform/contracts-integration';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -393,6 +393,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: '/settings/modules',
       sourceType: 'tenant_entitlement',
       sourceId: `${id(payload, 'moduleKey')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    // Cảnh báo bảo mật từ nhật ký hoạt động (docs/nhat-ky-hoat-dong.md): đăng nhập sai nhiều lần, đăng nhập từ thiết bị mới, xuất dữ liệu
+    // nhiều bất thường, nhật ký bị sửa ngoài hệ thống. Worker tính người nhận (chính người dùng và/hoặc quản trị doanh nghiệp) vào `userIds`.
+    // Mức bắt buộc (không tắt được), nhóm "Hệ thống".
+    eventType: CORE_SECURITY_ALERT,
+    module: 'identity',
+    category: SYSTEM_ANNOUNCEMENT_CATEGORY,
+    priority: 'required',
+    recipients: { kind: 'payload', fields: ['userIds'] },
+    template: ({ payload }) => ({
+      title: shortText(text(payload, 'title', 'Cảnh báo bảo mật'), 200),
+      body: text(payload, 'body', 'Có hoạt động bất thường trên tài khoản.').trim(),
+      deepLink: text(payload, 'deepLink', SECURITY_ALERT_SELF_LINK),
+      sourceType: 'security_alert',
+      sourceId: id(payload, 'alertId'),
+      data: { alertId: id(payload, 'alertId'), kind: text(payload, 'kind', 'other') },
     }),
   }),
   directPolicy({

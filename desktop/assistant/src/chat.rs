@@ -667,11 +667,14 @@ pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1
 /// - Tùy chọn nhận thông báo (theo phân hệ và loại; backend dùng chung toàn hệ thống): trang riêng mở trong CỬA SỔ RIÊNG từ nút "Tùy chọn" của khu
 ///   Thông báo và mục Cài đặt (lệnh giao diện `noticePrefs`), không có khu trong khung.
 pub const NOTICE_PREFS_PAGE: &str = "/desktop/thong-bao?embed=1";
+/// - Lịch sử hoạt động (nhật ký hoạt động của chính người dùng: đăng nhập, thiết bị, thao tác; docs/nhat-ky-hoat-dong.md): trang riêng mở trong
+///   CỬA SỔ RIÊNG từ mục Cài đặt (lệnh giao diện `activity`), không có khu trong khung.
+pub const ACTIVITY_PAGE: &str = "/desktop/lich-su-hoat-dong?embed=1";
 
 /// Đường dẫn (không truy vấn, chữ thường) của các trang nhúng trên.
 fn tool_page_bare(path: &str) -> Option<&'static str> {
     let bare = path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/').to_ascii_lowercase();
-    [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE, NOTICE_PREFS_PAGE]
+    [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE, NOTICE_PREFS_PAGE, ACTIVITY_PAGE]
         .into_iter()
         .map(|page| page.split('?').next().unwrap_or(page))
         .find(|page| bare == *page || bare.strip_prefix(page).is_some_and(|rest| rest.starts_with('/')))
@@ -1304,6 +1307,8 @@ mod tests {
         assert_eq!(REQUESTS_PAGE, "/modules/hrm/desktop/don-tu?embed=1");
         assert_eq!(LETTERS_PAGE, "/modules/correspondence/desktop/cong-van?embed=1");
         assert_eq!(NOTICE_PREFS_PAGE, "/desktop/thong-bao?embed=1");
+        assert_eq!(ACTIVITY_PAGE, "/desktop/lich-su-hoat-dong?embed=1");
+        assert!(is_tool_page(ACTIVITY_PAGE) && is_tool_page("/desktop/lich-su-hoat-dong") && !is_tool_page("/desktop/lich-su"));
         for page in [CALENDAR_PAGE, REQUESTS_PAGE, LETTERS_PAGE, NOTICE_PREFS_PAGE] {
             assert!(is_tool_page(page) && is_assistant_page(page), "{page}");
             assert_eq!(navigation(BASE, &format!("{BASE}{page}")), Navigation::Allow, "{page}");

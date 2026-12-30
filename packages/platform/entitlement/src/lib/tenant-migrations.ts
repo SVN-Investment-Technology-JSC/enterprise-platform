@@ -240,6 +240,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0091-ma-hoa-vi-tri', path: 'tenant/core/0091-ma-hoa-vi-tri.sql' },
   // Mã hoá nội dung thông báo (chuông, sự kiện đồng bộ, hộp của trợ lý máy tính): nới các cột tiêu đề/nội dung sang text. Không gán quyền.
   { version: '0092-ma-hoa-thong-bao', path: 'tenant/core/0092-ma-hoa-thong-bao.sql' },
+  // Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md): `audit_events` chia phân vùng tháng, chỉ thêm (trigger chặn sửa/xoá), hash nối chuỗi
+  // theo seq; `audit_chain`, `audit_archives`, hàm tạo phân vùng. Chỉ thêm bảng/hàm; không gán quyền (chỉ tenant-admin xem của mọi người).
+  { version: '0093-nhat-ky-hoat-dong', path: 'tenant/core/0093-nhat-ky-hoat-dong.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
