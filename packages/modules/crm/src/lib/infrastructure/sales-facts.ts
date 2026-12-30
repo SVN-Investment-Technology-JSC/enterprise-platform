@@ -1,5 +1,6 @@
 import { factAmounts } from '../domain/sales-report.js';
 import type { CrmSqlClient } from './audit-log.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Ghi `sales_facts` (T7-01), gọi trong transaction của bên gọi, ngay sau khi số
@@ -19,8 +20,7 @@ export type SalesFactSnapshot = ReadonlyMap<string, { readonly delivered: number
 
 /** Migration 0011 đã chạy chưa (sự kiện Kho có thể đến khi tenant còn ở 0010). */
 async function salesFactsReady(client: CrmSqlClient): Promise<boolean> {
-  const result = await client.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.sales_facts') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(client, `SELECT to_regclass('crm_schema.sales_facts') IS NOT NULL AS ready`);
 }
 
 /** Chụp số đã giao, giá vốn của các dòng đơn trước khi áp chứng từ. */

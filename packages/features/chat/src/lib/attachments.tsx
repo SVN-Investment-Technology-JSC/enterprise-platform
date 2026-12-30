@@ -1,8 +1,9 @@
 'use client';
 
-import type { ChatAttachmentView, ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
+import { isChatVideoType, type ChatAttachmentView, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, Minus, Plus, Reply, X } from 'lucide-react';
+import { useContextMenuSection } from '@enterprise-platform/shared-ui/context-menu';
+import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, MessageSquareText, Minus, Play, Plus, Reply, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -233,6 +234,32 @@ export function ReplyThumb({
   );
 }
 
+/**
+ * Ô video trong tin (như Zalo): khung đen có nút phát, khung hình đầu nạp khi cuộn tới (`preload="metadata"`, không tự phát, không tiếng).
+ * Bấm thì mở khung xem trước (trình phát của trình duyệt).
+ */
+function VideoThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; onOpen: () => void }) {
+  const [ref, inView] = useInView<HTMLButtonElement>();
+  const url = useAttachmentUrl(attachment.id, inView);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={styles.videoThumb}
+      data-attachment-id={attachment.id}
+      onClick={onOpen}
+      title={attachment.fileName}
+      aria-label={`Phát video ${attachment.fileName}`}
+    >
+      {url ? <video src={`${url}#t=0.1`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" /> : null}
+      <span className={styles.videoPlay} aria-hidden="true">
+        <Play />
+      </span>
+      <span className={styles.videoSize}>{formatBytes(attachment.sizeBytes)}</span>
+    </button>
+  );
+}
+
 export function fileIcon(contentType: string) {
   if (contentType.includes('sheet') || contentType.includes('excel') || contentType === 'text/csv') return FileSpreadsheet;
   if (contentType.includes('zip') || contentType.includes('rar') || contentType.includes('7z')) return FileArchive;
@@ -246,6 +273,31 @@ const toPreviewFile = (attachment: ChatAttachmentView): PreviewFile => ({
   contentType: attachment.contentType,
   sizeBytes: attachment.sizeBytes,
 });
+
+/**
+ * "Xem tin nhắn gốc" (như Zalo) từ màn xem ảnh, khung xem tệp và Kho lưu trữ: nơi dùng đóng khung đang xem rồi cuộn tới (tải lùi nếu cần) và làm nháy
+ * đúng tin chứa ảnh/tệp. Tin đã thu hồi/tự xoá không có mục này (máy chủ không trả tệp của tin đó; thư viện ảnh của dải tin bỏ tin đó).
+ */
+export type ShowOriginalMessage = (messageId: string, attachmentId?: string) => void;
+export const SHOW_ORIGINAL_LABEL = 'Xem tin nhắn gốc';
+
+/** Mục "Xem tin nhắn gốc" cho menu chuột phải (Kho lưu trữ, màn xem ảnh). */
+export function showOriginalMenuItem(onShow: () => void) {
+  return { id: 'chat-show-original', label: SHOW_ORIGINAL_LABEL, icon: <MessageSquareText size={14} aria-hidden />, onSelect: onShow };
+}
+
+/** Nút "Xem tin nhắn gốc" của khung xem tệp (có cả trong menu chuột phải): chỉ hiện với tệp biết tin chứa nó (`messageId`, xem {@link useChatFilePreview}). */
+export function showOriginalPreviewAction(onShow: ShowOriginalMessage): PreviewAction {
+  return {
+    key: 'show-original',
+    label: SHOW_ORIGINAL_LABEL,
+    icon: <MessageSquareText size={14} aria-hidden />,
+    closes: true,
+    contextMenu: true,
+    visible: (file) => typeof file['messageId'] === 'string' && file['messageId'] !== '',
+    onSelect: (file) => onShow(file['messageId'] as string, file.id),
+  };
+}
 
 /**
  * Bản xem trước tươi của tệp chat: ảnh, PDF, video, âm thanh mở inline; Word, Excel, văn bản được tải về trình duyệt để dựng; Word/Excel/
@@ -282,24 +334,53 @@ export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | '
  * lỗi hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
  * cùng tin để bấm mũi tên chuyển tệp.
  */
-export function useChatFilePreview(actions?: readonly PreviewAction[]): {
+export function useChatFilePreview(
+  actions?: readonly PreviewAction[],
+  source?: ChatFileSource,
+): {
   readonly preview: ReactNode;
-  readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
+  /** `messageOf`: tin chứa từng tệp (bật "Xem tin nhắn gốc" khi `actions` có {@link showOriginalPreviewAction}). */
+  readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[], messageOf?: (attachmentId: string) => string | undefined) => void;
 } {
-  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true, ...(actions ? { actions } : {}) });
+  const resolve = source?.resolveUrl;
+  const download = source?.download;
+  const resolveTicket = useMemo(
+    () =>
+      resolve
+        ? async (file: PreviewFile) => ({ downloadUrl: await resolve(file), fileName: file.fileName, contentType: file.contentType })
+        : resolveChatPreview,
+    [resolve],
+  );
+  const downloadFile = download ?? downloadChatFile;
+  const { preview, openPreview } = useFilePreview(resolveTicket, downloadFile, { convertOffice: !resolve, ...(actions ? { actions } : {}) });
   const open = useCallback(
-    (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
+    (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment], messageOf?: (attachmentId: string) => string | undefined) => {
       if (!opensPreview(attachment)) {
         logToHost('info', `Bấm tệp nén .${extensionOf(attachment.fileName) || '?'} trong chat: tải thẳng về máy`);
-        void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined);
+        void Promise.resolve(downloadFile(toPreviewFile(attachment))).catch(() => undefined);
         return;
       }
       const list = siblings.filter((item) => item.id === attachment.id || opensPreview(item));
-      openPreview(list.map(toPreviewFile), attachment.id);
+      openPreview(
+        list.map((item) => {
+          const messageId = messageOf?.(item.id);
+          return messageId ? { ...toPreviewFile(item), messageId } : toPreviewFile(item);
+        }),
+        attachment.id,
+      );
     },
-    [openPreview],
+    [downloadFile, openPreview],
   );
   return { preview, open };
+}
+
+/**
+ * Nguồn tệp ngoài chat nội bộ cho {@link useChatFilePreview} (ERP Connect: tệp của hội thoại khách). `resolveUrl` cấp URL ký tươi theo quyền của nơi dùng;
+ * không có bản PDF do máy chủ chuyển cho Word/Excel đời cũ (khung xem báo loại chưa xem được, kèm Tải về).
+ */
+export interface ChatFileSource {
+  readonly resolveUrl: (file: PreviewFile) => Promise<string>;
+  readonly download: (file: PreviewFile) => Promise<void>;
 }
 
 /** Bấm vào tệp: PDF, video, âm thanh mở xem ngay trong tab mới (xem trước), mọi tệp khác tải thẳng về máy. */
@@ -436,10 +517,16 @@ export function ImageLightbox({
   onForward,
   gallery,
   download,
+  messageId,
+  onShowMessage,
 }: {
   url: string;
   attachment: ChatAttachmentView;
   onClose: () => void;
+  /** Tin chứa ảnh khi không có `gallery` (có `gallery` thì lấy theo ảnh đang xem). */
+  messageId?: string;
+  /** "Xem tin nhắn gốc" của ảnh đang xem (nút trên thanh và menu chuột phải); bấm xong đóng màn xem. */
+  onShowMessage?: ShowOriginalMessage;
   /** Tải ảnh về khi ảnh không thuộc chat nội bộ (vd khách hàng ERP Connect); mặc định tải qua API tệp chat nội bộ. */
   download?: (attachment: ChatAttachmentView) => Promise<void>;
   onSetGroupAvatar?: SetGroupAvatar;
@@ -553,6 +640,15 @@ export function ImageLightbox({
     }
   };
   const ownsMessage = !gallery?.originMessageId || entry?.messageId === gallery.originMessageId;
+  // Có thư viện: tin của ảnh đang xem (ảnh của tin đã thu hồi/tự xoá rời thư viện nên không còn mục này).
+  const originalId = gallery ? entry?.messageId : messageId;
+  const showOriginal = onShowMessage && originalId
+    ? () => {
+        onClose();
+        onShowMessage(originalId, current.id);
+      }
+    : undefined;
+  const contextMenu = useContextMenuSection('Thao tác với ảnh');
   // Gắn thẳng vào body: lớp phủ có backdrop-filter hay transform sẽ giam phần tử `position: fixed` trong nó.
   const view = (
     <div
@@ -561,6 +657,7 @@ export function ImageLightbox({
       role="dialog"
       aria-label="Xem ảnh"
       onClick={onClose}
+      onContextMenu={showOriginal ? (event) => contextMenu.onContextMenu(event, () => ({ id: 'chat-image', items: [showOriginalMenuItem(showOriginal)] })) : undefined}
       {...swipe}
     >
       <div className={styles.lightboxBar} onClick={(event) => event.stopPropagation()}>
@@ -584,8 +681,8 @@ export function ImageLightbox({
             placement="bottom-end"
             onConfirm={setAvatar}
           >
-            <button type="button" className={styles.lightboxAction}>
-              <ImageUp aria-hidden="true" /> Đặt làm ảnh nhóm
+            <button type="button" className={styles.lightboxAction} aria-label="Đặt làm ảnh nhóm">
+              <ImageUp aria-hidden="true" /> <span className={styles.lightboxActionLabel}>Đặt làm ảnh nhóm</span>
             </button>
           </Popconfirm>
         ) : null}
@@ -593,29 +690,36 @@ export function ImageLightbox({
           <button
             type="button"
             className={styles.lightboxAction}
+            aria-label="Trả lời"
             title="Trả lời ảnh này"
             onClick={() => {
               onClose();
               onReply(current);
             }}
           >
-            <Reply aria-hidden="true" /> Trả lời
+            <Reply aria-hidden="true" /> <span className={styles.lightboxActionLabel}>Trả lời</span>
+          </button>
+        ) : null}
+        {showOriginal ? (
+          <button type="button" className={styles.lightboxAction} aria-label={SHOW_ORIGINAL_LABEL} title={SHOW_ORIGINAL_LABEL} onClick={showOriginal}>
+            <MessageSquareText aria-hidden="true" /> <span className={styles.lightboxActionLabel}>{SHOW_ORIGINAL_LABEL}</span>
           </button>
         ) : null}
         {onForward && ownsMessage ? (
           <button
             type="button"
             className={styles.lightboxAction}
+            aria-label="Chuyển tiếp"
             onClick={() => {
               onClose();
               onForward();
             }}
           >
-            <Forward aria-hidden="true" /> Chuyển tiếp
+            <Forward aria-hidden="true" /> <span className={styles.lightboxActionLabel}>Chuyển tiếp</span>
           </button>
         ) : null}
-        <button type="button" className={styles.lightboxAction} onClick={() => void (gallery?.download ?? download ?? downloadChatAttachment)(current).catch(() => undefined)}>
-          <Download aria-hidden="true" /> Tải về
+        <button type="button" className={styles.lightboxAction} aria-label="Tải về" onClick={() => void (gallery?.download ?? download ?? downloadChatAttachment)(current).catch(() => undefined)}>
+          <Download aria-hidden="true" /> <span className={styles.lightboxActionLabel}>Tải về</span>
         </button>
         <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>
           <X aria-hidden="true" />
@@ -642,6 +746,7 @@ export function ImageLightbox({
       {gallery && index >= 0 ? (
         <GalleryThumbs gallery={gallery} index={index} urls={urlById} onPick={(image) => setCurrentId(image.attachment.id)} />
       ) : null}
+      {contextMenu.element}
     </div>
   );
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
@@ -674,6 +779,7 @@ export function ChatImageViewer({
   onSetGroupAvatar?: SetGroupAvatar;
   onReply?: (attachment: ChatAttachmentView) => void;
   onForward?: () => void;
+  onShowMessage?: ShowOriginalMessage;
 }) {
   const gallery = useConversationGallery(target.conversationId, target.seed, chatGalleryUrl, target.nameOf);
   return <ImageLightbox url={url} attachment={attachment} gallery={{ ...gallery, download: downloadChatAttachment }} {...rest} />;
@@ -685,9 +791,12 @@ export function MessageAttachments({
   onSetGroupAvatar,
   onReply,
   onForward,
+  onShowMessage,
   source,
 }: {
   attachments: readonly ChatAttachmentView[];
+  /** "Xem tin nhắn gốc" ở màn xem ảnh (cả ảnh của tin khác khi duyệt trước/sau) và khung xem tệp; chỉ có khi có `source`. */
+  onShowMessage?: ShowOriginalMessage;
   /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   onSetGroupAvatar?: SetGroupAvatar;
   /**
@@ -710,12 +819,15 @@ export function MessageAttachments({
     () => [
       ...(onReply ? [{ key: 'reply', label: 'Trả lời', icon: <Reply size={14} aria-hidden />, onSelect: () => onReply(), closes: true }] : []),
       ...(onForward ? [{ key: 'forward', label: 'Chuyển tiếp', icon: <Forward size={14} aria-hidden />, onSelect: () => onForward(), closes: true }] : []),
+      ...(onShowMessage ? [showOriginalPreviewAction(onShowMessage)] : []),
     ],
-    [onReply, onForward],
+    [onReply, onForward, onShowMessage],
   );
   const { preview: filePreview, open: openFilePreview } = useChatFilePreview(actions);
+  const sourceMessageId = source?.messageId;
   const images = attachments.filter((attachment) => attachment.isImage);
-  const files = attachments.filter((attachment) => !attachment.isImage);
+  const videos = attachments.filter((attachment) => !attachment.isImage && isChatVideoType(attachment.contentType));
+  const files = attachments.filter((attachment) => !attachment.isImage && !isChatVideoType(attachment.contentType));
   if (attachments.length === 0) return null;
   return (
     <>
@@ -732,6 +844,13 @@ export function MessageAttachments({
           ))}
         </div>
       ) : null}
+      {videos.length > 0 ? (
+        <div className={styles.videos}>
+          {videos.map((attachment) => (
+            <VideoThumb key={attachment.id} attachment={attachment} onOpen={() => openFilePreview(attachment, videos)} />
+          ))}
+        </div>
+      ) : null}
       {files.length > 0 ? (
         <div className={styles.files}>
           {files.map((attachment) => {
@@ -742,7 +861,7 @@ export function MessageAttachments({
                 type="button"
                 className={styles.fileChip}
                 data-attachment-id={attachment.id}
-                onClick={() => openFilePreview(attachment, files)}
+                onClick={() => openFilePreview(attachment, files, sourceMessageId ? () => sourceMessageId : undefined)}
                 title={attachment.fileName}
                 aria-label={`Mở ${attachment.fileName}`}
               >
@@ -776,6 +895,7 @@ export function MessageAttachments({
             onSetGroupAvatar={onSetGroupAvatar}
             {...(onReply ? { onReply } : {})}
             {...(onForward ? { onForward } : {})}
+            {...(onShowMessage ? { onShowMessage } : {})}
           />
         ) : (
           <ImageLightbox

@@ -1,6 +1,7 @@
 import type { HrmBoardDayStatus } from '@enterprise-platform/contracts-hrm';
 import {
   leavePayrollCategory,
+  otDayKind,
   PAYROLL_TIMESHEET_INPUT_NAMES,
   payrollTimesheetInputs,
   summarizePayrollTimesheet,
@@ -195,5 +196,31 @@ describe('summarizePayrollTimesheet: đơn vắng mặt và hạn mức đi mu�
 
   it('hồi quy: không có vắng nửa ca thì HALF_DAY_ABSENT_TIMES = 0', () => {
     expect(summarizePayrollTimesheet([day('2026-12-01', 'LATE', { lateMinutes: 10 })]).HALF_DAY_ABSENT_TIMES).toBe(0);
+  });
+});
+
+describe('summarizePayrollTimesheet: công tác vào ngày nghỉ / lễ (trạng thái TRIP, loại ngày OFF / HOLIDAY)', () => {
+  const restTrip = day('2026-10-04', 'TRIP', { kind: 'OFF', scheduledMinutes: 0, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, otMinutes: 120 });
+  const holidayTrip = day('2026-09-02', 'TRIP', { kind: 'HOLIDAY', workedMinutes: 0, otMinutes: 60 });
+
+  it('đếm vào TRIP_DAYS; tăng ca giữ hệ số ngày nghỉ / lễ; phút lễ có lương vẫn là phút lễ; không tính cơm ca', () => {
+    const totals = summarizePayrollTimesheet([day('2026-10-05', 'TRIP', { kind: 'WORK' }), restTrip, holidayTrip]);
+    expect(totals).toMatchObject({
+      TRIP_DAYS: 3,
+      OT_RESTDAY_MINUTES: 120,
+      OT_HOLIDAY_MINUTES: 60,
+      OT_WEEKDAY_MINUTES: 0,
+      HOLIDAY_PAID_MINUTES: 480,
+      MEAL_DAYS: 0,
+    });
+  });
+
+  it('otDayKind: loại ngày thắng trạng thái; thiếu loại ngày thì như cũ', () => {
+    expect(otDayKind('TRIP', 'OFF')).toBe('REST');
+    expect(otDayKind('TRIP', 'HOLIDAY')).toBe('HOLIDAY');
+    expect(otDayKind('TRIP', 'WORK')).toBe('WEEKDAY');
+    expect(otDayKind('TRIP')).toBe('WEEKDAY');
+    expect(otDayKind('OFF')).toBe('REST');
+    expect(otDayKind('HOLIDAY')).toBe('HOLIDAY');
   });
 });

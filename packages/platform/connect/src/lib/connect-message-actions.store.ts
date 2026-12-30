@@ -4,6 +4,7 @@ import {
   type ConnectMessageSettings,
 } from '@enterprise-platform/contracts-connect';
 import type { Db } from './connect-store.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Bảng của phần thao tác tin nhắn (migration core 0074): `saved_messages`, `message_hides`, `quick_replies` và các cột cấu hình ở `settings`.
@@ -71,11 +72,11 @@ export async function readMessageSettings(db: Db): Promise<ConnectMessageSetting
 
 /** DB đã có các cột cấu hình của 0074 chưa (để báo "chưa cập nhật CSDL" thay vì lỗi 500 khi lưu cấu hình). */
 export async function messageSettingsColumnsReady(db: Db): Promise<boolean> {
-  const result = await db.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'settings'
+  return schemaReady(
+    db,
+    `SELECT count(*) = 4 AS ready FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'settings'
         AND column_name IN ('recall_window_minutes', 'quick_reply_personal_max', 'quick_reply_shared_max', 'saved_messages_max')`,
   );
-  return (result.rows[0]?.n ?? 0) === 4;
 }
 
 export async function writeMessageSettings(db: Db, settings: ConnectMessageSettings, userId: string): Promise<void> {

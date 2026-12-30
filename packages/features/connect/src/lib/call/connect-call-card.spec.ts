@@ -58,3 +58,15 @@ describe('Chữ thẻ cuộc gọi Connect theo phía người xem', () => {
     expect(connectCallCardText({ ...base, joinedCount: 2 }, 'staff').title).toBe('Cuộc gọi nhỡ');
   });
 });
+
+describe('thẻ cuộc gọi và lịch sử họp luôn giao diện sáng như phần còn lại của ERP', () => {
+  it('không có khối @media (prefers-color-scheme: dark): máy để chế độ tối thì thẻ không đổi màu riêng', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require('node:fs') as typeof import('node:fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { join } = require('node:path') as typeof import('node:path');
+    for (const file of [join(__dirname, 'connect-call-card.module.css'), join(__dirname, '../meetings/meetings.module.css')]) {
+      expect(readFileSync(file, 'utf8')).not.toMatch(/prefers-color-scheme/);
+    }
+  });
+});

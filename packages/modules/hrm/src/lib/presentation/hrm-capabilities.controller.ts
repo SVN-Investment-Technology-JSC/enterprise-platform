@@ -4,7 +4,8 @@ import type { Request } from 'express';
 import { HrmPublicRoute } from '../infrastructure/hrm-access.guard.js';
 import { HRM_APPROVE_PERMISSIONS } from '../infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
-import { branchAreas } from '../infrastructure/hrm-data-scope.js';
+import { authorizationRevisionOf, branchAreas } from '../infrastructure/hrm-data-scope.js';
+import {  } from '@enterprise-platform/adapter-database';
 
 @Controller('v1')
 export class HrmCapabilitiesController {
@@ -38,7 +39,7 @@ export class HrmCapabilitiesController {
         // Loại dữ liệu HRM người này được xem theo nhánh sơ đồ tổ chức (cấp ở màn Phân quyền): giao diện mở danh sách
         // tương ứng (Đơn từ, Bảng công, Nhân viên); máy chủ tự giới hạn đúng nhánh.
         dataScopes: actions.includes('hrm.read')
-          ? await branchAreas(context.pool, context.tenantId, context.principal.userId)
+          ? await branchAreas(context.pool, context.tenantId, context.principal.userId, authorizationRevisionOf(context.principal))
           : [],
       },
     };

@@ -24,6 +24,7 @@ import { PostgresReceivableStore } from './postgres-receivable.store.js';
 import { PostgresSalesOrderStore } from './postgres-sales-order.store.js';
 import { PostgresApprovalLinks, type ProcedureCompletedPayload } from './quote-procedure-links.js';
 import { recognizeDateTerms } from './receivable-recognition.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Sự kiện Tài chính Bán hàng bind thêm vào hàng đợi của mình (T5-07). */
 export const CRM_RECEIVABLE_BINDINGS: readonly string[] = [
@@ -44,8 +45,7 @@ export interface ReceivableDependencies {
 /** Migration công nợ (0009) đã chạy chưa. */
 export async function receivableTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.order_credit_requests') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.order_credit_requests') IS NOT NULL AS ready`);
 }
 
 /**

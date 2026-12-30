@@ -663,3 +663,45 @@ describe('ThreadView: trả lời một ảnh trong album (như Zalo)', () => {
 function pendingQuoteView(album: ChatMessageView): ChatMessageView['replyTo'] {
   return { id: album.id, senderId: album.senderId, excerpt: '[Ảnh 2/3]', text: '', isDeleted: false, hasAttachments: true, attachment: { id: 'img-b', isImage: true, fileName: 'img-b.jpg', contentType: 'image/jpeg' }, attachmentIndex: 1, attachmentCount: 3 };
 }
+
+describe('ThreadView: tin mới nhất luôn hiện (bám đáy như chat với khách)', () => {
+  const sized = (element: HTMLElement, size: { scrollHeight: number; clientHeight: number }) => {
+    let top = 0;
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    return { top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+  };
+
+  it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối (không bị ô soạn che); đang đọc tin cũ thì đứng yên', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    const img = document.createElement('img');
+    list.appendChild(img);
+    size.scrollHeight = 1300;
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    // Đã cuộn lên đọc tin cũ: ảnh tải xong không kéo giật xuống.
+    box.scrollTo(100);
+    size.scrollHeight = 1600;
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+
+  it('đang ở cuối: khung tin thấp đi (thanh "Trả lời", ô soạn nhiều dòng) thì vẫn kéo lại xuống cuối khi cửa sổ đổi cỡ', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    // Ô soạn cao lên: khung tin còn 340px, tin cuối khuất 60px nếu không kéo lại.
+    size.clientHeight = 340;
+    fireEvent(window, new Event('resize'));
+    expect(box.top()).toBe(1000);
+  });
+});

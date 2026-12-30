@@ -107,6 +107,12 @@ const NOTIFICATION_EVENTS = [
   'connect.staff.changed',
   // ERP Connect: "đang nhập" trong hội thoại khách (khách hoặc đồng nghiệp), khung chat khách của nhân viên nghe qua `realtime-bus`.
   'connect.typing',
+  // ERP Connect: tín hiệu phía KHÁCH khi người dùng ERP là khách của doanh nghiệp khác (socket nhân viên vào thêm phòng khách của mình ở đó).
+  'connect.customer.changed',
+  // Cầu nối tài khoản ERP: sự kiện cuộc gọi phía khách của chính mình ở doanh nghiệp khác (tên bọc, màn cuộc gọi nội bộ không nghe).
+  'connect.partner.call',
+  // ERP Connect: khách của mình vừa vào/rời mạng (theo cài đặt riêng tư của khách), khung chat khách và danh sách Khách hàng nghe qua `realtime-bus`.
+  'connect.presence.changed',
 ] as const;
 
 /**

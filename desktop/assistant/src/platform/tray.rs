@@ -1189,6 +1189,8 @@ impl App {
             }
             // Nút "Tùy chọn nhận thông báo": trang tùy chọn trong cửa sổ riêng (bấm lại thì đưa cửa sổ đang mở lên, không mở trùng).
             UiCommand::OpenNoticePrefs => self.open_page_window(target, erp_assistant::chat::NOTICE_PREFS_PAGE),
+            // Mục "Lịch sử hoạt động": trang nhật ký của chính người dùng trong cửa sổ riêng.
+            UiCommand::OpenActivity => self.open_page_window(target, erp_assistant::chat::ACTIVITY_PAGE),
             UiCommand::Tab(tab) => {
                 self.panel_event(target, PanelEvent::SelectTab(tab));
                 self.minimize_work_windows_on_tab_switch(tab);

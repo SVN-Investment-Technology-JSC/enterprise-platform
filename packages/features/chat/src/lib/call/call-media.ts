@@ -73,6 +73,11 @@ export function deviceLabel(device: MediaDeviceInfo, index: number, kind: 'mic' 
   return `${base} ${index + 1}`;
 }
 
+/** Chia sẻ được màn hình không (máy tính có `getDisplayMedia`; trình duyệt điện thoại thường không). Dùng chung cho cuộc gọi nội bộ và cuộc gọi với khách. */
+export function canShareScreen(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+}
+
 /** Cho phép chọn loa (Chrome/Edge có; Firefox/Safari không). */
 export function canChooseSpeaker(): boolean {
   return typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;

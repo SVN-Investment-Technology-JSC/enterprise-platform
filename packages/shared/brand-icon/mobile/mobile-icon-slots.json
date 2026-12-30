@@ -1802,6 +1802,10 @@
       "kind": "shared"
     },
     {
+      "id": "nav.audit",
+      "kind": "shared"
+    },
+    {
       "id": "nav.authorization",
       "kind": "shared"
     },

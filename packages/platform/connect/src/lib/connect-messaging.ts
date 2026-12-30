@@ -112,6 +112,7 @@ export class ConnectMessaging {
         staffRecipientIds,
         recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxShared] : [],
         deepLink: `/connect/${conversationId}`,
+        ...(input.expiresAt ? { listPreview: 'Tin nhắn tự xoá' } : {}),
       };
       await writeMessageSent(db, tenantId, payload);
       return { row, attachments, duplicate: false };

@@ -10,23 +10,7 @@ import {
   UserAvatar,
 } from '@enterprise-platform/feature-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
-import {
-  BellRing,
-  Building2,
-  Camera,
-  CheckCircle2,
-  ChevronRight,
-  Circle,
-  Eye,
-  EyeOff,
-  Loader2,
-  LockKeyhole,
-  Mail,
-  RotateCcw,
-  ShieldCheck,
-  Trash2,
-  UserRound,
-} from 'lucide-react';
+import { BellRing, Building2, Camera, CheckCircle2, ChevronRight, Circle, Eye, EyeOff, History, Loader2, LockKeyhole, Mail, RotateCcw, ShieldCheck, Trash2, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageBreadcrumb } from '@/components/ui/page-breadcrumb';
@@ -115,6 +99,22 @@ export function AccountWorkspace({ principal }: { principal: AuthenticatedPrinci
           <ChangePasswordForm />
         </section>
       </div>
+
+      {principal.kind === 'tenant-user' ? (
+        <Link
+          href="/account/activity"
+          className="flex items-center gap-3 rounded-[14px] border border-[#eef0f3] bg-white px-5 py-4 text-slate-900 no-underline hover:border-blue-200 hover:bg-blue-50/40"
+        >
+          <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-[10px] bg-emerald-50 text-emerald-600">
+            <History className="size-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[16px] font-bold">Lịch sử hoạt động</span>
+            <span className="block text-[13px] text-slate-500">Đăng nhập, thiết bị và thao tác của bạn.</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-slate-400" />
+        </Link>
+      ) : null}
 
       {principal.kind === 'tenant-user' ? (
         <Link

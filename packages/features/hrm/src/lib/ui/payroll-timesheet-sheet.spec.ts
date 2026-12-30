@@ -8,6 +8,7 @@ import {
   type PayrollMainSheet,
   columnLetter,
   dayCapacity,
+  payrollDayCapacity,
   payrollEmployeeFigures,
   payrollOffDayDeduction,
   dateVn,
@@ -234,7 +235,7 @@ describe('buildPayrollWorkbook', () => {
     expect(wb.sheets.map((s) => s.name)).toEqual(['TH']);
     const main = wb.sheets[0] as PayrollMainSheet;
     expect(main.layout.columnKeys).toEqual(['name', 'code', 'department', 'workdays', 'trip']);
-    expect(main.rows[(main as PayrollMainSheet).layout.headerStart]!.map((c) => c.v)).toEqual(['No.', 'Họ và tên', 'Mã nhân viên', 'Phòng ban', 'Ngày công làm việc', 'Công tác']);
+    expect(main.rows[(main as PayrollMainSheet).layout.headerStart]!.map((c) => c.v)).toEqual(['No.', 'Họ và tên', 'Mã nhân viên', 'Phòng ban', 'Ngày công làm việc', 'Số ngày công tác']);
     const row = main.rows[main.layout.firstEmployee]!;
     expect(row.map((c) => c.v).slice(0, 4)).toEqual([1, 'Nguyễn Văn A', 'NV001', 'Phòng A']);
     expect(row[4]!.f).toBeUndefined();
@@ -304,6 +305,48 @@ describe('trừ CT ngày nghỉ và nghỉ sau ca đêm (theo bảng công thán
     expect(figures.summary.nightRest).toBe(1);
     expect(figures.summary.workdays).toBe(1.5);
     expect(figures.summary.trip).toBe(4);
+  });
+});
+
+describe('công tác vào ngày nghỉ / lễ: ô CT, không cộng ngày công, vẫn đếm số ngày công tác', () => {
+  const restTrip = (date: string, over: Partial<HrmBoardDay>) =>
+    day({ date, status: 'TRIP', tripId: 't', sources: [trip(null)], workedMinutes: 0, ...over });
+
+  it('ô ngày ghi CT cho ngày nghỉ tuần, lễ không ca và lễ còn ca', () => {
+    expect(payrollDayCell(restTrip('2026-10-04', { kind: 'OFF', scheduledMinutes: 0, paidMinutes: 0, workdayUnits: 0 }))).toBe('CT');
+    expect(payrollDayCell(restTrip('2026-09-02', { kind: 'HOLIDAY', scheduledMinutes: 0, paidMinutes: 0, workdayUnits: 0 }))).toBe('CT');
+    expect(payrollDayCell(restTrip('2026-09-02', { kind: 'HOLIDAY', sources: [trip(480)], workdayUnits: 1 }))).toBe('CT');
+  });
+
+  it('sức chứa trừ của ô CT ngày nghỉ / lễ = số công thật của ngày; ngày làm việc và ô khác theo ca', () => {
+    expect(payrollDayCapacity(restTrip('2026-10-04', { kind: 'OFF', scheduledMinutes: 0, workdayUnits: 0 }), 'CT')).toBe(0);
+    // Lễ còn ca: có lương giữ 1 công lễ, không lương 0 công.
+    expect(payrollDayCapacity(restTrip('2026-09-02', { kind: 'HOLIDAY', workdayUnits: 1 }), 'CT')).toBe(1);
+    expect(payrollDayCapacity(restTrip('2026-09-02', { kind: 'HOLIDAY', workdayUnits: 0, paidMinutes: 0 }), 'CT')).toBe(0);
+    expect(payrollDayCapacity(day({ status: 'TRIP', tripId: 't', sources: [trip(480)] }), 'CT')).toBe(1);
+    expect(payrollDayCapacity(day({ kind: 'HOLIDAY', status: 'HOLIDAY', workdayUnits: 0 }), 0)).toBe(1);
+    expect(payrollDayCapacity(undefined, '')).toBe(0);
+  });
+
+  it('cột Ngày công làm việc không cộng CT ngày nghỉ / lễ không lương; cột Số ngày công tác đếm mọi ô CT', () => {
+    const days: Record<string, HrmBoardDay> = {
+      '2026-10-02': day({ date: '2026-10-02', status: 'TRIP', tripId: 't', sources: [trip(480)] }),
+      '2026-10-04': restTrip('2026-10-04', { kind: 'OFF', scheduledMinutes: 0, paidMinutes: 0, workdayUnits: 0, otMinutes: 120 }),
+      '2026-10-05': day({ date: '2026-10-05' }),
+      '2026-10-06': restTrip('2026-10-06', { kind: 'HOLIDAY', paidMinutes: 0, workdayUnits: 0, sources: [trip(480)] }),
+      '2026-10-07': restTrip('2026-10-07', { kind: 'HOLIDAY', paidMinutes: 480, workdayUnits: 1, sources: [trip(480)] }),
+    };
+    const calendar = Object.keys(days).map((date) => ({ date }));
+    const figures = payrollEmployeeFigures({ ...employee(), days }, calendar, null);
+    expect(figures.cells).toEqual(['CT', 'CT', 1, 'CT', 'CT']);
+    // 1 (ngày thường) + 1 (CT ngày làm việc) + 1 (lễ có lương giữ công lễ); CT Chủ nhật và lễ không lương không cộng.
+    expect(figures.summary.workdays).toBe(3);
+    expect(figures.summary.tripOff).toBe(2);
+    expect(figures.summary.trip).toBe(4);
+  });
+
+  it('cột tổng mang nhãn "Số ngày công tác"', () => {
+    expect(PAYROLL_COLUMNS.find((c) => c.key === 'trip')?.label).toBe('Số ngày công tác');
   });
 });
 

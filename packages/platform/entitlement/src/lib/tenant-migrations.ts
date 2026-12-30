@@ -225,6 +225,24 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Chat nội bộ không lưu trùng tệp: cột `attachments.content_sha256` + chỉ mục; bỏ UNIQUE của `storage_key` (nhiều bản ghi dùng chung một object,
   // xoá object chỉ khi không còn bản ghi nào trỏ tới). Không gán quyền.
   { version: '0086-chat-tep-khu-trung', path: 'tenant/core/0086-chat-tep-khu-trung.sql' },
+  // ERP Connect nhắc hẹn trong chat với khách: bảng `connect_schema.reminders`; chỉ thêm bảng, không gán quyền.
+  { version: '0087-connect-nhac-hen', path: 'tenant/core/0087-connect-nhac-hen.sql' },
+  // ERP Connect vị trí trực tiếp: bảng `connect_schema.location_points` (hành trình); chỉ thêm bảng, không gán quyền.
+  { version: '0088-connect-vi-tri-truc-tiep', path: 'tenant/core/0088-connect-vi-tri-truc-tiep.sql' },
+  // Tối ưu hiệu năng: chỉ mục `employees(user_id)` và `organization_nodes(parent_id)` (bản ghi còn hoạt động) cho truy vấn tra
+  // nhân sự theo tài khoản không kèm tenant_id và đi cây đơn vị; chỉ thêm chỉ mục. Số 0087–0088 đã dành cho ERP Connect (nhánh khác).
+  { version: '0089-chi-muc-tra-nhan-su-theo-tai-khoan', path: 'tenant/core/0089-chi-muc-tra-nhan-su-theo-tai-khoan.sql' },
+  // Mã hoá tin nhắn khi lưu (chat nội bộ + ERP Connect): bảng khoá dữ liệu đã bọc, tiến độ job, cột `search_tokens` (tìm kiếm mù); bỏ ràng buộc
+  // độ dài trên cột chứa bản mã (kiểm ở ứng dụng), nới varchar → text. Số 0089 dành cho nhánh tối ưu. Không gán quyền.
+  { version: '0090-ma-hoa-tin-nhan', path: 'tenant/core/0090-ma-hoa-tin-nhan.sql' },
+  // Mã hoá toạ độ chia sẻ vị trí: `location_points.coords` (bản mã), bỏ NOT NULL của lat/lng; con trỏ `last_key` cho job mã hoá với khoá ghép.
+  // Không gán quyền.
+  { version: '0091-ma-hoa-vi-tri', path: 'tenant/core/0091-ma-hoa-vi-tri.sql' },
+  // Mã hoá nội dung thông báo (chuông, sự kiện đồng bộ, hộp của trợ lý máy tính): nới các cột tiêu đề/nội dung sang text. Không gán quyền.
+  { version: '0092-ma-hoa-thong-bao', path: 'tenant/core/0092-ma-hoa-thong-bao.sql' },
+  // Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md): `audit_events` chia phân vùng tháng, chỉ thêm (trigger chặn sửa/xoá), hash nối chuỗi
+  // theo seq; `audit_chain`, `audit_archives`, hàm tạo phân vùng. Chỉ thêm bảng/hàm; không gán quyền (chỉ tenant-admin xem của mọi người).
+  { version: '0093-nhat-ky-hoat-dong', path: 'tenant/core/0093-nhat-ky-hoat-dong.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -952,6 +970,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0016-attachment-soft-delete',
       path: 'tenant/procedure/0016-attachment-soft-delete.sql',
     },
+    {
+      version: '0017-runtime-state-version',
+      path: 'tenant/procedure/0017-runtime-state-version.sql',
+    },
   ],
   maintenance: [
     {
@@ -1148,6 +1170,11 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0052-external-ref-allocation-key', path: 'tenant/workspace/0052-external-ref-allocation-key.sql' },
     // Tra ngược dự án, công việc đang gắn một hồ sơ của module khác (tab "Liên quan" của hợp đồng bán).
     { version: '0053-related-objects-by-object', path: 'tenant/workspace/0053-related-objects-by-object.sql' },
+    // Kho tuỳ chọn riêng của từng người dùng (tab Danh sách dự án đã tuỳ chỉnh), theo người dùng sang máy / app khác.
+    { version: '0054-user-settings', path: 'tenant/workspace/0054-user-settings.sql' },
+    // Mã hoá khi lưu cho chat công việc/dự án: cột `search_tokens` (tìm kiếm mù), bỏ CHECK độ dài thân tin (kiểm ở ứng dụng), nới tiêu đề
+    // nhắc hẹn sang text. Số 0054 dành cho nhánh tab dự án. Không gán quyền.
+    { version: '0055-chat-ma-hoa-tin-nhan', path: 'tenant/workspace/0055-chat-ma-hoa-tin-nhan.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

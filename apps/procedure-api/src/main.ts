@@ -7,11 +7,15 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app/app.module';
+import { applyTrustProxy, auditTrail } from '@enterprise-platform/platform-module-access';
 
 async function bootstrap() {
   try { process.loadEnvFile?.('.env'); } catch { /* environment can be injected by the runtime */ }
   const app = await NestFactory.create(AppModule);
   app.use(cookieParser());
+  // IP thật của người dùng sau proxy + nhật ký hoạt động (docs/nhat-ky-hoat-dong.md).
+  applyTrustProxy(app);
+  app.use(auditTrail({ service: 'procedure-api', moduleKey: 'procedure' }));
   app.enableShutdownHooks();
   const globalPrefix = 'api/procedure';
   app.setGlobalPrefix(globalPrefix);

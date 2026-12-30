@@ -16,6 +16,7 @@ import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
 import { useThreadDrop } from './thread-drop';
 import { ForwardDialog } from './forward-dialog';
 import { flashMessage } from './jump-to-message';
+import { useStickToBottom } from './stick-to-bottom';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
@@ -103,6 +104,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const composer = useRef<ComposerHandle>(null);
   const threadDrop = useThreadDrop(composer);
   const atBottom = useRef(true);
+  // Đang ở cuối: ảnh tải xong, thanh "Trả lời", ô soạn nhiều dòng, dòng "đang nhập"... đều kéo lại xuống cuối để tin mới nhất không bị khung soạn che.
+  const stick = useStickToBottom(scroller, atBottom);
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** Bản mới nhất của danh sách tin và cờ còn tin cũ, cho các hàm chạy qua nhiều lần chờ (nhảy tới tin, tải tin cũ). */
@@ -341,6 +344,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
    */
   const jumpTo = useCallback(
     async (messageId: string) => {
+      // Đang nhảy tới tin cũ: tạm ngừng bám đáy để không bị kéo giật về cuối.
+      stick.hold();
       if (flashMessage(scroller.current, messageId)) return;
       const thread = await workChatApi.thread(workItemId, null, messageId, entityType);
       if (!thread.focusFound) throw new Error('Không mở được tin nhắn này (tin đã xoá, quá cũ hoặc trước lúc bạn xoá hội thoại).');
@@ -351,7 +356,13 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!flashMessage(scroller.current, messageId)) throw new Error('Không mở được tin nhắn này.');
     },
-    [entityType, workItemId],
+    [entityType, stick, workItemId],
+  );
+
+  /** "Xem tin nhắn gốc" từ ảnh/tệp (menu chuột phải / nhấn giữ, màn xem ảnh, khung xem tệp): cuộn tới tin, không tới được thì báo. */
+  const showOriginal = useCallback(
+    (messageId: string) => void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')),
+    [jumpTo],
   );
 
   const searchMessages = useCallback(
@@ -606,7 +617,13 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                   status={statusOf(message)}
                   deleteMode="delete"
                   editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
-                  renderAttachments={(target) => <WorkMessageAttachments documentIds={target.attachments.map((attachment) => attachment.id)} />}
+                  renderAttachments={(target) => (
+                    <WorkMessageAttachments
+                      documentIds={target.attachments.map((attachment) => attachment.id)}
+                      {...(target.id.startsWith('pending:') ? {} : { messageId: target.id })}
+                      onShowMessage={showOriginal}
+                    />
+                  )}
                   onReply={(target) => {
                     setEditing(null);
                     setReplyTo(target);

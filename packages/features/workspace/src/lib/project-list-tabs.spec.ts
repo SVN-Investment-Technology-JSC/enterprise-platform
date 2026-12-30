@@ -231,6 +231,37 @@ describe('đếm theo tab', () => {
     expect(counts.get('dept')).toBe(0);
   });
 
+  it('tab tự tạo có điều kiện: số đếm và bộ lọc cùng xét điều kiện (kể cả tab "mọi vai trò, mọi trạng thái")', () => {
+    const custom = resolveProjectTabs({
+      order: [],
+      enabled: [],
+      known: [],
+      custom: [
+        { id: 'c-ten', name: 'Tên có b', role: 'any', status: 'any', groups: [[{ field: 'name', text: 'án b' }]] },
+        { id: 'c-tv', name: 'Thực hiện, đang chạy', role: 'do', status: 'open', groups: [[{ field: 'status', values: ['active'] }]] },
+      ],
+    }).filter((entry) => !entry.builtin);
+    const counts = countProjectTabs(custom, projects, context);
+    expect(ids(filterByProjectTab(projects, custom[0] as ProjectTabDef, context))).toEqual(['b']);
+    expect(counts.get('c-ten')).toBe(1);
+    expect(ids(filterByProjectTab(projects, custom[1] as ProjectTabDef, context))).toEqual(['b']);
+    expect(counts.get('c-tv')).toBe(1);
+  });
+
+  it('điều kiện phòng ban: gồm đơn vị con, cây cơ cấu chỉ duyệt một lần cho mỗi bộ đã chọn', () => {
+    const units = [project('p1', { orgUnitId: 'u-con' }), project('p2', { orgUnitId: 'u-khac' }), project('p3', { orgUnitId: 'u-cha' })];
+    const expandUnits = jest.fn((selected: readonly string[]) => new Set([...selected, 'u-con']));
+    const def = resolveProjectTabs({
+      order: [],
+      enabled: [],
+      known: [],
+      custom: [{ id: 'c-pb', name: 'Phòng cha', role: 'any', status: 'any', groups: [[{ field: 'orgUnit', values: ['u-cha'] }]] }],
+    }).find((entry) => entry.id === 'c-pb') as ProjectTabDef;
+    expect(ids(filterByProjectTab(units, def, { ...context, expandUnits }))).toEqual(['p1', 'p3']);
+    expect(countProjectTabs([def], units, { ...context, expandUnits }).get('c-pb')).toBe(2);
+    expect(expandUnits).toHaveBeenCalledTimes(2);
+  });
+
   it('danh sách rỗng: mọi tab đếm được đều là 0', () => {
     const counts = countProjectTabs(PROJECT_TAB_PRESETS, [], context);
     expect([...counts.values()].every((value) => value === 0)).toBe(true);
@@ -391,18 +422,44 @@ describe('sửa danh sách tab', () => {
     const tabs = start();
     const id = newCustomTabId(tabs, 1000);
     const added = addCustomTab(tabs, { name: '  Dự án tôi trễ  ', role: 'manage', status: 'active' }, id);
-    expect(added.at(-1)).toMatchObject({ id, label: 'Dự án tôi trễ', builtin: false, enabled: true });
+    expect(added.find((entry) => entry.id === id)).toMatchObject({ label: 'Dự án tôi trễ', builtin: false, enabled: true });
     const edited = updateCustomTab(added, id, { name: 'Việc gấp', role: 'do', status: 'planning' });
-    expect(edited.at(-1)).toMatchObject({ label: 'Việc gấp', role: 'do', status: 'planning' });
+    expect(edited.find((entry) => entry.id === id)).toMatchObject({ label: 'Việc gấp', role: 'do', status: 'planning' });
+    // Sửa giữ nguyên chỗ và trạng thái ghim.
+    expect(ids(edited)).toEqual(ids(added));
     expect(updateCustomTab(edited, 'manage', { name: 'x', role: 'any', status: 'active' })).toEqual(edited);
     expect(removeCustomTab(edited, id)).toHaveLength(tabs.length);
     expect(removeCustomTab(tabs, 'manage')).toHaveLength(tabs.length);
   });
 
+  it('thêm tab là ghim luôn: bật, nằm ngay sau tab đang bật cuối cùng (không rơi xuống cuối danh sách dài)', () => {
+    const tabs = start();
+    const added = addCustomTab(tabs, { name: 'Tab mới', role: 'manage', status: 'active' }, 'custom-new');
+    // Bộ mặc định bật Đang làm, Lưu trữ, Tất cả, Bạn quản trị, Bạn thực hiện: tab mới đứng ngay sau "Bạn thực hiện".
+    expect(added.findIndex((entry) => entry.id === 'custom-new')).toBe(ids(tabs).indexOf('do') + 1);
+    expect(added.findIndex((entry) => entry.id === 'custom-new')).toBeLessThan(added.length - 1);
+    // Trên thanh tab (chỉ tab đang bật) nó là tab cuối của phần ghim.
+    expect(ids(added.filter((entry) => entry.enabled))).toEqual(['active', 'archived', 'all', 'manage', 'do', 'custom-new']);
+    // Thêm tab thứ hai thì nằm sau tab vừa thêm.
+    const twice = addCustomTab(added, { name: 'Tab hai', role: 'do', status: 'any' }, 'custom-two');
+    expect(ids(twice.filter((entry) => entry.enabled)).slice(-2)).toEqual(['custom-new', 'custom-two']);
+    // Lưu rồi đọc lại vẫn đúng chỗ, đúng trạng thái bật.
+    const roundTrip = resolveProjectTabs(parseProjectTabConfig(JSON.parse(JSON.stringify(configFromTabs(twice)))));
+    expect(ids(roundTrip.filter((entry) => entry.enabled))).toEqual(ids(twice.filter((entry) => entry.enabled)));
+  });
+
+  it('thêm tab khi chưa tab nào bật (trừ tab cố định) vẫn nằm sau tab cố định', () => {
+    let tabs = start();
+    for (const id of ['active', 'archived', 'manage', 'do']) tabs = toggleTab(tabs, id);
+    const added = addCustomTab(tabs, { name: 'X', role: 'do', status: 'any' }, 'custom-x');
+    expect(ids(added.filter((entry) => entry.enabled))).toEqual(['all', 'custom-x']);
+  });
+
   it('id mới không trùng id đang có', () => {
-    const first = addCustomTab(start(), { name: 'A', role: 'manage', status: 'any' }, newCustomTabId(start(), 5));
+    const firstId = newCustomTabId(start(), 5);
+    const first = addCustomTab(start(), { name: 'A', role: 'manage', status: 'any' }, firstId);
     const second = newCustomTabId(first, 5);
-    expect(second).not.toBe(first.at(-1)?.id);
+    expect(second).not.toBe(firstId);
     expect(ids(addCustomTab(first, { name: 'B', role: 'do', status: 'any' }, second)).filter((id) => id === second)).toHaveLength(1);
   });
 

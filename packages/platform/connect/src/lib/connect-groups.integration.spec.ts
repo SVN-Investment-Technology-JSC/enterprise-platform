@@ -218,8 +218,9 @@ integration('ERP Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     await o.chat.groups.setRole(o.tenantId, o.viewer, group.id, c2.id, 'deputy');
     await rejects(h.customers.chat.groups.dissolve(A().id, c2.viewer, group.id), 403);
     await rejects(m.chat.groups.dissolve(m.tenantId, m.viewer, group.id), 403);
+    // Nhân viên quản lý nhóm khách nhưng không ở trong nhóm: không thấy nhóm (nhóm khách chỉ thành viên thấy) nên 404, không phải 403.
     const manager = await h.staff.chatFor(A().staff.manager);
-    await rejects(manager.chat.groups.dissolve(manager.tenantId, manager.viewer, group.id), 403);
+    await rejects(manager.chat.groups.dissolve(manager.tenantId, manager.viewer, group.id), 404);
     await A().pool.query('DELETE FROM integration_schema.outbox_events');
     await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
     await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
@@ -321,8 +322,9 @@ integration('ERP Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     // Người có quyền QUẢN LÝ NHÓM + XEM TẤT CẢ nhưng KHÔNG phải thành viên: KHÔNG thấy nhóm trong DANH SÁCH CHAT (membership-based, không rò)...
     const outsider = await staff('Quản lý nhóm ngoài');
     expect((await h.staff.chatList(outsider)).map((c) => c.id)).not.toContain(group.id);
-    // ...nhưng ở MÀN KHÁCH HÀNG vẫn thấy nhờ quyền quản lý nhóm (đối chứng: chỉ danh sách chat mới lọc theo thành viên).
-    expect((await h.staff.conversations(outsider, {})).map((c) => c.id)).toContain(group.id);
+    // ...và ở MÀN KHÁCH HÀNG cũng KHÔNG thấy, không mở được: nhóm khách chỉ thành viên thấy (kể cả quản lý, ban lãnh đạo).
+    expect((await h.staff.conversations(outsider, {})).map((c) => c.id)).not.toContain(group.id);
+    await rejects(h.staff.visibleConversation(outsider, group.id), 404);
 
     // Chưa đọc: khách nhắn trong nhóm → thành viên thấy số chưa đọc ở danh sách chat; đánh dấu đọc thì về 0 (chỉ đổi mốc của chính mình).
     await h.customers.chat.send(A().id, c2.viewer, group.id, { body: 'cả nhóm ơi' });

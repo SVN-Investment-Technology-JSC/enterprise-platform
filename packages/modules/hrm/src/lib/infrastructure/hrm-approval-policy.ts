@@ -25,6 +25,7 @@ import {
 } from './hrm-chief-fallback.js';
 import { requestOnDate } from './hrm-request-date.js';
 import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * FIX-E-07 - Chính sách duyệt đơn ở chế độ DIRECT (ISS-BE-001).
@@ -130,10 +131,7 @@ export async function loadAllowSelfApproval(
   db: Queryable,
   tenantId: string,
 ): Promise<boolean> {
-  const exists = await db.query(
-    `SELECT to_regclass('hrm_schema.approval_policy_settings') IS NOT NULL AS ready`,
-  );
-  if (exists.rows[0]?.ready !== true) return false;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.approval_policy_settings') IS NOT NULL AS ready`))) return false;
   const row = (
     await db.query(
       `SELECT allow_self_approval FROM hrm_schema.approval_policy_settings WHERE tenant_id=$1`,
@@ -295,14 +293,15 @@ export async function assertNotProxyCreatorDecision(
   if (!PROXY_CREATOR_BLOCKED_KINDS.includes(kind)) return;
   if (action.trim().toUpperCase() === 'CANCEL') return;
   // Cơ sở dữ liệu chưa chạy migration tạo hộ (0069) thì chưa có đơn nào tạo hộ để chặn.
-  const ready = await deps.db.query(
+  const ready = await schemaReady(
+    deps.db,
     `SELECT EXISTS (
        SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'hrm_schema' AND table_name = $1 AND column_name = 'created_on_behalf'
      ) AS ready`,
     [HRM_REQUEST_TABLES[kind]],
   );
-  if (ready.rows[0]?.ready !== true) return;
+  if (!ready) return;
   const found = await deps.db.query(
     `SELECT submitted_by, created_on_behalf FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} WHERE tenant_id = $1 AND id = $2`,
     [deps.tenantId, requestId],
@@ -1253,7 +1252,7 @@ export class HrmApprovalPolicyService {
     ctx: {
       pool: Queryable;
       tenantId: string;
-      principal: { userId: string; permissions?: readonly string[] };
+      principal: { userId: string; permissions?: readonly string[]; authorizationRevision?: string };
     },
     kind: HrmRequestKind,
     alias: string,
@@ -1264,7 +1263,13 @@ export class HrmApprovalPolicyService {
     if (!options.decidableOnly && BRANCH_VISIBLE_KINDS.has(kind)) {
       // Phạm vi xem đơn theo nhánh (cấp ở màn Phân quyền): được THẤY thêm đơn của nhân sự trong nhánh ở các tab xem
       // (Đã xử lý, Tất cả). Không vào "chờ tôi duyệt" (decidableOnly) và không cho duyệt: assertCanDecide vẫn kiểm riêng.
-      const branch = await branchEmployeeIds(ctx.pool as DataScopeQueryable, ctx.tenantId, ctx.principal.userId, 'hrm.request');
+      const branch = await branchEmployeeIds(
+        ctx.pool as DataScopeQueryable,
+        ctx.tenantId,
+        ctx.principal.userId,
+        'hrm.request',
+        ctx.principal.authorizationRevision,
+      );
       if (!branch) return base;
       return {
         sql: `((${base.sql}) OR ${alias}.employee_id = ANY($${firstParam + base.params.length}::uuid[]))`,

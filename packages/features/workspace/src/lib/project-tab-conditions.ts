@@ -1,4 +1,19 @@
-import type { ProjectSummary } from '@enterprise-platform/contracts-workspace';
+import {
+  MAX_TAB_CONDITIONS,
+  MAX_TAB_GROUPS,
+  PROJECT_TAB_FIELDS,
+  compactGroups,
+  conditionIsEmpty,
+  parseConditionGroups,
+  projectTabField,
+  type ProjectSummary,
+  type ProjectTabCondition,
+  type ProjectTabConditionGroups,
+  type ProjectTabField,
+  type ProjectTabFieldDef,
+  type ProjectTabFieldKind,
+  type ProjectTabOptionSource,
+} from '@enterprise-platform/contracts-workspace';
 
 /**
  * Bộ lọc điều kiện của tab Dự án tự tạo, theo logic "Thêm mới tab" của 1Office: các điều kiện trong một nhóm phải thoả CÙNG LÚC
@@ -6,74 +21,25 @@ import type { ProjectSummary } from '@enterprise-platform/contracts-workspace';
  * duyệt, không gọi thêm API.
  */
 
-export type ProjectTabFieldKind = 'text' | 'multi' | 'date' | 'number';
-
-/** Nguồn lựa chọn của trường kiểu `multi` (nơi gọi đưa danh sách vào). */
-export type ProjectTabOptionSource = 'status' | 'type' | 'tag' | 'customer' | 'unit' | 'person';
-
-export interface ProjectTabFieldDef {
-  readonly key: ProjectTabField;
-  readonly label: string;
-  readonly kind: ProjectTabFieldKind;
-  readonly source?: ProjectTabOptionSource;
-  /** Chữ toán tử hiện cạnh tên trường, như 1Office ("chứa", "thuộc", "trong khoảng"). */
-  readonly op: string;
-}
-
-export const PROJECT_TAB_FIELDS = [
-  { key: 'name', label: 'Tên dự án', kind: 'text', op: 'chứa' },
-  { key: 'code', label: 'Mã dự án', kind: 'text', op: 'chứa' },
-  { key: 'status', label: 'Trạng thái', kind: 'multi', source: 'status', op: 'thuộc' },
-  { key: 'projectType', label: 'Nhóm dự án', kind: 'multi', source: 'type', op: 'thuộc' },
-  { key: 'tag', label: 'Nhãn', kind: 'multi', source: 'tag', op: 'có một trong' },
-  { key: 'customer', label: 'Khách hàng', kind: 'multi', source: 'customer', op: 'thuộc' },
-  { key: 'orgUnit', label: 'Phòng ban phụ trách', kind: 'multi', source: 'unit', op: 'thuộc' },
-  { key: 'owner', label: 'Chủ nhiệm', kind: 'multi', source: 'person', op: 'thuộc' },
-  { key: 'createdBy', label: 'Người tạo', kind: 'multi', source: 'person', op: 'thuộc' },
-  { key: 'startDate', label: 'Bắt đầu', kind: 'date', op: 'trong khoảng' },
-  { key: 'endDate', label: 'Kết thúc', kind: 'date', op: 'trong khoảng' },
-  { key: 'createdAt', label: 'Ngày tạo', kind: 'date', op: 'trong khoảng' },
-  { key: 'updatedAt', label: 'Ngày cập nhật', kind: 'date', op: 'trong khoảng' },
-  { key: 'progress', label: 'Tiến độ (%)', kind: 'number', op: 'trong khoảng' },
-  { key: 'contractValue', label: 'Giá trị hợp đồng', kind: 'number', op: 'trong khoảng' },
-  { key: 'totalItems', label: 'Số công việc', kind: 'number', op: 'trong khoảng' },
-  { key: 'overdueItems', label: 'Việc quá hạn', kind: 'number', op: 'trong khoảng' },
-] as const satisfies readonly { key: string; label: string; kind: ProjectTabFieldKind; source?: ProjectTabOptionSource; op: string }[];
-
-export type ProjectTabField = (typeof PROJECT_TAB_FIELDS)[number]['key'];
-
-const FIELD_BY_KEY: ReadonlyMap<string, ProjectTabFieldDef> = new Map(
-  (PROJECT_TAB_FIELDS as readonly ProjectTabFieldDef[]).map((field) => [field.key, field]),
-);
-
-export function projectTabField(key: string): ProjectTabFieldDef | undefined {
-  return FIELD_BY_KEY.get(key);
-}
-
-/**
- * Một điều kiện. Theo kiểu trường:
- *  - `text`: `text` (chứa, không phân biệt hoa thường, bỏ dấu);
- *  - `multi`: `values` (thuộc một trong các giá trị);
- *  - `date`: `from` / `to` dạng YYYY-MM-DD (gồm cả hai đầu, bỏ trống một đầu là không chặn đầu đó);
- *  - `number`: `min` / `max` (gồm cả hai đầu).
- */
-export interface ProjectTabCondition {
-  readonly field: ProjectTabField;
-  readonly text?: string;
-  readonly values?: readonly string[];
-  readonly from?: string;
-  readonly to?: string;
-  readonly min?: number;
-  readonly max?: number;
-}
-
-/** Các nhóm điều kiện: thoả một nhóm là đủ; trong nhóm phải thoả mọi điều kiện. */
-export type ProjectTabConditionGroups = readonly (readonly ProjectTabCondition[])[];
-
-export const MAX_TAB_GROUPS = 5;
-export const MAX_TAB_CONDITIONS = 10;
-const MAX_VALUES = 200;
-const MAX_TEXT = 100;
+// Kiểu, danh sách trường và cách đọc dữ liệu lưu nằm ở hợp đồng chung (server kiểm cùng một cách trước khi lưu); xuất lại ở
+// đây để các nơi đang dùng giữ nguyên đường import.
+export {
+  MAX_TAB_CONDITIONS,
+  MAX_TAB_GROUPS,
+  PROJECT_TAB_FIELDS,
+  compactGroups,
+  conditionIsEmpty,
+  parseConditionGroups,
+  projectTabField,
+};
+export type {
+  ProjectTabCondition,
+  ProjectTabConditionGroups,
+  ProjectTabField,
+  ProjectTabFieldDef,
+  ProjectTabFieldKind,
+  ProjectTabOptionSource,
+};
 
 /** Dữ liệu ngoài dự án để xét điều kiện: đơn vị con của phòng ban đã chọn. */
 export interface ProjectTabConditionContext {
@@ -153,16 +119,6 @@ function valuesOf(project: ProjectSummary, field: ProjectTabField): readonly str
   }
 }
 
-/** Điều kiện chưa nhập gì (không giá trị) thì coi như không lọc. */
-export function conditionIsEmpty(condition: ProjectTabCondition): boolean {
-  const kind = projectTabField(condition.field)?.kind;
-  if (kind === 'text') return !condition.text?.trim();
-  if (kind === 'multi') return !condition.values?.length;
-  if (kind === 'date') return !condition.from && !condition.to;
-  if (kind === 'number') return condition.min === undefined && condition.max === undefined;
-  return true;
-}
-
 export function matchesCondition(project: ProjectSummary, condition: ProjectTabCondition, context: ProjectTabConditionContext = {}): boolean {
   const field = projectTabField(condition.field);
   if (!field || conditionIsEmpty(condition)) return true;
@@ -193,49 +149,11 @@ export function matchesCondition(project: ProjectSummary, condition: ProjectTabC
   }
 }
 
-/** Bỏ điều kiện trống và nhóm trống. */
-export function compactGroups(groups: ProjectTabConditionGroups | undefined): ProjectTabCondition[][] {
-  return (groups ?? []).map((group) => group.filter((condition) => !conditionIsEmpty(condition))).filter((group) => group.length > 0);
-}
-
 /** Không có nhóm nào thì mọi dự án đều thoả. */
 export function matchesGroups(project: ProjectSummary, groups: ProjectTabConditionGroups | undefined, context: ProjectTabConditionContext = {}): boolean {
   const active = compactGroups(groups);
   if (!active.length) return true;
   return active.some((group) => group.every((condition) => matchesCondition(project, condition, context)));
-}
-
-const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
-const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-
-/** Đọc nhóm điều kiện từ dữ liệu lưu (JSON bất kỳ): bỏ phần hỏng, giới hạn số lượng. */
-export function parseConditionGroups(raw: unknown): ProjectTabCondition[][] {
-  if (!Array.isArray(raw)) return [];
-  const groups: ProjectTabCondition[][] = [];
-  for (const rawGroup of raw.slice(0, MAX_TAB_GROUPS)) {
-    if (!Array.isArray(rawGroup)) continue;
-    const group: ProjectTabCondition[] = [];
-    for (const rawCondition of rawGroup.slice(0, MAX_TAB_CONDITIONS)) {
-      if (!rawCondition || typeof rawCondition !== 'object') continue;
-      const item = rawCondition as Record<string, unknown>;
-      const field = typeof item['field'] === 'string' ? projectTabField(item['field']) : undefined;
-      if (!field) continue;
-      const condition: ProjectTabCondition = {
-        field: field.key,
-        ...(field.kind === 'text' && typeof item['text'] === 'string' ? { text: item['text'].slice(0, MAX_TEXT) } : {}),
-        ...(field.kind === 'multi' && Array.isArray(item['values'])
-          ? { values: item['values'].filter((value): value is string => typeof value === 'string').slice(0, MAX_VALUES) }
-          : {}),
-        ...(field.kind === 'date' && isDay(item['from']) ? { from: item['from'] } : {}),
-        ...(field.kind === 'date' && isDay(item['to']) ? { to: item['to'] } : {}),
-        ...(field.kind === 'number' && finite(item['min']) ? { min: item['min'] } : {}),
-        ...(field.kind === 'number' && finite(item['max']) ? { max: item['max'] } : {}),
-      };
-      group.push(condition);
-    }
-    if (group.length) groups.push(group);
-  }
-  return compactGroups(groups);
 }
 
 /** Lỗi (tiếng Việt) của bộ điều kiện, hoặc `undefined` nếu hợp lệ. */

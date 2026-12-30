@@ -15,8 +15,9 @@ jest.mock('./connect-api', () => ({
   staffApi: {
     access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), assign: jest.fn(), createGroup: jest.fn(), customers: jest.fn(), resendLink: jest.fn(), reentryLink: jest.fn(),
     updateConversation: jest.fn(), clearHistory: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), invitations: jest.fn(), createInvitation: jest.fn(), revokeInvitation: jest.fn(),
-    setCustomerStatus: jest.fn(), accessLog: jest.fn(), moderationLog: jest.fn(),
+    setCustomerStatus: jest.fn(), accessLog: jest.fn(), moderationLog: jest.fn(), updateGroupMembers: jest.fn(),
   },
+  createGroupApi: () => ({ avatarUrl: jest.fn(() => Promise.resolve({ url: 'https://files.test/nhom.png', version: 3 })) }),
 }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
@@ -303,3 +304,76 @@ function cleanupAll(): void {
   require('@testing-library/react').cleanup();
 }
 
+
+describe('Cột thông tin khách: ngang bằng chat nội bộ (hàng nút nhanh, tin đã ghim, nhóm chung, ẩn trò chuyện, ảnh nhóm)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    staffApi.access.mockResolvedValue(access());
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.updateConversation.mockResolvedValue({});
+  });
+
+  const pin = (id: string, body: string, senderId = 'cus-1') => ({ message: { id, conversationId: 'k1', senderId, kind: 'text', body, mentions: [], replyTo: null, attachments: [], reactions: [], systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: '', updatedAt: '' }, pinnedBy: ME, pinnedAt: '' });
+
+  it('hàng nút nhanh: tắt thông báo có hạn (chọn thời hạn), ghim hội thoại, tìm tin nhắn', async () => {
+    const onSearch = jest.fn();
+    const onChanged = jest.fn();
+    render(<StaffInfo conversation={conv() as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={onChanged} onOpen={jest.fn()} onSearch={onSearch} />);
+    const row = screen.getByRole('group', { name: 'Thao tác nhanh' });
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Tắt thông báo', 'Ghim hội thoại', 'Tìm tin nhắn']);
+    fireEvent.click(within(row).getByRole('button', { name: 'Tắt thông báo' }));
+    const menu = await screen.findByRole('menu', { name: 'Tắt thông báo' });
+    fireEvent.click(within(menu).getAllByRole('menuitem')[0]);
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', expect.objectContaining({ muted: true, mutedUntil: expect.any(String) })));
+    fireEvent.click(within(row).getByRole('button', { name: 'Ghim hội thoại' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { pinned: true }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Tìm tin nhắn' }));
+    expect(onSearch).toHaveBeenCalled();
+  });
+
+  it('nhóm có quyền quản lý nhóm: "Thêm thành viên" mở menu Thêm khách / Thêm đồng nghiệp', async () => {
+    render(<StaffInfo conversation={conv({ kind: 'group', customer: null, title: 'Nhóm Solar', myRole: 'owner', memberCount: 3 }) as never} caps={caps({ canManageGroups: true }) as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Thao tác nhanh' })).getByRole('button', { name: 'Thêm thành viên' }));
+    const menu = await screen.findByRole('menu', { name: 'Thêm thành viên' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Thêm khách', 'Thêm đồng nghiệp']);
+  });
+
+  it('tin đã ghim: bấm để tới tin, nút bỏ ghim; nhóm chung mở được nhóm; ẩn trò chuyện gọi API rồi đóng khung', async () => {
+    const onJump = jest.fn();
+    const onUnpin = jest.fn();
+    const onOpen = jest.fn();
+    const onHidden = jest.fn();
+    render(
+      <StaffInfo
+        conversation={conv({ people: [{ id: 'cus-1', type: 'customer', displayName: 'Chị Mai' }] }) as never}
+        caps={caps() as never}
+        meId={ME}
+        labels={[]}
+        backend={{ kind: 'staff' } as never}
+        onChanged={jest.fn()}
+        onOpen={onOpen}
+        pins={[pin('m1', 'Giá chốt 12 triệu')] as never}
+        onJumpToMessage={onJump}
+        onUnpin={onUnpin}
+        onHidden={onHidden}
+        commonGroups={[{ id: 'g1', title: 'Nhóm Solar', memberCount: 4 }]}
+      />,
+    );
+    expect(screen.getByText('Tin đã ghim (1)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Giá chốt 12 triệu' }));
+    expect(onJump).toHaveBeenCalledWith('m1');
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ ghim' }));
+    expect(onUnpin).toHaveBeenCalledWith('m1');
+    expect(screen.getByText('Nhóm chung (1)')).toBeTruthy();
+    fireEvent.click(screen.getByText('Nhóm Solar'));
+    expect(onOpen).toHaveBeenCalledWith('g1');
+    fireEvent.click(screen.getByText('Ẩn trò chuyện'));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { hidden: true }));
+    await waitFor(() => expect(onHidden).toHaveBeenCalled());
+  });
+
+  it('nhóm có ảnh: phần đầu cột hiện ảnh nhóm thật', async () => {
+    const view = render(<StaffInfo conversation={conv({ kind: 'group', customer: null, title: 'Nhóm Solar', myRole: 'member', avatarVersion: 3 }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
+    await waitFor(() => expect(view.container.querySelector('img[src="https://files.test/nhom.png"]')).not.toBeNull());
+  });
+});

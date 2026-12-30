@@ -331,7 +331,7 @@ function lateEarlyStatus(late: number, early: number): HrmBoardDayStatus {
 
 /**
  * Tính một ngày công của MỘT nhân viên từ dữ liệu đã nạp. Thứ tự ưu tiên trạng thái (xem docs/hrm-bang-cong-thiet-ke.md):
- * lễ, nghỉ OFF, [dữ liệu lệch: đơn nghỉ trùng công tác / đơn nghỉ cũ], công tác, phép năm, nghỉ có phép (có lương), nghỉ không lương,
+ * công tác vào ngày lễ / nghỉ OFF (CT), lễ, nghỉ OFF, [dữ liệu lệch: đơn nghỉ trùng công tác / đơn nghỉ cũ], công tác, phép năm, nghỉ có phép (có lương), nghỉ không lương,
  * bất thường (thiếu chấm vào/ra), nghỉ không phép, đi trễ + về sớm, đi trễ, về sớm, đi làm đủ. Ngày chưa tới là FUTURE.
  * Công thức số phút giống calculateTimesheet (đường lưu khi chốt).
  */
@@ -433,7 +433,10 @@ export function computeBoardDay(input: BoardDayInput): HrmBoardDay {
 
   const leave = leaveInfoOf(input.leaves);
   let status: HrmBoardDayStatus;
-  if (holiday) status = 'HOLIDAY';
+  // Công tác vào ngày nghỉ tuần / ngày lễ (đơn đã duyệt): hiện CT (`kind` giữ OFF / HOLIDAY, tên lễ giữ ở holidayName); số công
+  // vẫn theo loại ngày (ngày nghỉ 0 công, lễ có lương giữ công lễ). Cùng quy tắc với calculateTimesheet (dòng lưu BUSINESS_TRIP).
+  if ((holiday || off) && trip && !blocking.length) status = 'TRIP';
+  else if (holiday) status = 'HOLIDAY';
   else if (off) status = 'OFF';
   else if (blocking.length) status = 'ABNORMAL';
   else if (trip) status = 'TRIP';
@@ -536,6 +539,20 @@ function boundsOfWindow(w: ShiftWindow): DayShiftBounds {
     graceLateMinutes: Number(w.graceLateMinutes ?? 0),
     graceEarlyMinutes: Number(w.graceEarlyMinutes ?? 0),
   };
+}
+
+/**
+ * Tổng sức chứa công dùng cho công chuẩn động của tháng: CHỈ các ngày nhân viên đã được phân ca (lịch riêng hoặc lịch định kỳ có
+ * ca, kể cả ngày lễ còn giữ ca). Ngày không có ca (Chủ nhật / ngày nghỉ, ngày chưa phân ca, ngày nghỉ có công tác) có
+ * `scheduledMinutes` = 0 nên không được tính. Cùng quy tắc với công chuẩn của bảng lương (tổng `dayCapacityUnits` của
+ * `timesheets.scheduled_minutes`).
+ */
+export function standardScheduledUnits(days: readonly HrmBoardDay[]): number {
+  return round2(
+    days
+      .filter((d) => d.kind !== 'OFF' && d.scheduledMinutes > 0)
+      .reduce((n, d) => n + dayCapacityUnits(d.scheduledMinutes), 0),
+  );
 }
 
 export function sumBoardTotals(days: readonly HrmBoardDay[]): HrmBoardTotals {
@@ -1268,9 +1285,7 @@ export async function loadBoard(
         if (remoteShare > 0) days[date] = { ...days[date], remote: true, remoteShare };
       }
     }
-    const scheduledUnits = Object.values(days)
-      .filter((d) => d.kind !== 'OFF' && d.scheduledMinutes > 0)
-      .reduce((n, d) => n + dayCapacityUnits(d.scheduledMinutes), 0);
+    const scheduledUnits = standardScheduledUnits(Object.values(days));
     employees.push({
       employeeId,
       employeeCode: String(person.employee_code ?? ''),
@@ -1341,10 +1356,12 @@ export function storedDay(
           ? 'WORK'
           : 'NO_SCHEDULE';
   let status: HrmBoardDayStatus;
-  if (kind === 'HOLIDAY') status = 'HOLIDAY';
+  // Dòng BUSINESS_TRIP thắng loại ngày: công tác vào ngày nghỉ tuần / lễ được lưu BUSINESS_TRIP (dòng tính theo quy tắc cũ vẫn là
+  // OFF / HOLIDAY nên tháng đã khoá trước đây không đổi).
+  if (stored === 'BUSINESS_TRIP') status = 'TRIP';
+  else if (kind === 'HOLIDAY') status = 'HOLIDAY';
   else if (kind === 'OFF') status = 'OFF';
   else if (stored === 'ABNORMAL') status = 'ABNORMAL';
-  else if (stored === 'BUSINESS_TRIP') status = 'TRIP';
   else if (stored === 'LEAVE') status = leave ? leaveStatus(leave) : 'PAID_LEAVE';
   else if (stored === 'ABSENT') status = shift ? 'ABSENT' : 'NO_SCHEDULE';
   else if (!shift && !scheduled) status = 'NO_SCHEDULE';

@@ -6,3 +6,4 @@ export * from './lib/inventory-asset-events.js';
 export * from './lib/crm-connect-portal.js';
 export * from './lib/maintenance-incident-events.js';
 export * from './lib/platform-announcement-events.js';
+export * from './lib/security-alert-events.js';

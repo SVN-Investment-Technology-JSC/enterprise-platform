@@ -57,6 +57,7 @@ export const CHAT_GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const CHAT_RECEIPT_SIGNAL_MAX_MEMBERS = 50;
 
 export const CHAT_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export const CHAT_VIDEO_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/x-m4v'] as const;
 export const CHAT_ALLOWED_CONTENT_TYPES = [
   ...CHAT_IMAGE_CONTENT_TYPES,
   'application/pdf',
@@ -72,10 +73,19 @@ export const CHAT_ALLOWED_CONTENT_TYPES = [
   'application/vnd.rar',
   'text/plain',
   'text/csv',
+  // Video (chọn ảnh/video trong chat, chia sẻ từ ứng dụng khác): gửi như tệp, xem trước bằng trình phát của trình duyệt/app.
+  ...CHAT_VIDEO_CONTENT_TYPES,
+  // Ảnh HEIC/HEIF gốc của iPhone: app tự đổi sang JPEG trước khi gửi; còn sót (máy cũ, tệp từ Files) thì vẫn gửi được như tệp.
+  'image/heic',
+  'image/heif',
 ] as const;
 
 export function isChatImageType(contentType: string): boolean {
   return (CHAT_IMAGE_CONTENT_TYPES as readonly string[]).includes(contentType.toLowerCase());
+}
+
+export function isChatVideoType(contentType: string): boolean {
+  return (CHAT_VIDEO_CONTENT_TYPES as readonly string[]).includes(contentType.toLowerCase());
 }
 
 export function isChatAllowedType(contentType: string): boolean {
@@ -167,7 +177,11 @@ export type ChatSystemEvent =
   | { readonly type: 'group.created'; readonly title: string }
   | { readonly type: 'members.added'; readonly userIds: readonly string[] }
   | { readonly type: 'member.removed'; readonly userId: string }
-  | { readonly type: 'member.left' }
+  /**
+   * Tự rời nhóm. `silent`: "Rời nhóm trong im lặng" (như Zalo): tin này CHỈ trưởng/phó nhóm lúc đó thấy, thành viên khác không thấy,
+   * cuộc không nhảy lên đầu danh sách của ai.
+   */
+  | { readonly type: 'member.left'; readonly silent?: boolean }
   | { readonly type: 'title.changed'; readonly title: string }
   /** Đặt ảnh đại diện nhóm; gỡ ảnh thì có `removed: true`. */
   | { readonly type: 'avatar.changed'; readonly removed?: boolean }
@@ -743,6 +757,12 @@ export interface AddChatMembersRequest {
   readonly userIds: readonly string[];
 }
 
+/** `POST /conversations/:id/leave` (thân rỗng = rời bình thường, cả nhóm thấy "đã rời nhóm"). */
+export interface LeaveChatGroupRequest {
+  /** Rời nhóm trong im lặng (như Zalo): chỉ trưởng/phó nhóm biết, thành viên khác không thấy tin nào. */
+  readonly silent?: boolean;
+}
+
 export interface MarkChatReadRequest {
   readonly messageId: string;
 }
@@ -927,6 +947,24 @@ export interface CoreChatMessagePayload {
   readonly hasImage: boolean;
   readonly mentionedUserIds: readonly string[];
   readonly recipientUserIds: readonly string[];
+  /**
+   * Thành viên KHÔNG được báo vì đã tắt thông báo cuộc này (không được @nhắc): worker gửi gói im lặng chỉ đổi số trên biểu tượng app (không kêu, số vẫn
+   * tăng). Vắng ở gói cũ; tối đa vài trăm người.
+   */
+  readonly silentUserIds?: readonly string[];
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (không bao giờ có trong outbox). */
+  readonly hidePreview?: boolean;
+}
+
+/**
+ * Tính năng theo doanh nghiệp (Super admin bật ở Hạn mức & tính năng, mặc định tắt): thông báo đẩy FCM/APNs/Web Push của chat nội bộ, chat công việc
+ * và chat khách chỉ ghi "Tin nhắn mới từ <tên>", không kèm nội dung. Cùng khoá với danh mục `LIMIT_FEATURES` (contracts-tenancy).
+ */
+export const CHAT_PUSH_HIDE_PREVIEW_FEATURE = 'feature.push_hide_preview';
+
+/** Chữ thông báo đẩy khi ẩn nội dung. */
+export function chatPushPrivateTitle(senderName: string): string {
+  return `Tin nhắn mới từ ${senderName.trim() || 'đồng nghiệp'}`;
 }
 
 /** Nội dung đẩy tới service worker (đã mã hoá đầu cuối theo chuẩn Web Push). */
@@ -965,9 +1003,20 @@ export interface ChatPushRecalledMessage {
   readonly icon: string;
 }
 
-/** Thẻ thông báo của một tin (chat công việc/dự án vẫn dùng thẻ theo tin): thông báo sau thay thông báo trước. */
+/** Thẻ thông báo của một tin (thông báo cũ trước khi chat công việc chuyển sang thẻ theo luồng {@link chatWorkNoticeTag}). */
 export function chatNoticeTag(messageId: string): string {
   return `ep-chat:${messageId}`;
+}
+
+/** Tiền tố thẻ thông báo chat công việc / trao đổi chung dự án theo LUỒNG (kênh chat của Workspace). */
+export const CHAT_WORK_NOTICE_TAG_PREFIX = 'ep-chat-w:';
+
+/**
+ * Thẻ thông báo chat công việc / trao đổi chung dự án theo LUỒNG (`threadId` = kênh chat): nhiều tin của cùng một luồng chỉ để lại MỘT thông báo trên máy (tin sau
+ * thay tin trước), xoá tin mới nhất thay đúng thông báo đó. `ep-chat-w:` + uuid = 46 byte, dưới trần 64 byte của `apns-collapse-id`.
+ */
+export function chatWorkNoticeTag(threadId: string): string {
+  return `${CHAT_WORK_NOTICE_TAG_PREFIX}${threadId.toLowerCase()}`;
 }
 
 /** Tiền tố thẻ thông báo chat nội bộ theo CUỘC trò chuyện. */

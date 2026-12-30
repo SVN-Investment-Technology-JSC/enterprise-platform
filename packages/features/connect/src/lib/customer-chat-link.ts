@@ -71,3 +71,11 @@ export function openCustomerChat(conversationId: string, messageId?: string | nu
   if (messageId) requestCustomerFocus(conversationId, messageId);
   window.location.hash = customerChatHash(conversationId);
 }
+
+/**
+ * `#chat/khach/p~<mã-dn>~<id>`: mở hội thoại mình là KHÁCH ở doanh nghiệp khác (tài khoản ERP) trong khung Tin nhắn › Khách hàng. Sai dạng thì về tab Khách hàng.
+ */
+export function partnerChatHash(tenantCode: string, conversationId: string): string {
+  const id = uuid(conversationId);
+  return id && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenantCode) ? `#chat/khach/p~${tenantCode}~${id}` : '#chat/khach';
+}

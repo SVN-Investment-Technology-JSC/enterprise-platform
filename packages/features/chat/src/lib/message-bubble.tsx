@@ -384,7 +384,7 @@ function BubbleImpl(props: BubbleProps) {
                 aria-label={`Nhắn tin riêng với ${nameOf(message.senderId)}`}
                 onClick={() => props.onOpenDirect?.(message.senderId)}
               >
-                <UserAvatar userId={message.senderId} size={30} />
+                {props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />}
               </button>
             ) : (
               (props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />)
@@ -455,6 +455,7 @@ function BubbleImpl(props: BubbleProps) {
                   onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
                   {...(pending || props.readOnly ? {} : { onReply: (attachment?: ChatAttachmentView) => props.onReply(message, attachment?.id) })}
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}
+                  {...(!pending && props.onJump ? { onShowMessage: props.onJump } : {})}
                 />
               )}
               {props.receipt ? (

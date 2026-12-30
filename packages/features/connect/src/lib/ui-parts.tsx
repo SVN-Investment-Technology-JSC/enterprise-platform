@@ -14,25 +14,38 @@ export function Hint({ text }: { text: string }) {
   );
 }
 
-/** Chữ viết tắt (tối đa 2 chữ cái): "Anh Trần Hùng" → "TH" (bỏ danh xưng ở đầu). */
+/**
+ * Chữ viết tắt (tối đa 2 chữ cái) giống chat nội bộ (`initialsOf`): chữ đầu của từ đầu và từ cuối, "Trần Minh Nam" → "TN", để cùng một người có cùng chữ ở danh sách,
+ * đầu khung chat, bong bóng và cột thông tin. Bỏ danh xưng ở đầu ("Anh Trần Hùng" → "TH") và dấu câu/ký hiệu ("Nhóm kho (Minh Phát)" → "NP").
+ */
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const words = name.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
   const titled = words.length > 2 && /^(anh|chị|chi|em|cô|chú|bác|ông|bà|a|c)$/i.test(words[0]) ? words.slice(1) : words;
-  const picked = titled.length > 1 ? [titled[titled.length - 2], titled[titled.length - 1]] : titled;
+  if (titled.length === 1) return titled[0].slice(0, 2).toUpperCase();
+  const picked = titled.length > 1 ? [titled[0], titled[titled.length - 1]] : [];
   return picked.map((w) => w[0] ?? '').join('').toUpperCase() || '?';
 }
 
-/** Chữ trên logo doanh nghiệp: tên viết hoa ở cuối (vd. "Công ty CP Năng lượng SAVINA" → "SA"), không thì chữ viết tắt. */
+/**
+ * Chữ trên logo doanh nghiệp: tên viết hoa ở cuối (vd. "Công ty CP Năng lượng SAVINA" → "SA"), không thì chữ đầu của HAI từ cuối ("Công ty CP Nhà máy Thép
+ * Phương Nam" → "PN"): tên công ty thường mở đầu bằng "Công ty…", lấy từ đầu thì logo nào cũng là "C".
+ */
 export function brandInitials(name: string): string {
-  const last = name.trim().split(/\s+/).pop() ?? '';
-  return /^[A-ZĐ]{2,}$/u.test(last) ? last.slice(0, 2) : initials(name);
+  const words = name.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
+  const last = words[words.length - 1] ?? '';
+  if (/^[A-ZĐ]{2,}$/u.test(last)) return last.slice(0, 2);
+  return words.length > 1 ? words.slice(-2).map((w) => w[0]).join('').toUpperCase() : initials(name);
 }
 
-/** Màu nền cố định theo từng người (cùng người luôn cùng màu). */
+/**
+ * Màu nền cố định theo từng người (cùng người luôn cùng màu): nền nhạt chữ đậm, CÙNG công thức với ảnh chữ của chat nội bộ (`pastelAvatarStyle` của feature-chat)
+ * để cùng một người có cùng màu ở danh sách, đầu khung, bong bóng. Viết lại tại chỗ (không nhập từ feature-chat) để các bản giả feature-chat trong kiểm thử không phải có hàm này.
+ */
 export function tone(seed: string): CSSProperties {
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  return { background: `hsl(${hash % 360} 42% 42%)`, color: '#fff' };
+  const hue = hash % 360;
+  return { background: `hsl(${hue} 75% 90%)`, color: `hsl(${hue} 45% 32%)` };
 }
 
 /** Ảnh đại diện: ảnh nếu có (lỗi thì về chữ viết tắt), không thì chữ viết tắt trên nền màu theo người. */

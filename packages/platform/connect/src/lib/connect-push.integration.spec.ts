@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
-import { ConnectPushDispatcher, ConnectPushTransientError, ConnectStaffPushDispatcher, type CustomerZaloNotifier } from '../push.js';
+import { ConnectPushDispatcher, ConnectPushTransientError, ConnectStaffPushDispatcher, connectStaffUnreadTotals, type CustomerZaloNotifier } from '../push.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
 import type { StaffPrincipal } from './connect-staff.service.js';
@@ -107,6 +107,30 @@ integration('ERP Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM
     // Nhân viên nhắn khách: không đẩy cho nhân viên nào.
     await send(owner, c.conv, 'Dạ em gửi');
     expect(await dispatcher.handle(A().pool, (await lastEvent()).payload)).toEqual({ recipients: 0, fcm: 0, webpush: 0 });
+  });
+
+  it('số trên biểu tượng app: nhân viên = tổng chưa đọc tin khách trong "Của tôi" (tắt thông báo chỉ tính tin nhắc tên, đọc thì về 0); khách = tổng chưa đọc của khách', async () => {
+    const owner = await staff('Sale Số');
+    const other = await staff('Sale Ngoài');
+    const c = await joined(owner, 'Khách Số');
+    await h.customers.chat.send(A().id, c.viewer, c.conv, { body: 'Một' });
+    await h.customers.chat.send(A().id, c.viewer, c.conv, { body: 'Hai' });
+    const totals = await connectStaffUnreadTotals(A().pool, [owner.userId, other.userId]);
+    expect(totals.get(owner.userId.toLowerCase())).toBe(2);
+    expect(totals.get(other.userId.toLowerCase()) ?? 0).toBe(0);
+    const { chat, viewer, tenantId } = await h.staff.chatFor(owner);
+    await chat.updatePrefs(tenantId, viewer, c.conv, { muted: true });
+    expect((await connectStaffUnreadTotals(A().pool, [owner.userId])).get(owner.userId.toLowerCase()) ?? 0).toBe(0);
+    await chat.updatePrefs(tenantId, viewer, c.conv, { muted: false });
+    await chat.markRead(tenantId, viewer, c.conv);
+    expect((await connectStaffUnreadTotals(A().pool, [owner.userId])).get(owner.userId.toLowerCase()) ?? 0).toBe(0);
+    // Khách: gói FCM mang tổng chưa đọc của khách.
+    await send(owner, c.conv, 'Chào anh');
+    await send(owner, c.conv, 'Báo giá đây');
+    const badges: Array<number | undefined> = [];
+    const dispatcher = new ConnectPushDispatcher(null, { sendEachForMulticast: async (tokens, m) => (badges.push((m as { badge?: number }).badge), tokens.map(() => ({ success: true }))) }, null, async () => VAPID);
+    await dispatcher.handle(A().pool, tenantRef(), await lastEvent());
+    expect(badges).toEqual([2]);
   });
 
   it('tin 1-1: tên doanh nghiệp là tiêu đề, tên nhân viên + xem trước, thẻ theo hội thoại, đường mở /<mã-dn>/chat/<id>; mọi thiết bị nhận; người gửi không nhận', async () => {

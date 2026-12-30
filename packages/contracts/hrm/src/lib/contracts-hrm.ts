@@ -3125,7 +3125,7 @@ export type HrmBoardDayStatus =
   | 'ANNUAL_LEAVE' // nghỉ phép năm (lý do nghỉ là phép năm)
   | 'PAID_LEAVE' // nghỉ có phép, có lương, không phải phép năm
   | 'UNPAID_LEAVE' // nghỉ có đơn được duyệt nhưng không lương
-  | 'TRIP' // công tác
+  | 'TRIP' // công tác (kể cả ngày nghỉ tuần / lễ có đơn công tác đã duyệt: khi đó `kind` vẫn là OFF / HOLIDAY)
   | 'OFF' // ngày nghỉ
   | 'HOLIDAY' // ngày lễ
   | 'NO_SCHEDULE' // chưa có lịch làm việc

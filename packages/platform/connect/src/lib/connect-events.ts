@@ -14,6 +14,7 @@ import {
   type ConnectNoticePayload,
 } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import { sealOutboxEnvelopeFor } from '@enterprise-platform/platform-chat/message-crypto';
 import type { Db } from './connect-store.js';
 
 /** Payload của `connect.conversation.changed` (đọc, thành viên, trạng thái, phân công...): chỉ mang id, KHÔNG có nội dung tin. */
@@ -26,7 +27,8 @@ export interface ConnectChangedPayload {
 }
 
 async function insert(db: Db, tenantId: string, type: string, aggregateId: string, payload: unknown): Promise<void> {
-  const event = createIntegrationEvent({ id: randomUUID(), type, tenantId, source: CONNECT_SOURCE, correlationId: aggregateId, payload });
+  // Đoạn trích/nội dung trong bao thư được mã hoá khi lưu (relay giải mã lại trước khi phát), xem `OUTBOX_SEALED_PAYLOAD_KEYS`.
+  const event = await sealOutboxEnvelopeFor(db, createIntegrationEvent({ id: randomUUID(), type, tenantId, source: CONNECT_SOURCE, correlationId: aggregateId, payload }));
   await db.query(
     `INSERT INTO integration_schema.outbox_events (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
      VALUES ($1, 'connect-conversation', $2, $3, 1, $4::jsonb, $5)`,

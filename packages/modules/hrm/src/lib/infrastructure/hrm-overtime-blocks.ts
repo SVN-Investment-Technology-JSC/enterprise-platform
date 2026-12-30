@@ -31,6 +31,7 @@ import {
   resolvePolicy,
   shiftForDate,
 } from './hrm-time.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -41,16 +42,15 @@ const DEFAULT_TIMEZONE = 'Asia/Ho_Chi_Minh';
  * chưa có bảng thì các hàm ghi / xóa ca không làm gì thay vì lỗi cả giao dịch duyệt đơn.
  */
 export async function overtimeSchemaReady(db: Db): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`);
 }
 
 /** Kỳ công đã có cột `policy_snapshot` (migration 0077) chưa. */
 export async function snapshotColumnReady(db: Db): Promise<boolean> {
-  const res = await db.query(
+  return schemaReady(
+    db,
     `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='hrm_schema' AND table_name='timesheet_periods' AND column_name='policy_snapshot') AS ok`,
   );
-  return res.rows[0]?.ok === true;
 }
 /** Cột `rule_set` của `overtime_blocks` (CHECK còn ràng buộc): quy tắc công ty giống "ca đêm theo ngày nghỉ sáng hôm sau". */
 const RULE_SET = 'NIGHT_REST';

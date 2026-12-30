@@ -16,12 +16,26 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
 import { AlarmClock, BarChart3, Camera, ChevronDown, Copy, EyeOff, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, NotebookPen, Pencil, PinOff, Trash2, Users, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { attachmentUrl, ChatImageViewer, fileIcon, openFile, useAttachmentUrl, useChatFilePreview, useInView, type SetGroupAvatar } from './attachments';
+import { useContextMenuSection } from '@enterprise-platform/shared-ui/context-menu';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import {
+  attachmentUrl,
+  ChatImageViewer,
+  fileIcon,
+  openFile,
+  showOriginalMenuItem,
+  showOriginalPreviewAction,
+  useAttachmentUrl,
+  useChatFilePreview,
+  useInView,
+  type SetGroupAvatar,
+  type ShowOriginalMessage,
+} from './attachments';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
+import { LeaveSilentOption } from './leave-silent-option';
 import { ConversationAvatar } from './conversation-avatar';
 import { AliasDialog } from './alias-dialog';
 import { DeleteConversationDialog } from './conversation-dialogs';
@@ -168,12 +182,14 @@ function SharedImageViewer({
   nameOf,
   onClose,
   onSetGroupAvatar,
+  onShowMessage,
 }: {
   conversationId: string;
   opened: OpenedImage;
   nameOf?: NameOf;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
+  onShowMessage?: ShowOriginalMessage;
 }) {
   const { item } = opened;
   return (
@@ -187,11 +203,28 @@ function SharedImageViewer({
       attachment={opened.attachment}
       onClose={onClose}
       onSetGroupAvatar={onSetGroupAvatar}
+      {...(onShowMessage ? { onShowMessage } : {})}
     />
   );
 }
 
-function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: OpenImage }) {
+/** Chuột phải trên một mục của Ảnh/Video, File, Link: "Xem tin nhắn gốc" (vắng khi nơi dùng không cho tới tin). */
+type ItemMenu = ((event: ReactMouseEvent<Element>, item: ChatSharedItem) => void) | undefined;
+
+function useItemMenu(onShowMessage?: ShowOriginalMessage): { readonly onItemMenu: ItemMenu; readonly element: ReactNode } {
+  const menu = useContextMenuSection('Thao tác với mục đã chia sẻ');
+  const open = menu.onContextMenu;
+  const onItemMenu = useMemo<ItemMenu>(
+    () =>
+      onShowMessage
+        ? (event, item) => open(event, () => ({ id: 'chat-shared-item', items: [showOriginalMenuItem(() => onShowMessage(item.messageId, item.attachment?.id))] }))
+        : undefined,
+    [onShowMessage, open],
+  );
+  return { onItemMenu, element: menu.element };
+}
+
+function MediaCell({ item, onOpenImage, onItemMenu }: { item: ChatSharedItem; onOpenImage: OpenImage; onItemMenu?: ItemMenu }) {
   const attachment = item.attachment;
   const [ref, inView] = useInView<HTMLButtonElement>();
   const url = useAttachmentUrl(attachment?.id ?? '', Boolean(attachment && inView && !item.isVideo));
@@ -210,6 +243,7 @@ function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: O
       type="button"
       className={styles.mediaCell}
       onClick={open}
+      onContextMenu={onItemMenu ? (event) => onItemMenu(event, item) : undefined}
       aria-label={`${item.isVideo ? 'Xem video' : 'Xem ảnh'} ${attachment.fileName}`}
       title={`${attachment.fileName} · ${dateTimeLabel(item.createdAt)}`}
     >
@@ -224,12 +258,18 @@ function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: O
   );
 }
 
-function FileRow({ item, onOpen }: { item: ChatSharedItem; onOpen: (attachment: ChatAttachmentView) => void }) {
+function FileRow({ item, onOpen, onItemMenu }: { item: ChatSharedItem; onOpen: (attachment: ChatAttachmentView) => void; onItemMenu?: ItemMenu }) {
   const attachment = item.attachment;
   if (!attachment) return null;
   const Icon = fileIcon(attachment.contentType);
   return (
-    <button type="button" className={styles.sharedRow} onClick={() => onOpen(attachment)} title={attachment.fileName}>
+    <button
+      type="button"
+      className={styles.sharedRow}
+      onClick={() => onOpen(attachment)}
+      onContextMenu={onItemMenu ? (event) => onItemMenu(event, item) : undefined}
+      title={attachment.fileName}
+    >
       <span className={styles.sharedRowIcon} aria-hidden="true">
         <Icon />
       </span>
@@ -243,9 +283,10 @@ function FileRow({ item, onOpen }: { item: ChatSharedItem; onOpen: (attachment: 
   );
 }
 
-function LinkRow({ item }: { item: ChatSharedItem }) {
+function LinkRow({ item, onItemMenu }: { item: ChatSharedItem; onItemMenu?: ItemMenu }) {
   const url = item.url;
   if (!url) return null;
+  const onContextMenu = onItemMenu ? (event: ReactMouseEvent<Element>) => onItemMenu(event, item) : undefined;
   const body = (
     <>
       <span className={styles.sharedRowIcon} aria-hidden="true">
@@ -260,34 +301,69 @@ function LinkRow({ item }: { item: ChatSharedItem }) {
     </>
   );
   // Liên kết không phải http/https (dữ liệu bẩn) thì chỉ hiện chữ, không cho bấm.
-  if (!isSafeLink(url)) return <div className={styles.sharedRow}>{body}</div>;
+  if (!isSafeLink(url)) return <div className={styles.sharedRow} onContextMenu={onContextMenu}>{body}</div>;
   return (
-    <a className={styles.sharedRow} href={url} target="_blank" rel="noopener noreferrer" title={url}>
+    <a className={styles.sharedRow} href={url} target="_blank" rel="noopener noreferrer" title={url} onContextMenu={onContextMenu}>
       {body}
     </a>
   );
 }
 
-function SharedItems({ kind, items, onOpenImage, wide }: { kind: ChatSharedKind; items: readonly ChatSharedItem[]; onOpenImage: OpenImage; wide?: boolean }) {
+function SharedItems({
+  kind,
+  items,
+  onOpenImage,
+  wide,
+  onShowMessage,
+}: {
+  kind: ChatSharedKind;
+  items: readonly ChatSharedItem[];
+  onOpenImage: OpenImage;
+  wide?: boolean;
+  onShowMessage?: ShowOriginalMessage;
+}) {
+  const { onItemMenu, element } = useItemMenu(onShowMessage);
   if (kind === 'media') {
     return (
       <div className={wide ? `${styles.mediaGrid} ${styles.mediaGridWide}` : styles.mediaGrid}>
         {items.map((item) => (
-          <MediaCell key={item.key} item={item} onOpenImage={onOpenImage} />
+          <MediaCell key={item.key} item={item} onOpenImage={onOpenImage} onItemMenu={onItemMenu} />
         ))}
+        {element}
       </div>
     );
   }
-  return <SharedList kind={kind} items={items} />;
+  return <SharedList kind={kind} items={items} onShowMessage={onShowMessage} onItemMenu={onItemMenu} menu={element} />;
 }
 
-function SharedList({ kind, items }: { kind: ChatSharedKind; items: readonly ChatSharedItem[] }) {
-  const { preview, open } = useChatFilePreview();
+function SharedList({
+  kind,
+  items,
+  onShowMessage,
+  onItemMenu,
+  menu,
+}: {
+  kind: ChatSharedKind;
+  items: readonly ChatSharedItem[];
+  onShowMessage?: ShowOriginalMessage;
+  onItemMenu?: ItemMenu;
+  menu?: ReactNode;
+}) {
+  const actions = useMemo(() => (onShowMessage ? [showOriginalPreviewAction(onShowMessage)] : undefined), [onShowMessage]);
+  const { preview, open } = useChatFilePreview(actions);
   const files = items.flatMap((item) => (item.attachment ? [item.attachment] : []));
+  const messageOf = (attachmentId: string) => items.find((item) => item.attachment?.id === attachmentId)?.messageId;
   return (
     <div className={styles.sharedList}>
-      {items.map((item) => (kind === 'file' ? <FileRow key={item.key} item={item} onOpen={(attachment) => open(attachment, files)} /> : <LinkRow key={item.key} item={item} />))}
+      {items.map((item) =>
+        kind === 'file' ? (
+          <FileRow key={item.key} item={item} onOpen={(attachment) => open(attachment, files, messageOf)} onItemMenu={onItemMenu} />
+        ) : (
+          <LinkRow key={item.key} item={item} onItemMenu={onItemMenu} />
+        ),
+      )}
       {preview}
+      {menu}
     </div>
   );
 }
@@ -342,6 +418,7 @@ function SharedSection({
   onToggle,
   onViewAll,
   onOpenImage,
+  onShowMessage,
 }: {
   conversationId: string;
   kind: ChatSharedKind;
@@ -350,6 +427,7 @@ function SharedSection({
   onToggle: () => void;
   onViewAll: () => void;
   onOpenImage: OpenImage;
+  onShowMessage?: ShowOriginalMessage;
 }) {
   const list = useSharedList(conversationId, kind, SHARED_PREVIEW_LIMIT[kind], open, version);
   const items = list.items.slice(0, SHARED_PREVIEW_LIMIT[kind]);
@@ -379,7 +457,7 @@ function SharedSection({
       ) : items.length === 0 ? (
         <p className={styles.infoNotice}>{EMPTY_TEXT[kind]}</p>
       ) : (
-        <SharedItems kind={kind} items={items} onOpenImage={onOpenImage} />
+        <SharedItems kind={kind} items={items} onOpenImage={onOpenImage} onShowMessage={onShowMessage} />
       )}
     </Section>
   );
@@ -389,13 +467,23 @@ function SharedSection({
 
 const KINDS: readonly ChatSharedKind[] = ['media', 'file', 'link'];
 
-function LibraryTab({ conversationId, kind, onOpenImage }: { conversationId: string; kind: ChatSharedKind; onOpenImage: OpenImage }) {
+function LibraryTab({
+  conversationId,
+  kind,
+  onOpenImage,
+  onShowMessage,
+}: {
+  conversationId: string;
+  kind: ChatSharedKind;
+  onOpenImage: OpenImage;
+  onShowMessage?: ShowOriginalMessage;
+}) {
   const list = useSharedList(conversationId, kind, CHAT_SHARED_PAGE_SIZE, true, 0);
   return (
     <div className={styles.libraryBody} role="tabpanel" id={`chat-library-${kind}`} aria-labelledby={`chat-library-tab-${kind}`}>
       {list.loading && list.items.length === 0 ? <p className={styles.infoNotice}>Đang tải…</p> : null}
       {!list.loading && !list.error && list.items.length === 0 ? <p className={styles.infoNotice}>{EMPTY_TEXT[kind]}</p> : null}
-      {list.items.length > 0 ? <SharedItems kind={kind} items={list.items} onOpenImage={onOpenImage} wide /> : null}
+      {list.items.length > 0 ? <SharedItems kind={kind} items={list.items} onOpenImage={onOpenImage} onShowMessage={onShowMessage} wide /> : null}
       {list.error ? (
         <p className={styles.infoNotice} role="alert">
           {list.error}{' '}
@@ -421,14 +509,27 @@ function SharedLibraryDialog({
   onClose,
   onSetGroupAvatar,
   nameOf,
+  onShowMessage,
 }: {
   conversationId: string;
   initialKind: ChatSharedKind;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
   nameOf?: NameOf;
+  /** "Xem tin nhắn gốc": đóng Kho lưu trữ rồi tới tin. */
+  onShowMessage?: ShowOriginalMessage;
 }) {
   const [kind, setKind] = useState(initialKind);
+  const showAndClose = useMemo<ShowOriginalMessage | undefined>(
+    () =>
+      onShowMessage
+        ? (messageId, attachmentId) => {
+            onClose();
+            onShowMessage(messageId, attachmentId);
+          }
+        : undefined,
+    [onClose, onShowMessage],
+  );
   const [preview, setPreview] = useState<OpenedImage | null>(null);
   const previewOpen = preview !== null;
   useEffect(() => {
@@ -469,10 +570,17 @@ function SharedLibraryDialog({
             </button>
           ))}
         </div>
-        <LibraryTab key={kind} conversationId={conversationId} kind={kind} onOpenImage={(url, attachment, item) => setPreview({ url, attachment, item })} />
+        <LibraryTab key={kind} conversationId={conversationId} kind={kind} onOpenImage={(url, attachment, item) => setPreview({ url, attachment, item })} onShowMessage={showAndClose} />
       </div>
       {preview ? (
-        <SharedImageViewer conversationId={conversationId} opened={preview} nameOf={nameOf} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
+        <SharedImageViewer
+          conversationId={conversationId}
+          opened={preview}
+          nameOf={nameOf}
+          onClose={() => setPreview(null)}
+          onSetGroupAvatar={onSetGroupAvatar}
+          {...(showAndClose ? { onShowMessage: showAndClose } : {})}
+        />
       ) : null}
     </div>
   );
@@ -623,7 +731,8 @@ export interface ConversationInfoPanelProps {
   readonly onOpenConversation?: (conversation: ChatConversationView) => void;
   /** Tin đang ghim (mới ghim trước) và các thao tác trên chúng. */
   readonly pins?: readonly ChatPinnedMessageView[];
-  readonly onJumpToMessage?: (messageId: string) => void;
+  /** Tới một tin trong khung (tin ghim, "Xem tin nhắn gốc" của ảnh/tệp/link đã chia sẻ: kèm `attachmentId` để nháy đúng ảnh). */
+  readonly onJumpToMessage?: (messageId: string, attachmentId?: string) => void;
   readonly onUnpin?: (messageId: string) => void;
   /** Ghi chú và bình chọn của nhóm (do khung chat giữ để hiện thanh ở đầu hội thoại). */
   readonly board?: ReturnType<typeof useGroupBoard>;
@@ -666,6 +775,7 @@ export function ConversationInfoPanel({
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [renamingCompany, setRenamingCompany] = useState(false);
   const [renamingGroup, setRenamingGroup] = useState(false);
+  const [leaveSilently, setLeaveSilently] = useState(false);
   const [dialog, setDialog] = useState<'members' | 'add' | 'manage' | 'notes' | 'polls' | 'new-group' | 'dissolve' | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // Gộp các lần tăng liền nhau (nhiều tín hiệu cùng lúc) thành một lần tải lại.
@@ -689,6 +799,7 @@ export function ConversationInfoPanel({
   const inviteToken = groupInfo?.inviteToken ?? null;
   const pendingRequests = groupInfo?.joinRequests.length ?? 0;
   const closeDialog = () => setDialog(null);
+  const closeLibrary = useCallback(() => setLibrary(null), []);
 
   const toggle = (key: SectionKey) =>
     setSections((current) => {
@@ -729,7 +840,7 @@ export function ConversationInfoPanel({
 
   const leave = () =>
     run(async () => {
-      await chatApi.leave(id);
+      await chatApi.leave(id, { silent: leaveSilently });
       onLeft();
     }, 'Không rời nhóm được.');
 
@@ -925,6 +1036,7 @@ export function ConversationInfoPanel({
             onToggle={() => toggle('media')}
             onViewAll={() => setLibrary('media')}
             onOpenImage={openImage}
+            onShowMessage={onJumpToMessage}
           />
           <SharedSection
             conversationId={id}
@@ -934,6 +1046,7 @@ export function ConversationInfoPanel({
             onToggle={() => toggle('file')}
             onViewAll={() => setLibrary('file')}
             onOpenImage={openImage}
+            onShowMessage={onJumpToMessage}
           />
           <SharedSection
             conversationId={id}
@@ -943,6 +1056,7 @@ export function ConversationInfoPanel({
             onToggle={() => toggle('link')}
             onViewAll={() => setLibrary('link')}
             onOpenImage={openImage}
+            onShowMessage={onJumpToMessage}
           />
 
           {onPrefs || (isGroup && inviteToken) ? (
@@ -980,6 +1094,7 @@ export function ConversationInfoPanel({
                     ? 'Bạn là trưởng nhóm: quyền trưởng nhóm sẽ chuyển cho phó nhóm (hoặc người vào nhóm sớm nhất). Người trong nhóm có thể thêm bạn lại.'
                     : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
                 }
+                extra={<LeaveSilentOption checked={leaveSilently} onChange={setLeaveSilently} />}
                 okText="Rời nhóm"
                 okType="danger"
                 placement="top"
@@ -1042,10 +1157,24 @@ export function ConversationInfoPanel({
         />
       ) : null}
       {library ? (
-        <SharedLibraryDialog conversationId={id} initialKind={library} onClose={() => setLibrary(null)} onSetGroupAvatar={groupAvatarAction} nameOf={nameOf} />
+        <SharedLibraryDialog
+          conversationId={id}
+          initialKind={library}
+          onClose={closeLibrary}
+          onSetGroupAvatar={groupAvatarAction}
+          nameOf={nameOf}
+          {...(onJumpToMessage ? { onShowMessage: onJumpToMessage } : {})}
+        />
       ) : null}
       {preview ? (
-        <SharedImageViewer conversationId={id} opened={preview} nameOf={nameOf} onClose={() => setPreview(null)} onSetGroupAvatar={groupAvatarAction} />
+        <SharedImageViewer
+          conversationId={id}
+          opened={preview}
+          nameOf={nameOf}
+          onClose={() => setPreview(null)}
+          onSetGroupAvatar={groupAvatarAction}
+          {...(onJumpToMessage ? { onShowMessage: onJumpToMessage } : {})}
+        />
       ) : null}
       {dialog === 'members' || dialog === 'add' ? (
         <GroupMembersDialog

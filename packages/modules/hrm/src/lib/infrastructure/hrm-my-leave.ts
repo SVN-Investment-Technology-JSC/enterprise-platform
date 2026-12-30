@@ -15,6 +15,7 @@ import { loadLedgerRows } from './hrm-comp-off.js';
 import { listEmployeeLeaveBalanceRows } from './hrm-leave-balance.js';
 import { loadOvertimeCompPolicy } from './hrm-overtime-blocks.js';
 import { isoDate } from './hrm-time.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Dữ liệu cho "Phép của tôi": phép năm và quỹ nghỉ bù của CHÍNH nhân viên. Mọi hàm nhận `employeeId` đã được tầng
@@ -193,8 +194,7 @@ export async function loadMyCompOff(
   };
   const { policy } = await loadOvertimeCompPolicy(db, tenant, asOf.slice(0, 7), employeeId);
   if (!policy.fundEnabled) return empty;
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`);
-  if (!ready.rows[0]?.ok) return { ...empty, enabled: true, usageStepDays: policy.usageStepDays };
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`))) return { ...empty, enabled: true, usageStepDays: policy.usageStepDays };
   const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf);
   const total = Number(
     (

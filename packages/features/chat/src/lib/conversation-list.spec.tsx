@@ -698,6 +698,13 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
   });
 
+  it('nguồn ngoài tự vẽ ảnh dòng (ảnh nhóm khách thật); trả null thì dùng ảnh mặc định', () => {
+    const renderAvatar = jest.fn((row: { id: string }) => (row.id === item.id ? <span data-testid="source-avatar" /> : null));
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} external={{ items: [item], activeId: null, onOpen: jest.fn(), renderAvatar }} segments={segments('customers')} />);
+    expect(screen.getByTestId('source-avatar')).toBeTruthy();
+    expect(renderAvatar).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }), 38);
+  });
+
   it('tab Khách hàng: mục chung (đã đọc tất cả khi hẹp, Cài đặt chat) gộp vào ⋯ của NGUỒN, không có nút ⋯ thứ hai', () => {
     width = 280;
     const renderToolbar = jest.fn((items: readonly { label: string }[]) => <span data-testid="source-tools">{items.map((i) => i.label).join('|')}</span>);

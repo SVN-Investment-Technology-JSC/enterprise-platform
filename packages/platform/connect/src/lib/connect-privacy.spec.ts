@@ -131,6 +131,11 @@ describe('Trang tin: lọc theo quyền riêng tư', () => {
     expect(staffPage.members.find((m) => m.userId === CUSTOMER)?.lastReadAt).toBe('2026-12-20T10:00:00.000Z');
   });
 
+  it('nhân viên có quyền quản lý nhóm nhưng không ở trong nhóm: không mở được nhóm khách', async () => {
+    const { databases } = fakeDb(rules({}));
+    await expect(chatWith(databases).page(TENANT, { type: 'staff', id: '99999999-9999-4999-8999-999999999999', name: 'Ban lãnh đạo', groupAdmin: true }, CONV, {})).rejects.toThrow('Không tìm thấy hội thoại.');
+  });
+
   it('khách xem: tin ngoài mốc "Lưu lịch sử chat" và tin đã tự xoá bị bỏ ngay trong câu truy vấn trang tin', async () => {
     const { databases, calls } = fakeDb(rules({ [CUSTOMER]: { historyRetention: '6m' } }));
     await chatWith(databases).page(TENANT, { type: 'customer', id: CUSTOMER, name: 'Anh Nam' }, CONV, {});

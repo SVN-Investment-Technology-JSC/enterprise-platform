@@ -1,7 +1,8 @@
 'use client';
 
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
-import { subscribeRealtime } from '@enterprise-platform/shared-ui';
+import { getRealtimeStatus, sendRealtime, subscribeRealtime, subscribeRealtimeStatus } from '@enterprise-platform/shared-ui';
+import { currentCustomerApiBridge } from './connect-api';
 import { useEffect, useRef } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
@@ -33,41 +34,90 @@ function releaseCustomerSocket(socket: Socket | undefined): void {
   socket.disconnect();
 }
 
+/** Socket đang sống: hỏi lại dự phòng giãn ra tới chừng này (tín hiệu realtime đã đủ, chỉ phòng khi lỡ tín hiệu). Socket rớt: giữ chu kỳ gốc. */
+export const CONNECT_RELAXED_FALLBACK_MS = 5 * 60_000;
+
+/** Mã hội thoại trong tín hiệu (`data.conversationId`); rỗng/vắng = tín hiệu không mã (bản dự phòng tới cả công ty): coi như của mọi hội thoại. */
+export function signalConversationId(payload: unknown): string {
+  const id = (payload as { data?: { conversationId?: unknown } } | null)?.data?.conversationId;
+  return typeof id === 'string' ? id.toLowerCase() : '';
+}
+
+/** Tín hiệu có thuộc hội thoại `conversationId` không (không truyền mã = mọi tín hiệu). */
+export function signalMatches(payload: unknown, conversationId?: string): boolean {
+  if (!conversationId) return true;
+  const id = signalConversationId(payload);
+  return !id || id === conversationId.toLowerCase();
+}
+
 /**
- * Nghe tín hiệu `connect.*` và gọi `onSignal` để làm mới. Luôn có làm mới dự phòng theo chu kỳ (`fallbackMs`, chỉ khi tab đang hiện) phòng khi socket không nối được.
+ * Nghe tín hiệu `connect.*` và gọi `onSignal` để làm mới. Có `conversationId` thì chỉ tín hiệu của hội thoại đó (hoặc bản không mã) mới gọi: khung chat không tải lại vì
+ * tin ở cuộc khác. Làm mới dự phòng theo chu kỳ (`fallbackMs`, chỉ khi tab đang hiện) khi socket rớt; socket đang sống thì giãn tới {@link CONNECT_RELAXED_FALLBACK_MS},
+ * nối lại thì tải bù một lần.
  *  - Khách: socket chung tới phòng của khách (tự gửi cookie phiên `ep_connect` của host cổng khách).
  *  - Nhân viên: dùng SOCKET CHUNG của trang (NotificationProvider của khung ERP / trang chat riêng phát lại `connect.staff.changed` qua `subscribeRealtime`), không mở
  *    thêm kết nối cho mỗi khung chat/danh sách khách như trước (mỗi trang từng giữ 2-3 socket trùng nhau, cùng nhận mọi tín hiệu của công ty).
  */
-export function useConnectRealtime(kind: 'customer' | 'staff', onSignal: () => void, fallbackMs: number): void {
+export function useConnectRealtime(kind: 'customer' | 'staff', onSignal: () => void, fallbackMs: number, conversationId?: string): void {
   const callback = useRef(onSignal);
   callback.current = onSignal;
   useEffect(() => {
     let socket: Socket | undefined;
     let off: (() => void) | undefined;
-    const handler = () => callback.current();
-    if (kind === 'staff') {
+    let offStatus: (() => void) | undefined;
+    let last = Date.now();
+    const fire = () => {
+      last = Date.now();
+      callback.current();
+    };
+    const handler = (payload: unknown) => {
+      if (signalMatches(payload, conversationId)) fire();
+    };
+    const onConnect = () => fire();
+    let connected: () => boolean = () => false;
+    if (kind === 'staff' || currentCustomerApiBridge()) {
+      // Nhân viên; hoặc phía khách MỞ TRONG ERP (tài khoản ERP là khách của doanh nghiệp khác): socket chung của trang ERP đã vào phòng khách của mình ở đó.
+      const name = kind === 'staff' ? CONNECT_STAFF_SIGNAL_EVENT : CONNECT_CUSTOMER_SIGNAL_EVENT;
       off = subscribeRealtime((event) => {
-        if (event.event === CONNECT_STAFF_SIGNAL_EVENT) callback.current();
+        if (event.event === name) handler(event);
+      });
+      connected = () => getRealtimeStatus() === true;
+      let was = getRealtimeStatus();
+      offStatus = subscribeRealtimeStatus((now) => {
+        // Nối lại sau khi rớt: tải bù phần đã lỡ.
+        if (now && was === false) fire();
+        was = now;
       });
     } else {
       socket = acquireCustomerSocket();
       socket?.on(CONNECT_CUSTOMER_SIGNAL_EVENT, handler);
+      socket?.io.on('reconnect', onConnect);
+      connected = () => socket?.connected === true;
     }
     const timer = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') callback.current();
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (connected() && Date.now() - last < CONNECT_RELAXED_FALLBACK_MS) return;
+      fire();
     }, fallbackMs);
     return () => {
       clearInterval(timer);
       off?.();
+      offStatus?.();
       socket?.off(CONNECT_CUSTOMER_SIGNAL_EVENT, handler);
+      socket?.io.off('reconnect', onConnect);
       releaseCustomerSocket(socket);
     };
-  }, [kind, fallbackMs]);
+  }, [kind, fallbackMs, conversationId]);
 }
 
 /** Khách báo "đang nhập" trong một hội thoại (máy chủ chỉ chuyển tới thành viên của chính hội thoại; tín hiệu tạm, mất cũng không sao). */
 export function sendCustomerTyping(conversationId: string): void {
+  const bridge = currentCustomerApiBridge();
+  if (bridge) {
+    // Trong ERP: gửi qua socket chung kèm mã doanh nghiệp; máy chủ chỉ nhận khi socket đã vào phòng khách của mình ở doanh nghiệp đó.
+    sendRealtime(CONNECT_TYPING_EVENT, { conversationId, tenantCode: bridge });
+    return;
+  }
   try {
     if (shared?.socket.connected) shared.socket.emit(CONNECT_TYPING_EVENT, { conversationId });
   } catch {
@@ -111,11 +161,16 @@ export function useCustomerTyping(kind: 'customer' | 'staff', conversationId: st
   callback.current = onTyping;
   useEffect(() => {
     if (kind !== 'customer') return undefined;
-    const socket = acquireCustomerSocket();
     const handler = (payload: unknown) => {
       const actor = readTypingSignal(payload, conversationId);
       if (actor) callback.current(actor);
     };
+    if (currentCustomerApiBridge()) {
+      return subscribeRealtime((event) => {
+        if (event.event === CONNECT_TYPING_EVENT) handler(event);
+      });
+    }
+    const socket = acquireCustomerSocket();
     socket?.on(CONNECT_TYPING_EVENT, handler);
     return () => {
       socket?.off(CONNECT_TYPING_EVENT, handler);

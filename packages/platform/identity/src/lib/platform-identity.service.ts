@@ -100,6 +100,8 @@ interface TenantResetRow {
 }
 
 const KEY_ID = 'platform-core-rs256-v1';
+/** Thời gian giữ ảnh sơ đồ tổ chức cho lời gọi nội bộ giữa dịch vụ (xem `tenantOrganizationSnapshotForService`). */
+const SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS = 10_000;
 
 type PlatformIdentityKeys = {
   privateKey: Awaited<ReturnType<typeof importPKCS8>>;
@@ -182,6 +184,40 @@ export class PlatformIdentityService implements OnModuleDestroy {
       refreshToken,
       csrfToken,
     };
+  }
+
+  /**
+   * Ai đang được thử đăng nhập (cho nhật ký đăng nhập thất bại): doanh nghiệp theo tên miền email, người dùng theo email ở DB tenant
+   * (mọi trạng thái). Không kiểm mật khẩu; lỗi tra cứu trả null (nhật ký không được làm hỏng luồng đăng nhập).
+   */
+  async loginSubject(email: string): Promise<{ tenantId: string | null; userId: string | null; displayName: string | null; active: boolean }> {
+    const slug = tenantSlugFromEmail(email?.trim() ?? '');
+    if (!slug) return { tenantId: null, userId: null, displayName: null, active: false };
+    try {
+      const tenant = await this.pool.query<{ tenant_id: string; secret_ref: string; database_name: string }>(
+        `SELECT t.id AS tenant_id, db.secret_ref, db.database_name
+           FROM tenancy_schema.tenants t
+           JOIN tenancy_schema.tenant_db_configs db ON db.tenant_id = t.id AND db.status = 'active'
+          WHERE t.slug = $1 AND t.status = 'active'`,
+        [slug],
+      );
+      const target = tenant.rows[0];
+      if (!target) return { tenantId: null, userId: null, displayName: null, active: false };
+      const connectionString = this.tenantConnectionString(target.secret_ref, target.database_name);
+      const tenantPool = createPostgresPool(connectionString, { max: 1, application_name: 'enterprise-platform:login-audit' });
+      try {
+        const user = await tenantPool.query<{ id: string; full_name: string; active: boolean }>(
+          `SELECT id, full_name, (status = 'active' AND is_active = true) AS active FROM core_schema.users WHERE lower(email) = lower($1) LIMIT 1`,
+          [email.trim()],
+        );
+        const row = user.rows[0];
+        return { tenantId: target.tenant_id, userId: row?.id ?? null, displayName: row?.full_name ?? null, active: row?.active === true };
+      } finally {
+        await tenantPool.end();
+      }
+    } catch {
+      return { tenantId: null, userId: null, displayName: null, active: false };
+    }
   }
 
   private async loginTenantCore(
@@ -882,6 +918,31 @@ export class PlatformIdentityService implements OnModuleDestroy {
     });
   }
 
+  /** Ảnh sơ đồ tổ chức đã dựng cho lời gọi nội bộ, theo tenant (xem `tenantOrganizationSnapshotForService`). */
+  private readonly serviceOrganizationSnapshots = new Map<string, { at: number; value: Promise<unknown> }>();
+
+  /**
+   * Như `tenantOrganizationSnapshot`, cho lời gọi NỘI BỘ giữa dịch vụ (Procedure, HRM, Workspace, CRM, worker...): giữ
+   * {@link SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS} theo tenant và dùng chung một lần dựng cho các lời gọi đồng thời. Mỗi lần dựng tốn
+   * 6 truy vấn trên DB tenant; các phân hệ hỏi ảnh này rất dày (Procedure hỏi ở mỗi lượt khởi tạo/định tuyến) và bản thân chúng
+   * đã giữ 15–60 giây. Đổi sơ đồ tổ chức có hiệu lực với lời gọi nội bộ sau tối đa 10 giây; màn hình người dùng
+   * (`v1/tenant-organization/snapshot`) vẫn đọc thẳng. Lỗi không được giữ.
+   */
+  async tenantOrganizationSnapshotForService(tenantId: string): Promise<unknown> {
+    const now = Date.now();
+    const cached = this.serviceOrganizationSnapshots.get(tenantId);
+    if (cached && now - cached.at < SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS) return cached.value;
+    const value = this.tenantOrganizationSnapshot(tenantId);
+    const entry = { at: now, value };
+    if (this.serviceOrganizationSnapshots.size >= 500 && !this.serviceOrganizationSnapshots.has(tenantId))
+      this.serviceOrganizationSnapshots.delete(this.serviceOrganizationSnapshots.keys().next().value as string);
+    this.serviceOrganizationSnapshots.set(tenantId, entry);
+    value.catch(() => {
+      if (this.serviceOrganizationSnapshots.get(tenantId) === entry) this.serviceOrganizationSnapshots.delete(tenantId);
+    });
+    return value;
+  }
+
   /** Compatibility view for modules using units and members over the core node model. */
   async tenantOrganizationSnapshot(tenantId: string): Promise<unknown> {
     return this.withTenantCoreDatabase(tenantId, async (pool) => {
@@ -907,7 +968,11 @@ export class PlatformIdentityService implements OnModuleDestroy {
                  e.id AS "resolvedEmployeeId", ${profileColumns}
           FROM core_schema.organization_node_assignments a
           JOIN core_schema.users u ON u.id = a.user_id
-          LEFT JOIN core_schema.employees e ON (e.id = a.employee_id OR (a.employee_id IS NULL AND e.user_id = a.user_id AND e.deleted_at IS NULL))
+          -- Hai nhánh loại trừ nhau (có employee_id hay không) tách thành hai phép nối có chỉ mục: một phép nối có OR buộc
+          -- Postgres so từng phân công với mọi nhân sự (phân công × nhân sự phép so).
+          LEFT JOIN core_schema.employees e_by_id ON e_by_id.id = a.employee_id
+          LEFT JOIN core_schema.employees e_by_user ON a.employee_id IS NULL AND e_by_user.user_id = a.user_id AND e_by_user.deleted_at IS NULL
+          CROSS JOIN LATERAL (SELECT COALESCE(e_by_id.id, e_by_user.id) AS id) e
           ${profileJoin}
           WHERE a.deleted_at IS NULL AND a.status = 'active' AND u.status = 'active' AND u.is_active = true
         `),
@@ -2555,7 +2620,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
   async resetTenantPassword(input: {
     token?: string;
     password?: string;
-  }): Promise<void> {
+  }): Promise<{ tenantId: string; userId: string }> {
     const genericError =
       'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.';
     const token = input?.token?.trim();
@@ -2567,6 +2632,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
     ) {
       throw new BadRequestException(genericError);
     }
+    let done: { tenantId: string; userId: string } | null = null;
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -2623,6 +2689,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
         ],
       );
       await client.query('COMMIT');
+      done = { tenantId: reset.tenant_id, userId: reset.core_user_id };
     } catch (error) {
       await client.query('ROLLBACK');
       if (error instanceof BadRequestException) throw error;
@@ -2630,6 +2697,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
     } finally {
       client.release();
     }
+    if (!done) throw new BadRequestException(genericError);
+    return done;
   }
 
   /**
@@ -2930,8 +2999,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    const authorizationPools = [...this.tenantAuthorizationPools.values()];
+    const authorizationPools = [...this.tenantAuthorizationPools.values(), ...this.tenantCorePools.values()];
     this.tenantAuthorizationPools.clear();
+    this.tenantCorePools.clear();
     await Promise.all(authorizationPools.map(({ pool }) => pool.end()));
     await this.pool.end();
   }
@@ -3163,101 +3233,10 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
   }
 
-  private readonly migratedTenantCores = new Set<string>();
-
-  private async ensureTenantCoreMigrations(
-    pool: ReturnType<typeof createPostgresPool>,
-    tenantId: string,
-  ): Promise<void> {
-    if (this.migratedTenantCores.has(tenantId)) return;
-    try {
-      await pool.query(`
-        ALTER TABLE core_schema.organization_nodes
-          ADD COLUMN IF NOT EXISTS category varchar(32) NOT NULL DEFAULT 'unit'
-          CHECK (category IN ('unit', 'position'));
-        DO $$
-        BEGIN
-          IF EXISTS (
-            SELECT 1 FROM information_schema.tables 
-            WHERE table_schema = 'core_schema' AND table_name = 'organization_node_types'
-          ) THEN
-            UPDATE core_schema.organization_nodes n
-            SET category = t.category
-            FROM core_schema.organization_node_types t
-            WHERE n.node_type_id = t.id AND (n.category IS NULL OR n.category = 'unit');
-          END IF;
-        END $$;
-        ALTER TABLE core_schema.organization_nodes
-          ALTER COLUMN node_type_id DROP NOT NULL;
-        ALTER TABLE core_schema.organization_nodes
-          ADD COLUMN IF NOT EXISTS head_position_id uuid
-          REFERENCES core_schema.organization_nodes(id) ON DELETE SET NULL;
-        CREATE INDEX IF NOT EXISTS organization_nodes_category_idx
-          ON core_schema.organization_nodes (category)
-          WHERE deleted_at IS NULL;
-        CREATE INDEX IF NOT EXISTS organization_nodes_head_position_idx
-          ON core_schema.organization_nodes (head_position_id)
-          WHERE deleted_at IS NULL;
-        -- 0006-position-reports-to.sql
-        ALTER TABLE core_schema.organization_nodes
-          ADD COLUMN IF NOT EXISTS reports_to_position_id uuid
-          REFERENCES core_schema.organization_nodes(id) ON DELETE SET NULL;
-        CREATE INDEX IF NOT EXISTS organization_nodes_reports_to_idx
-          ON core_schema.organization_nodes (reports_to_position_id)
-          WHERE deleted_at IS NULL;
-        ALTER TABLE core_schema.organization_node_assignments
-          ADD COLUMN IF NOT EXISTS reports_to_position_override_id uuid
-          REFERENCES core_schema.organization_nodes(id) ON DELETE SET NULL;
-
-        -- 0007-org-hrm-bridge.sql
-        ALTER TABLE core_schema.organization_node_assignments
-          ADD COLUMN IF NOT EXISTS employee_id uuid REFERENCES core_schema.employees(id) ON DELETE RESTRICT;
-
-        UPDATE core_schema.organization_node_assignments a
-        SET employee_id = e.id
-        FROM core_schema.employees e
-        WHERE e.user_id = a.user_id
-          AND a.employee_id IS NULL
-          AND a.deleted_at IS NULL;
-
-        CREATE INDEX IF NOT EXISTS idx_org_assignments_emp_career
-          ON core_schema.organization_node_assignments (employee_id, status, start_date DESC)
-          WHERE deleted_at IS NULL;
-
-        CREATE OR REPLACE VIEW core_schema.employee_career_history AS
-        SELECT
-          a.id AS assignment_id,
-          a.employee_id,
-          a.user_id,
-          a.node_id AS position_node_id,
-          pos.name  AS position_name,
-          pos.code  AS position_code,
-          unit.id   AS unit_node_id,
-          unit.name AS unit_name,
-          a.is_primary,
-          a.start_date,
-          a.end_date,
-          a.status,
-          a.note,
-          a.created_at,
-          a.updated_at
-        FROM core_schema.organization_node_assignments a
-        JOIN core_schema.organization_nodes pos ON pos.id = a.node_id AND pos.deleted_at IS NULL
-        LEFT JOIN core_schema.organization_nodes unit ON unit.id = pos.parent_id AND unit.deleted_at IS NULL
-        WHERE a.deleted_at IS NULL;
-
-        -- 0009-assignment-source-decision.sql
-        ALTER TABLE core_schema.organization_node_assignments
-          ADD COLUMN IF NOT EXISTS source_decision_id uuid;
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_org_assignments_source_decision
-          ON core_schema.organization_node_assignments (source_decision_id)
-          WHERE source_decision_id IS NOT NULL AND deleted_at IS NULL;
-      `);
-      this.migratedTenantCores.add(tenantId);
-    } catch {
-      // Ignore if table does not exist yet (e.g. before initial migration)
-    }
-  }
+  // Cấu trúc sơ đồ tổ chức (category, head/reports-to, employee_id, employee_career_history, source_decision_id) do migration core
+  // 0004–0009 lo: migrator chạy cho mọi tenant mỗi lần deploy, worker chạy khi tạo tenant mới. Trước đây hàm ensureTenantCoreMigrations
+  // chạy lại đống ALTER TABLE này ở request đầu tiên sau mỗi lần khởi động; ALTER giữ khoá ACCESS EXCLUSIVE kể cả khi cột đã có nên đụng
+  // truy vấn đọc sơ đồ tổ chức đang chạy song song → deadlock (40P01) ngay sau deploy (29/12, 30/12). Đã bỏ.
 
   private readonly tenantAuthorizationPools = new Map<
     string,
@@ -3320,10 +3299,21 @@ export class PlatformIdentityService implements OnModuleDestroy {
       if (previous) void previous.pool.end().catch(() => undefined);
     }
 
-    await this.ensureTenantCoreMigrations(entry.pool, tenantId);
     return operation(entry.pool);
   }
 
+  private readonly tenantCorePools = new Map<
+    string,
+    { readonly pool: ReturnType<typeof createPostgresPool>; readonly version: string }
+  >();
+
+  /**
+   * Chạy `operation` trên pool giữ lâu của tenant cho thao tác quản trị và lời gọi nội bộ (sơ đồ tổ chức, chuỗi quản lý,
+   * danh bạ tên...). Trước đây mỗi lần gọi mở rồi đóng một pool mới: mỗi request nội bộ tốn một kết nối TCP + xác thực mới
+   * tới DB tenant, và tiến trình Postgres mới chưa có bộ nhớ đệm catalog nên lập kế hoạch truy vấn chậm gấp nhiều lần.
+   * Vẫn hỏi DB platform ở mỗi lần gọi (tenant còn hoạt động, DB còn hoạt động) như cũ; đổi `config_version` thì dựng pool
+   * mới và đóng pool cũ. Kết nối rảnh tự đóng sau 30 giây. Xóa tenant dùng `DROP DATABASE … WITH (FORCE)` nên không bị chặn.
+   */
   private async withTenantCoreDatabase<T>(
     tenantId: string,
     operation: (pool: ReturnType<typeof createPostgresPool>) => Promise<T>,
@@ -3331,8 +3321,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
     const config = await this.pool.query<{
       secret_ref: string;
       database_name: string;
+      config_version: string | number;
     }>(
-      `SELECT d.secret_ref, d.database_name FROM tenancy_schema.tenant_db_configs d
+      `SELECT d.secret_ref, d.database_name, d.config_version FROM tenancy_schema.tenant_db_configs d
         JOIN tenancy_schema.tenants t ON t.id=d.tenant_id AND t.status='active'
         WHERE d.tenant_id = $1 AND d.status = 'active' LIMIT 1`,
       [tenantId],
@@ -3340,19 +3331,26 @@ export class PlatformIdentityService implements OnModuleDestroy {
     const database = config.rows[0];
     if (!database)
       throw new NotFoundException('Tenant chưa có database đang hoạt động.');
-    const pool = createPostgresPool(
-      this.tenantConnectionString(database.secret_ref, database.database_name),
-      {
-        max: 2,
-        application_name: 'enterprise-platform:tenant-user-management',
-      },
-    );
-    try {
-      await this.ensureTenantCoreMigrations(pool, tenantId);
-      return await operation(pool);
-    } finally {
-      await pool.end();
+    const version = `${database.config_version}:${database.database_name}:${database.secret_ref}`;
+    let entry = this.tenantCorePools.get(tenantId);
+    if (!entry || entry.version !== version) {
+      const previous = entry;
+      entry = {
+        version,
+        pool: createPostgresPool(
+          this.tenantConnectionString(database.secret_ref, database.database_name),
+          {
+            max: 4,
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 10_000,
+            application_name: 'enterprise-platform:tenant-user-management',
+          },
+        ),
+      };
+      this.tenantCorePools.set(tenantId, entry);
+      if (previous) void previous.pool.end().catch(() => undefined);
     }
+    return operation(entry.pool);
   }
 
   private async createTenantDatabase(databaseName: string): Promise<void> {

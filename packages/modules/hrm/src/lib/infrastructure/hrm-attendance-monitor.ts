@@ -13,6 +13,7 @@ import {
   parseMonth,
   todayInVietnam,
 } from './hrm-timesheet-month.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -122,11 +123,12 @@ export async function loadTeamEmployeeIds(
   tenantId: string,
   managerEmployeeId: string,
 ): Promise<string[]> {
-  const column = await db.query(
+  const column = await schemaReady(
+    db,
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'core_schema' AND table_name = 'organization_nodes' AND column_name = 'reports_to_position_id'`,
   );
-  if (!column.rows.length) return [];
+  if (!column) return [];
   const today = `(now() AT TIME ZONE '${DEFAULT_TIMEZONE}')::date`;
   const active = (alias: string) => `${alias}.deleted_at IS NULL AND ${alias}.status = 'active'
       AND (${alias}.start_date IS NULL OR ${alias}.start_date <= ${today})

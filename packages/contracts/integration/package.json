@@ -13,6 +13,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./message-crypto": {
+      "@enterprise-platform/source": "./src/message-crypto.ts",
+      "types": "./dist/message-crypto.d.ts",
+      "import": "./dist/message-crypto.js",
+      "default": "./dist/message-crypto.js"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

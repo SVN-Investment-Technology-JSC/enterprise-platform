@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { createPostgresPool, resetSchemaProbeCache } from '@enterprise-platform/adapter-database';
 import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-workspace';
 import { ChatService } from '../application/chat.service.js';
 import { ProjectService } from '../application/project.service.js';
@@ -390,6 +390,8 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
           actorUserId: owner,
           entityId: expect.any(String),
           recipientUserIds: expect.any(Array),
+          // Tin vừa xoá là tin mới nhất của luồng: máy khách thay thông báo đẩy đang hiện (thẻ ep-chat-w:<luồng>).
+          latest: true,
         },
       ]);
       expect(removed[0]).not.toHaveProperty('body');
@@ -647,6 +649,8 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       const sent = await say('work_item', task.id, project, owner, 'một');
       const channelId = (await row(assignee, task.id))?.channelId as string;
       await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs RENAME TO chat_channel_prefs_off');
+      // Kiểm tra schema được nhớ theo DB trong tiến trình: giả "chưa migrate" thì xoá phần đã nhớ, trả bảng xong xoá lại.
+      resetSchemaProbeCache();
       try {
         expect(await row(assignee, task.id)).toMatchObject({ muted: false, pinnedAt: null, markedUnread: false, unread: 1 });
         expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBeGreaterThanOrEqual(1);
@@ -656,6 +660,7 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
         await say('work_item', task.id, project, owner, 'hai', [assignee]);
       } finally {
         await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs_off RENAME TO chat_channel_prefs');
+        resetSchemaProbeCache();
       }
     });
   });

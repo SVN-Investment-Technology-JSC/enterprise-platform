@@ -17,6 +17,7 @@ import { CRM_BUSINESS_PLAN_SOURCE_TYPE } from './postgres-business-plan.store.js
 import { CRM_QUOTE_SOURCE_TYPE } from './postgres-quote.store.js';
 import { CRM_TENDER_PLAN_SOURCE_TYPE } from './postgres-tender.store.js';
 import { SqlConditions, toIso, toNumber } from './sql-helpers.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 const num = (value: string | number | null | undefined): number => Number(value ?? 0);
 
@@ -435,8 +436,7 @@ export class PostgresCrmTaskStore implements CrmTaskStore {
 
   async returnedReceipts(tenantId: string, collectorUserId: string, limit: number): Promise<ReceiptTaskRecord[]> {
     const pool = await this.database.pool(tenantId);
-    const ready = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.receipts') IS NOT NULL AS ready`);
-    if (ready.rows[0]?.ready !== true) return [];
+    if (!(await schemaReady(pool, `SELECT to_regclass('crm_schema.receipts') IS NOT NULL AS ready`))) return [];
     const result = await pool.query<{
       id: string;
       code: string;

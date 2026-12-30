@@ -1,10 +1,12 @@
-import { LOGIN_CAPTCHA_ACTION, type AuthenticatedPrincipal, type LoginOptionsResponse, type LoginRequest } from '@enterprise-platform/contracts-identity';
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Optional, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { AUDIT_AUTH_ACTIONS, LOGIN_CAPTCHA_ACTION, type AuditEventInput, type AuthenticatedPrincipal, type LoginOptionsResponse, type LoginRequest } from '@enterprise-platform/contracts-identity';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpException, Optional, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { AuthRateLimiter, defaultAuthRateLimiter } from './auth-rate-limiter.js';
 import { TurnstileService } from './turnstile.service.js';
+import { AuditService } from './audit/audit.service.js';
+import { requestTrace } from './audit/audit-trace.js';
 
 /** Turnstile tắt: dùng khi dựng controller không qua module (test cũ). */
 const turnstileOff = new TurnstileService({ config: null });
@@ -28,6 +30,7 @@ export class PlatformIdentityController {
     private readonly identity: PlatformIdentityService,
     @Optional() private readonly limiter: AuthRateLimiter = defaultAuthRateLimiter,
     @Optional() private readonly captcha: TurnstileService = turnstileOff,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   private clientIp(request?: Request) {
@@ -49,7 +52,12 @@ export class PlatformIdentityController {
     @Req() request?: Request,
   ) {
     const ip = this.clientIp(request);
-    this.limiter.assertAllowed('login', ip, input?.email);
+    try {
+      this.limiter.assertAllowed('login', ip, input?.email);
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === 429) this.auditLoginFailure(request, input, 'too_many_attempts', AUDIT_AUTH_ACTIONS.loginBlocked);
+      throw error;
+    }
     try {
       const agent = request?.headers?.['user-agent'];
       await this.captcha.check({
@@ -60,18 +68,24 @@ export class PlatformIdentityController {
       });
     } catch (error) {
       // Chỉ đếm theo IP: lỗi xác minh không được tính vào email, kẻo ai cũng khoá được tài khoản người khác mà không cần giải ô xác minh.
-      if (error instanceof ForbiddenException) this.limiter.recordFailure('login', ip);
+      if (error instanceof ForbiddenException) {
+        this.limiter.recordFailure('login', ip);
+        this.auditLoginFailure(request, input, 'captcha_failed');
+      }
       throw error;
     }
     let session: Awaited<ReturnType<PlatformIdentityService['login']>>;
     try {
       session = await this.identity.login(input);
     } catch (error) {
-      if (error instanceof UnauthorizedException || error instanceof ForbiddenException)
+      if (error instanceof UnauthorizedException || error instanceof ForbiddenException) {
         this.limiter.recordFailure('login', ip, input?.email, passwordFingerprint(input?.password));
+        this.auditLoginFailure(request, input, null);
+      }
       throw error;
     }
     this.limiter.recordSuccess('login', input?.email);
+    this.auditPrincipal(request, session.principal, AUDIT_AUTH_ACTIONS.loginSuccess, 'auth', 'success', { portal: input?.portal ?? null });
     this.writeCookies(response, session);
     return {
       principal: session.principal,
@@ -110,11 +124,17 @@ export class PlatformIdentityController {
   ) {
     const ip = this.clientIp(request);
     this.limiter.assertAllowed('reset', ip);
+    let subject: { tenantId: string; userId: string };
     try {
-      await this.identity.resetTenantPassword(input);
+      subject = await this.identity.resetTenantPassword(input);
     } catch (error) {
       this.limiter.recordFailure('reset', ip);
       throw error;
+    }
+    if (request && subject) {
+      this.audit?.recordTenantQuietly(subject.tenantId, [
+        { ...this.base(request, AUDIT_AUTH_ACTIONS.passwordReset, 'security', 'success'), tenantId: subject.tenantId, actorId: subject.userId, actorKind: 'tenant-user' },
+      ]);
     }
   }
 
@@ -131,10 +151,13 @@ export class PlatformIdentityController {
     try {
       const result = await this.identity.changeOwnPassword(principal, input);
       this.limiter.recordSuccess('password-change', principal.email);
+      this.auditPrincipal(request, principal, AUDIT_AUTH_ACTIONS.passwordChanged, 'security', 'success');
       return result;
     } catch (error) {
-      if (error instanceof BadRequestException)
+      if (error instanceof BadRequestException) {
         this.limiter.recordFailure('password-change', ip, principal.email);
+        this.auditPrincipal(request, principal, AUDIT_AUTH_ACTIONS.passwordChanged, 'security', 'failed', {}, 'wrong_password');
+      }
       throw error;
     }
   }
@@ -147,6 +170,7 @@ export class PlatformIdentityController {
     const hasBearer = Boolean(bearer?.startsWith('Bearer ') && bearer.slice(7).trim());
     if (!hasBearer && !this.validCsrf(request)) throw new UnauthorizedException('CSRF token không hợp lệ.');
     await this.identity.logout(principal.sessionId);
+    this.auditPrincipal(request, principal, AUDIT_AUTH_ACTIONS.logout, 'auth', 'success');
     response.clearCookie(ACCESS_COOKIE, { path: '/' });
     response.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
     response.clearCookie(CSRF_COOKIE, { path: '/' });
@@ -170,6 +194,77 @@ export class PlatformIdentityController {
 
   @Get('jwks')
   jwks() { return this.identity.jwks(); }
+
+  /** Phần chung của một sự kiện đăng nhập/bảo mật (IP thật, thiết bị, đường dẫn). */
+  private base(request: Request, action: string, category: AuditEventInput['category'], outcome: AuditEventInput['outcome']): AuditEventInput {
+    return {
+      ...requestTrace(request),
+      tenantId: null,
+      actorId: null,
+      occurredAt: new Date().toISOString(),
+      category,
+      action,
+      module: 'auth',
+      service: 'api',
+      method: request.method,
+      route: request.route?.path ?? request.path,
+      path: request.path,
+      outcome,
+      status: outcome === 'success' ? 200 : 401,
+    };
+  }
+
+  /** Sự kiện của người đã xác định (đăng nhập thành công, đăng xuất, đổi mật khẩu): tenant-user → nhật ký doanh nghiệp, Super admin → nền tảng. */
+  private auditPrincipal(
+    request: Request | undefined,
+    principal: AuthenticatedPrincipal,
+    action: string,
+    category: AuditEventInput['category'],
+    outcome: AuditEventInput['outcome'],
+    detail: Record<string, unknown> = {},
+    reason: string | null = null,
+  ): void {
+    if (!this.audit || !request) return;
+    const event: AuditEventInput = {
+      ...this.base(request, action, category, outcome),
+      actorId: principal.userId,
+      actorKind: principal.kind,
+      actorName: principal.displayName,
+      actorEmail: principal.email,
+      sessionId: principal.sessionId,
+      reason,
+      detail,
+    };
+    if (principal.kind === 'tenant-user') this.audit.recordTenantQuietly(principal.tenantId, [{ ...event, tenantId: principal.tenantId }]);
+    else this.audit.recordPlatformQuietly([event]);
+  }
+
+  /**
+   * Đăng nhập thất bại / bị chặn: tra (nền, không làm chậm phản hồi) doanh nghiệp và người dùng theo email để ghi vào đúng nhật ký
+   * doanh nghiệp; không xác định được doanh nghiệp thì ghi nhật ký nền tảng kèm email đã gõ.
+   */
+  private auditLoginFailure(request: Request | undefined, input: LoginRequest | undefined, reason: string | null, action: string = AUDIT_AUTH_ACTIONS.loginFailed): void {
+    if (!this.audit || !request) return;
+    const email = typeof input?.email === 'string' ? input.email.trim().slice(0, 200) : '';
+    const base = this.base(request, action, 'auth', action === AUDIT_AUTH_ACTIONS.loginBlocked ? 'denied' : 'failed');
+    const status = action === AUDIT_AUTH_ACTIONS.loginBlocked ? 429 : reason === 'captcha_failed' ? 403 : 401;
+    void (async () => {
+      const subject = input?.portal === 'tenant' && email ? await this.identity.loginSubject(email) : null;
+      const why = reason ?? (subject?.userId ? (subject.active ? 'wrong_password' : 'inactive_account') : subject?.tenantId ? 'unknown_account' : 'unknown_company');
+      const event: AuditEventInput = {
+        ...base,
+        status,
+        reason: why,
+        actorId: subject?.userId ?? null,
+        actorKind: subject?.userId ? 'tenant-user' : 'anonymous',
+        actorName: subject?.displayName ?? null,
+        actorEmail: email || null,
+        detail: { portal: input?.portal ?? null, identifier: email || null },
+      };
+      if (subject?.tenantId) await this.audit?.recordTenant(subject.tenantId, [{ ...event, tenantId: subject.tenantId }]);
+      else await this.audit?.recordPlatform([event]);
+    })().catch(() => undefined);
+  }
 
   private async requirePrincipal(request: Request): Promise<AuthenticatedPrincipal> {
     const bearer = request.headers.authorization;

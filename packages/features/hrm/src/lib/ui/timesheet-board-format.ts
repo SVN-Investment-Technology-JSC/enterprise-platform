@@ -255,11 +255,26 @@ export function dayUnauthorizedMinutes(day: HrmBoardDay): number {
 /** Ngày có ca mà không chấm công, không đơn nào phủ: không lương và không phép. */
 export const ABSENT_DAY_LABEL = 'Nghỉ không lương · không phép';
 
+/** Ngày nghỉ tuần / ngày lễ có đơn công tác đã duyệt: ô hiện CT nhưng ngày vẫn là ngày nghỉ / lễ (`kind`). */
+export function isRestDayTrip(day: Pick<HrmBoardDay, 'status' | 'kind'> | undefined): boolean {
+  return Boolean(day && day.status === 'TRIP' && (day.kind === 'OFF' || day.kind === 'HOLIDAY'));
+}
+
+/** Ghi chú của ngày công tác rơi vào ngày nghỉ / lễ (null với ngày khác): không cộng công, vẫn tính công tác phí. */
+export function restDayTripNote(day: HrmBoardDay | undefined): string | null {
+  if (!day || !isRestDayTrip(day)) return null;
+  const where = day.kind === 'HOLIDAY' ? `ngày lễ${day.holidayName ? ` (${day.holidayName})` : ''}` : 'ngày nghỉ';
+  const units = day.kind === 'HOLIDAY' && day.workdayUnits > 0 ? 'giữ công lễ' : 'không tính công';
+  return `Công tác vào ${where}: ${units} (làm thêm giờ theo đơn tăng ca đã duyệt), vẫn tính công tác phí và số ngày công tác`;
+}
+
 /** Văn bản tooltip của một ô ngày. */
 export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (!day) return '';
   const lines: string[] = [`${day.date.split('-').reverse().join('/')}: ${boardStatusLabel(day.status)}`];
   if (day.kind === 'HOLIDAY' && day.holidayName) lines.push(`Lễ: ${day.holidayName}`);
+  const restTrip = restDayTripNote(day);
+  if (restTrip) lines.push(restTrip);
   if (day.shiftCode || day.shiftName) {
     const hours = day.shiftStart && day.shiftEnd ? ` (${day.shiftStart}-${day.shiftEnd})` : '';
     lines.push(`Ca: ${day.shiftCode ?? ''}${day.shiftName ? ` ${day.shiftName}` : ''}${hours}`.replace(/\s+/g, ' ').trim());
