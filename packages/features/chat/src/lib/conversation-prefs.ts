@@ -1,4 +1,6 @@
 import type { ContextMenuItem } from '@enterprise-platform/shared-ui/context-menu';
+import { Bell, BellOff, Eraser, EyeOff, Info, LogOut, Mail, MailOpen, Pencil, Pin, PinOff, Trash2, UserPlus, UsersRound, type LucideIcon } from 'lucide-react';
+import { createElement } from 'react';
 
 /**
  * Tuỳ chọn riêng của người dùng cho một cuộc trò chuyện (ghim, tắt thông báo có hạn, đánh dấu chưa đọc) và các hàm thuần dùng
@@ -167,7 +169,30 @@ export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpe
   if (input.onDissolve) danger.push({ id: 'dissolve', label: 'Giải tán nhóm', danger: true, onSelect: input.onDissolve });
   if (input.canDelete) danger.push({ id: 'delete', label: 'Xoá hội thoại', danger: true, onSelect: input.onDelete });
   danger.forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
-  return items;
+  // Mỗi mục có biểu tượng bên trái như menu tin nhắn (một kiểu menu cho mọi chỗ trong chat); mục riêng tự đặt biểu tượng thì giữ.
+  return items.map((item) => (item.icon || !ROW_MENU_ICONS[item.id] ? item : { ...item, icon: createElement(rowIcon(item), { 'aria-hidden': true }) }));
+}
+
+const ROW_MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
+  pin: Pin,
+  unread: Mail,
+  'rename-alias': Pencil,
+  'rename-group': Pencil,
+  'add-to-group': UserPlus,
+  mute: BellOff,
+  unmute: Bell,
+  hide: EyeOff,
+  'open-detail': Info,
+  'clear-history': Eraser,
+  leave: LogOut,
+  dissolve: UsersRound,
+  delete: Trash2,
+};
+
+function rowIcon(item: MenuItemSpec): LucideIcon {
+  if (item.id === 'pin' && item.label.startsWith('Bỏ')) return PinOff;
+  if (item.id === 'unread' && item.label === 'Đánh dấu đã đọc') return MailOpen;
+  return ROW_MENU_ICONS[item.id] as LucideIcon;
 }
 
 /* --------------------------- Áp tuỳ chọn tức thì ---------------------------- */

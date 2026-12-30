@@ -103,6 +103,12 @@ describe('conversationMenuItems', () => {
   });
   const labels = (over: Partial<ConversationMenuInput> = {}) => conversationMenuItems(input(over)).map((item) => item.label);
 
+  it('mọi mục có biểu tượng bên trái như menu tin nhắn; mục riêng tự đặt biểu tượng thì giữ', () => {
+    const own = { id: 'assign', label: 'Chuyển phụ trách', icon: 'X' };
+    const items = conversationMenuItems(input({ pinned: true, unread: true, onRename: jest.fn(), onLeave: jest.fn(), onDissolve: jest.fn(), onClearHistory: jest.fn(), extraItems: [own] }));
+    for (const item of items) expect(item.icon).toBeTruthy();
+    expect(items.find((item) => item.id === 'assign')?.icon).toBe('X');
+  });
   it('chat 1-1: đủ 6 mục theo thứ tự của Zalo (không Phân loại, Báo xấu)', () => {
     expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Thêm vào nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });

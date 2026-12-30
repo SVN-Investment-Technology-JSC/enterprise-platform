@@ -409,44 +409,44 @@ function BubbleImpl(props: BubbleProps) {
           </div>
         ) : null}
         {status ? <StatusLine status={status} nameOf={nameOf} onRetry={props.onRetry} renderReader={props.renderReaderAvatar} /> : null}
+        {/* Thanh nút khi rê chuột (chuẩn mục 1), đứng CẠNH bong bóng (tin mình: bên trái, người khác: bên phải), không đè chữ: Thả tim · Thả cảm xúc · Trả lời · Chuyển tiếp · Thêm. Chỉ đọc / đã thu hồi: chỉ còn "Thêm". */}
+        {!pending && (canReact || hasMenu) ? (
+          <div className={`${styles.tools} ${mine ? styles.toolsMine : styles.toolsTheirs}`}>
+            {canReact ? (
+              <>
+                <button
+                  type="button"
+                  className={myReaction === QUICK_REACTION ? `${styles.iconButton} ${styles.quickReactOn}` : styles.iconButton}
+                  aria-label={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
+                  title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
+                  onClick={quickReact}
+                >
+                  {myReaction === QUICK_REACTION ? <QuickReactionIcon aria-hidden="true" /> : <Heart aria-hidden="true" />}
+                </button>
+                <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc" aria-expanded={picking} onClick={() => setPicking((value) => !value)}>
+                  <SmilePlus aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+            {canReply ? (
+              <button type="button" className={styles.iconButton} aria-label="Trả lời" title="Trả lời" onClick={() => props.onReply?.(message)}>
+                <CornerUpLeft aria-hidden="true" />
+              </button>
+            ) : null}
+            {canForward ? (
+              <button type="button" className={styles.iconButton} aria-label="Chuyển tiếp" title="Chuyển tiếp" onClick={() => props.onForward?.(message)}>
+                <Forward aria-hidden="true" />
+              </button>
+            ) : null}
+            {hasMenu ? (
+              <button type="button" className={styles.iconButton} aria-label="Thêm" title="Thêm" aria-haspopup="menu" onClick={openMenu}>
+                <MoreHorizontal aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
-      {/* Thanh nút khi rê chuột (chuẩn mục 1): Thả tim · Thả cảm xúc · Trả lời · Chuyển tiếp · Thêm. Chỉ đọc / đã thu hồi: chỉ còn "Thêm". */}
-      {!pending && (canReact || hasMenu) ? (
-        <div className={`${styles.tools} ${mine ? styles.toolsMine : styles.toolsTheirs}`}>
-          {canReact ? (
-            <>
-              <button
-                type="button"
-                className={myReaction === QUICK_REACTION ? `${styles.iconButton} ${styles.quickReactOn}` : styles.iconButton}
-                aria-label={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
-                title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
-                onClick={quickReact}
-              >
-                {myReaction === QUICK_REACTION ? <QuickReactionIcon aria-hidden="true" /> : <Heart aria-hidden="true" />}
-              </button>
-              <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc" aria-expanded={picking} onClick={() => setPicking((value) => !value)}>
-                <SmilePlus aria-hidden="true" />
-              </button>
-            </>
-          ) : null}
-          {canReply ? (
-            <button type="button" className={styles.iconButton} aria-label="Trả lời" title="Trả lời" onClick={() => props.onReply?.(message)}>
-              <CornerUpLeft aria-hidden="true" />
-            </button>
-          ) : null}
-          {canForward ? (
-            <button type="button" className={styles.iconButton} aria-label="Chuyển tiếp" title="Chuyển tiếp" onClick={() => props.onForward?.(message)}>
-              <Forward aria-hidden="true" />
-            </button>
-          ) : null}
-          {hasMenu ? (
-            <button type="button" className={styles.iconButton} aria-label="Thêm" title="Thêm" aria-haspopup="menu" onClick={openMenu}>
-              <MoreHorizontal aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
 
       {picking && canReact ? (
         <div className={styles.reactionPicker} style={mine ? { right: 4 } : { left: 44 }} role="menu" aria-label="Chọn cảm xúc" onMouseLeave={() => setPicking(false)}>

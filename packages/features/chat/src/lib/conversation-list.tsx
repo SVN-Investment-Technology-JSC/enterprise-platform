@@ -12,6 +12,7 @@ import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
 import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialogs';
+import { LeaveSilentOption } from './leave-silent-option';
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
@@ -129,12 +130,15 @@ export function ConversationList({
     readonly unread: Readonly<Record<ChatListSegment, number>>;
   };
 }) {
-  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
+  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
   const drafts = useDraftTexts(me.userId, 'chat');
   const presence = usePresence();
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
+  const [leaving, setLeaving] = useState<ChatConversationView | null>(null);
+  const [leaveSilently, setLeaveSilently] = useState(false);
+  const [dissolving, setDissolving] = useState<ChatConversationView | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
@@ -305,6 +309,15 @@ export function ConversationList({
       onUnmute: () => void setConversationPrefs(conversation.id, { muted: false }),
       onHide: () => void setConversationPrefs(conversation.id, { hidden: true }),
       onDelete: () => setDeleting(conversation),
+      // Nhóm thường (không phải nhóm chung công ty): Rời nhóm; trưởng nhóm thêm Giải tán nhóm (như khung thông tin nhóm).
+      onLeave:
+        conversation.kind === 'group' && !conversation.companyWide && conversation.myRole !== null
+          ? () => {
+              setLeaveSilently(false);
+              setLeaving(conversation);
+            }
+          : undefined,
+      onDissolve: conversation.kind === 'group' && !conversation.companyWide && conversation.myRole === 'owner' ? () => setDissolving(conversation) : undefined,
     });
 
   // Đánh dấu đã đọc tất cả của tab đang xem (Khách hàng: của nguồn; Nội bộ: chat nội bộ). Nhiều cuộc thì hỏi lại cho chắc; một cuộc thì làm luôn.
@@ -626,6 +639,41 @@ export function ConversationList({
           description="Toàn bộ tin nhắn của cuộc trò chuyện này sẽ bị xoá khỏi tài khoản của bạn và cuộc trò chuyện biến khỏi danh sách. Những người khác vẫn thấy đủ tin nhắn. Hành động này không hoàn tác được."
           onConfirm={() => deleteConversation(deleting.id)}
           onClose={() => setDeleting(null)}
+        />
+      ) : null}
+      {leaving ? (
+        <DeleteConversationDialog
+          title="Rời nhóm?"
+          name={titleOf(leaving)}
+          description={
+            leaving.myRole === 'owner'
+              ? 'Bạn là trưởng nhóm: quyền trưởng nhóm sẽ chuyển cho phó nhóm (hoặc người vào nhóm sớm nhất). Người trong nhóm có thể thêm bạn lại.'
+              : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
+          }
+          extra={<LeaveSilentOption checked={leaveSilently} onChange={setLeaveSilently} />}
+          confirmLabel="Rời nhóm"
+          busyLabel="Đang rời…"
+          errorFallback="Không rời nhóm được."
+          onConfirm={async () => {
+            await chatApi.leave(leaving.id, { silent: leaveSilently });
+            remove(leaving.id);
+          }}
+          onClose={() => setLeaving(null)}
+        />
+      ) : null}
+      {dissolving ? (
+        <DeleteConversationDialog
+          title="Giải tán nhóm?"
+          name={titleOf(dissolving)}
+          description="Mọi thành viên sẽ rời nhóm và không mở lại được. Hành động này không hoàn tác được."
+          confirmLabel="Giải tán nhóm"
+          busyLabel="Đang giải tán…"
+          errorFallback="Không giải tán được nhóm."
+          onConfirm={async () => {
+            await chatApi.dissolveGroup(dissolving.id);
+            remove(dissolving.id);
+          }}
+          onClose={() => setDissolving(null)}
         />
       ) : null}
       {addingToGroup ? (

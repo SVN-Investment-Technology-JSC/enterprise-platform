@@ -1,6 +1,5 @@
 'use client';
 
-import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { MoreHorizontal } from 'lucide-react';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import styles from './chat.module.scss';
@@ -57,12 +56,9 @@ export function ConversationRow({
           event.preventDefault();
           return;
         }
-        // Có menu chung của ứng dụng: góp mục của cuộc trò chuyện vào đó (kèm mục chung của màn).
-        if (isContextMenuRootActive()) {
-          addContextMenuSection(event, () => ({ id: 'conversation', title: label, items: buildMenu() }));
-          return;
-        }
+        // Chuột phải luôn là menu RIÊNG của cuộc trò chuyện (chuẩn thao tác chat mục 4), không góp vào menu chuột phải chung của ERP.
         event.preventDefault();
+        event.stopPropagation();
         // Phím Menu / Shift+F10 sinh sự kiện không có toạ độ chuột: mở ngay dưới dòng.
         if (event.clientX === 0 && event.clientY === 0) {
           const rect = root.current?.getBoundingClientRect();

@@ -1112,6 +1112,8 @@ $danger: var(--ept-danger-500, #dc2626);
 
 .row {
   position: relative;
+  /* Thanh nút rê chuột đặt cạnh bong bóng khi dòng đủ rộng, khung hẹp thì lên trên (truy vấn theo bề rộng dòng). */
+  container-type: inline-size;
   display: flex;
   align-items: flex-end;
   gap: 8px;
@@ -1138,6 +1140,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .stack {
+  position: relative;
   display: flex;
   min-width: 0;
   max-width: min(72%, 520px);
@@ -1425,8 +1428,10 @@ $danger: var(--ept-danger-500, #dc2626);
 
 .tools {
   position: absolute;
-  top: -16px;
+  z-index: 2;
+  top: 50%;
   display: flex;
+  transform: translateY(-50%);
   gap: 2px;
   padding: 2px;
   border: 1px solid $border;
@@ -1449,11 +1454,27 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .toolsTheirs {
-  left: 44px;
+  left: calc(100% + 6px);
 }
 
 .toolsMine {
-  right: 4px;
+  right: calc(100% + 6px);
+}
+
+/* Khung hẹp (bảng chat nổi, điện thoại): không đủ chỗ bên cạnh thì nằm trên mép bong bóng như cũ. */
+@container (max-width: 720px) {
+  .tools {
+    top: -16px;
+    transform: none;
+  }
+
+  .toolsTheirs {
+    left: 6px;
+  }
+
+  .toolsMine {
+    right: 6px;
+  }
 }
 
 .reactions {
@@ -2083,6 +2104,12 @@ $danger: var(--ept-danger-500, #dc2626);
   background: transparent;
   caret-color: $text;
   color: transparent;
+}
+
+/* Chữ ô nhập trong suốt (lớp phản chiếu tô @tên hiện chữ) nên gợi ý "Nhập tin nhắn tới …" cần màu riêng, không thì mất. */
+.inputBox textarea.inputWithMirror::placeholder {
+  color: var(--ept-neutral-400, #94a3b8);
+  opacity: 1;
 }
 
 .inputBox textarea.inputWithMirror::selection {

@@ -67,7 +67,7 @@ describe('chat dùng menu chuột phải chung của ERP', () => {
     expect(screen.queryByRole('menu', { name: 'Menu thao tác' })).toBeNull();
   });
 
-  it('chuột phải lên cuộc trò chuyện góp mục của cuộc đó; nút "…" vẫn mở hộp menu cùng kiểu', () => {
+  it('chuột phải lên cuộc trò chuyện mở menu RIÊNG của cuộc đó (không lẫn mục chung của ERP); nút "…" mở cùng menu', () => {
     const onPin = jest.fn();
     render(
       <>
@@ -78,7 +78,9 @@ describe('chat dùng menu chuột phải chung của ERP', () => {
       </>,
     );
     fireEvent.contextMenu(screen.getByText('Nhóm Kế toán'), { button: 2, clientX: 10, clientY: 10 });
-    expect(menuLabels()[0]).toBe('Ghim hội thoại');
+    expect(screen.queryByRole('menu', { name: 'Menu thao tác' })).toBeNull();
+    const own = screen.getByRole('menu', { name: 'Tuỳ chọn Nhóm Kế toán' });
+    expect(within(own).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Ghim hội thoại']);
     fireEvent.click(screen.getByText('Ghim hội thoại'));
     expect(onPin).toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('Tuỳ chọn cuộc trò chuyện Nhóm Kế toán'));
