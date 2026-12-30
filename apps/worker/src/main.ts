@@ -159,6 +159,16 @@ import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
 import { isStalePush, pushMaxAgeMs } from './push-age';
+import {
+  archiveAndPurgeAudit,
+  auditReady,
+  detectAuditAnomalies,
+  ensureAuditPartitionsAhead,
+  loadAuditSettings,
+  purgePlatformAuditLogs,
+  verifyAuditDaily,
+} from './audit-jobs';
+import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 
 try {
   process.loadEnvFile?.('.env');
@@ -1594,6 +1604,101 @@ const outboxRetentionTimer = OUTBOX_RETENTION_DAYS > 0 && OUTBOX_RETENTION_INTER
     }, OUTBOX_RETENTION_INTERVAL_MS)
   : undefined;
 
+// Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md, apps/worker/src/audit-jobs.ts):
+// - nhịp cảnh báo (AUDIT_ALERT_INTERVAL_MS, mặc định 5 phút): đăng nhập sai nhiều lần, thiết bị mới, xuất dữ liệu nhiều;
+// - nhịp bảo trì (AUDIT_MAINTENANCE_INTERVAL_MS, mặc định 6 giờ; chạy lần đầu sau 2 phút): tạo trước phân vùng, lưu trữ/dọn theo thời hạn,
+//   kiểm chuỗi tăng dần (mỗi tenant tối đa 1 lần/20 giờ), dọn nhật ký nền tảng quá hạn. Tắt cả hai: AUDIT_JOBS=off.
+const AUDIT_JOBS_ON = process.env.AUDIT_JOBS?.trim().toLowerCase() !== 'off';
+const AUDIT_ALERT_INTERVAL_MS = Number(process.env.AUDIT_ALERT_INTERVAL_MS ?? 5 * 60_000);
+const AUDIT_MAINTENANCE_INTERVAL_MS = Number(process.env.AUDIT_MAINTENANCE_INTERVAL_MS ?? 6 * 60 * 60_000);
+const auditVerifiedAt = new Map<string, number>();
+let auditArchiveStorage: S3ObjectStorage | null = null;
+let auditAlertRunning = false;
+let auditMaintenanceRunning = false;
+
+async function runAuditAlertTick(): Promise<void> {
+  for (const database of await activeTenantDatabases()) {
+    await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        if (!(await auditReady(pool))) return 0;
+        const raised = await detectAuditAnomalies(pool, database.tenantId, await loadAuditSettings(platformPool, database.tenantId));
+        if (raised) console.info(`[nhat-ky] Tenant ${database.tenantId}: phát ${raised} cảnh báo bảo mật.`);
+        return raised;
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => console.warn(`[nhat-ky] Tenant ${database.tenantId}: nhịp cảnh báo lỗi.`, error instanceof Error ? error.message : error));
+  }
+}
+
+async function runAuditMaintenanceTick(): Promise<void> {
+  if (!auditArchiveStorage) {
+    try {
+      auditArchiveStorage = new S3ObjectStorage(tenantStorageOptions());
+    } catch (error) {
+      console.warn('[nhat-ky] Không dựng được kho tệp lưu trữ; tạm chỉ dọn quá hạn.', error instanceof Error ? error.message : error);
+    }
+  }
+  for (const database of await activeTenantDatabases()) {
+    await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        if (!(await auditReady(pool))) return;
+        const created = await ensureAuditPartitionsAhead(pool);
+        if (created) console.info(`[nhat-ky] Tenant ${database.tenantId}: tạo ${created} phân vùng tháng.`);
+        const settings = await loadAuditSettings(platformPool, database.tenantId);
+        const done = await archiveAndPurgeAudit(pool, database.tenantId, settings, auditArchiveStorage);
+        if (done.archived.length || done.purged.length || done.archivesDeleted.length) {
+          console.info(`[nhat-ky] Tenant ${database.tenantId}: lưu trữ ${done.archived.join(', ') || '-'}; xoá quá hạn ${done.purged.join(', ') || '-'}; xoá bản lưu trữ ${done.archivesDeleted.join(', ') || '-'}.`);
+        }
+        const last = auditVerifiedAt.get(database.tenantId) ?? 0;
+        if (Date.now() - last > 20 * 60 * 60_000) {
+          const check = await verifyAuditDaily(pool, database.tenantId);
+          auditVerifiedAt.set(database.tenantId, Date.now());
+          if (!check.ok) console.error(`[nhat-ky] Tenant ${database.tenantId}: KIỂM CHUỖI PHÁT HIỆN SAI LỆCH — đã báo quản trị doanh nghiệp.`);
+        }
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => console.warn(`[nhat-ky] Tenant ${database.tenantId}: nhịp bảo trì lỗi.`, error instanceof Error ? error.message : error));
+  }
+  try {
+    const defaults = await loadAuditSettings(platformPool, '00000000-0000-0000-0000-000000000000');
+    const removed = await purgePlatformAuditLogs(platformPool, defaults.retentionMonths);
+    if (removed) console.info(`[nhat-ky] Đã xoá ${removed} dòng nhật ký nền tảng quá ${defaults.retentionMonths} tháng.`);
+  } catch (error) {
+    console.warn('[nhat-ky] Dọn nhật ký nền tảng lỗi.', error instanceof Error ? error.message : error);
+  }
+}
+
+function auditTimer(intervalMs: number, run: () => Promise<void>, flag: { get: () => boolean; set: (value: boolean) => void }, name: string) {
+  return AUDIT_JOBS_ON && intervalMs > 0
+    ? setInterval(() => {
+        if (flag.get()) return;
+        flag.set(true);
+        void run()
+          .catch((error: unknown) => console.warn(`[nhat-ky] Nhịp ${name} lỗi.`, error instanceof Error ? error.message : error))
+          .finally(() => flag.set(false));
+      }, intervalMs)
+    : undefined;
+}
+const auditAlertTimer = auditTimer(AUDIT_ALERT_INTERVAL_MS, runAuditAlertTick, { get: () => auditAlertRunning, set: (v) => { auditAlertRunning = v; } }, 'cảnh báo');
+const auditMaintenanceTimer = auditTimer(AUDIT_MAINTENANCE_INTERVAL_MS, runAuditMaintenanceTick, { get: () => auditMaintenanceRunning, set: (v) => { auditMaintenanceRunning = v; } }, 'bảo trì');
+const auditMaintenanceKickoff = AUDIT_JOBS_ON
+  ? setTimeout(() => {
+      if (auditMaintenanceRunning) return;
+      auditMaintenanceRunning = true;
+      void runAuditMaintenanceTick()
+        .catch((error: unknown) => console.warn('[nhat-ky] Nhịp bảo trì đầu lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          auditMaintenanceRunning = false;
+        });
+    }, 2 * 60_000)
+  : undefined;
+
 let relayDatabases: readonly TenantDatabaseReference[] = [];
 
 async function tick() {
@@ -1662,6 +1767,9 @@ async function shutdown() {
   if (appReleaseTimer) clearInterval(appReleaseTimer);
   if (messageEncryptionTimer) clearInterval(messageEncryptionTimer);
   if (outboxRetentionTimer) clearInterval(outboxRetentionTimer);
+  if (auditAlertTimer) clearInterval(auditAlertTimer);
+  if (auditMaintenanceTimer) clearInterval(auditMaintenanceTimer);
+  if (auditMaintenanceKickoff) clearTimeout(auditMaintenanceKickoff);
   deletion.close();
   await Promise.all([
     provisioning.close(),

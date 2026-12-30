@@ -17,6 +17,7 @@ import {
   REALTIME_REDIS_CLIENT,
   REALTIME_TENANT_POOLS,
 } from './app/realtime-tokens';
+import { applyTrustProxy, auditTrail } from '@enterprise-platform/platform-module-access';
 
 try {
   process.loadEnvFile?.('.env');
@@ -28,6 +29,9 @@ let shutdown: (() => Promise<void>) | undefined;
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  // IP thật của người dùng sau proxy + nhật ký hoạt động (docs/nhat-ky-hoat-dong.md).
+  applyTrustProxy(app);
+  app.use(auditTrail({ service: 'realtime-api', moduleKey: 'realtime' }));
   const redis = app.get<RedisClientType>(REALTIME_REDIS_CLIENT);
   const platform = app.get<Pool>(REALTIME_PLATFORM_POOL);
   const tenantPools = app.get<PostgresPoolRegistry>(REALTIME_TENANT_POOLS);

@@ -252,6 +252,9 @@ importers:
       '@enterprise-platform/platform-mail':
         specifier: workspace:*
         version: link:../../packages/platform/mail
+      '@enterprise-platform/platform-module-access':
+        specifier: workspace:*
+        version: link:../../packages/platform/module-access
       '@enterprise-platform/platform-profile':
         specifier: workspace:*
         version: link:../../packages/platform/profile
@@ -3087,6 +3090,9 @@ importers:
       '@enterprise-platform/adapter-mail':
         specifier: workspace:*
         version: link:../../adapters/mail
+      '@enterprise-platform/adapter-storage':
+        specifier: workspace:*
+        version: link:../../adapters/storage
       '@enterprise-platform/contracts-connect':
         specifier: workspace:*
         version: link:../../contracts/connect

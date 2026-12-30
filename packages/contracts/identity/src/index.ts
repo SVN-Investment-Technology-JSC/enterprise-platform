@@ -16,3 +16,4 @@ export * from './lib/platform-amis.js';
 export * from './lib/recovery-email.js';
 export * from './lib/assistant-identity.js';
 export * from './lib/platform-announcement.js';
+export * from './lib/audit.js';

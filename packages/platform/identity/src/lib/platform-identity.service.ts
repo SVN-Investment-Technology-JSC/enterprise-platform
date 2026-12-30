@@ -186,6 +186,40 @@ export class PlatformIdentityService implements OnModuleDestroy {
     };
   }
 
+  /**
+   * Ai đang được thử đăng nhập (cho nhật ký đăng nhập thất bại): doanh nghiệp theo tên miền email, người dùng theo email ở DB tenant
+   * (mọi trạng thái). Không kiểm mật khẩu; lỗi tra cứu trả null (nhật ký không được làm hỏng luồng đăng nhập).
+   */
+  async loginSubject(email: string): Promise<{ tenantId: string | null; userId: string | null; displayName: string | null; active: boolean }> {
+    const slug = tenantSlugFromEmail(email?.trim() ?? '');
+    if (!slug) return { tenantId: null, userId: null, displayName: null, active: false };
+    try {
+      const tenant = await this.pool.query<{ tenant_id: string; secret_ref: string; database_name: string }>(
+        `SELECT t.id AS tenant_id, db.secret_ref, db.database_name
+           FROM tenancy_schema.tenants t
+           JOIN tenancy_schema.tenant_db_configs db ON db.tenant_id = t.id AND db.status = 'active'
+          WHERE t.slug = $1 AND t.status = 'active'`,
+        [slug],
+      );
+      const target = tenant.rows[0];
+      if (!target) return { tenantId: null, userId: null, displayName: null, active: false };
+      const connectionString = this.tenantConnectionString(target.secret_ref, target.database_name);
+      const tenantPool = createPostgresPool(connectionString, { max: 1, application_name: 'enterprise-platform:login-audit' });
+      try {
+        const user = await tenantPool.query<{ id: string; full_name: string; active: boolean }>(
+          `SELECT id, full_name, (status = 'active' AND is_active = true) AS active FROM core_schema.users WHERE lower(email) = lower($1) LIMIT 1`,
+          [email.trim()],
+        );
+        const row = user.rows[0];
+        return { tenantId: target.tenant_id, userId: row?.id ?? null, displayName: row?.full_name ?? null, active: row?.active === true };
+      } finally {
+        await tenantPool.end();
+      }
+    } catch {
+      return { tenantId: null, userId: null, displayName: null, active: false };
+    }
+  }
+
   private async loginTenantCore(
     input: Pick<LoginRequest, 'password'>,
     email: string,
@@ -2586,7 +2620,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
   async resetTenantPassword(input: {
     token?: string;
     password?: string;
-  }): Promise<void> {
+  }): Promise<{ tenantId: string; userId: string }> {
     const genericError =
       'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.';
     const token = input?.token?.trim();
@@ -2598,6 +2632,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
     ) {
       throw new BadRequestException(genericError);
     }
+    let done: { tenantId: string; userId: string } | null = null;
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -2654,6 +2689,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
         ],
       );
       await client.query('COMMIT');
+      done = { tenantId: reset.tenant_id, userId: reset.core_user_id };
     } catch (error) {
       await client.query('ROLLBACK');
       if (error instanceof BadRequestException) throw error;
@@ -2661,6 +2697,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
     } finally {
       client.release();
     }
+    if (!done) throw new BadRequestException(genericError);
+    return done;
   }
 
   /**

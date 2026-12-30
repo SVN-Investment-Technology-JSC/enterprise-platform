@@ -28,6 +28,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/platform/module-access/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/shared/ui/tsconfig.lib.json"
     },
     {
