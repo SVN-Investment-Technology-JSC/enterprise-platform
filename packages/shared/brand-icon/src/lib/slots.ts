@@ -181,6 +181,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.audit',
+    group: 'nav',
+    label: 'Nhật ký hoạt động',
+    description: 'Mục điều hướng nhật ký hoạt động (chỉ quản trị doanh nghiệp) và "Lịch sử hoạt động" của tài khoản.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.account',
     group: 'nav',
     label: 'Tài khoản của tôi',

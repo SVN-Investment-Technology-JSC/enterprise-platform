@@ -1,6 +1,6 @@
 'use client';
 
-import { expandTenantActions, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
+import { expandTenantActions, isTenantAdmin, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import {
   coreAppGlyph,
   isCoreApp,
@@ -25,6 +25,7 @@ import {
   UserRound,
   Users,
   type LucideIcon,
+  ScrollText,
 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -38,6 +39,7 @@ type TenantView =
   | 'organization'
   | 'users'
   | 'authorization'
+  | 'audit'
   | 'appearance'
   | 'account';
 
@@ -56,6 +58,7 @@ const PAGES: readonly TenantPage[] = [
   { id: 'organization', label: 'Sơ đồ tổ chức', href: '/organization', group: 'Tổ chức & Bộ máy', icon: GitBranch },
   { id: 'users', label: 'Tài khoản người dùng', href: '/users', group: 'Quản trị danh tính & Truy cập', icon: Users },
   { id: 'authorization', label: 'Vai trò & phân quyền', href: '/authorization', group: 'Quản trị danh tính & Truy cập', icon: ShieldCheck },
+  { id: 'audit', label: 'Nhật ký hoạt động', href: '/audit', group: 'Quản trị danh tính & Truy cập', icon: ScrollText },
   { id: 'account', label: 'Tài khoản của tôi', href: '/account', group: 'Cá nhân', icon: UserRound },
   { id: 'appearance', label: 'Giao diện', href: '/appearance', group: 'Cá nhân', icon: Palette },
 ];
@@ -129,13 +132,15 @@ export function TenantShell({
         // Không còn dùng: bỏ khỏi thanh bên (trang vẫn tồn tại để các liên kết cũ không hỏng).
         if (page.id === 'applications' || page.id === 'plan') return false;
         if (page.id === 'authorization') return canManage;
+        // Chỉ quản trị doanh nghiệp (vai trò hệ thống), không mở bằng quyền tuỳ chỉnh (docs/nhat-ky-hoat-dong.md).
+        if (page.id === 'audit') return principal?.kind === 'tenant-user' && isTenantAdmin(principal.roles);
         if (page.id === 'users') return canManage || permissions.includes('core.users.read');
         if (page.id === 'organization') {
           return canManage || permissions.includes('core.organization.read');
         }
         return true;
       }),
-    [canManage, permissions],
+    [canManage, permissions, principal],
   );
 
   const view: TenantView =
