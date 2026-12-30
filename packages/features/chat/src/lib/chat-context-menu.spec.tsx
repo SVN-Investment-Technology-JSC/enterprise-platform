@@ -31,11 +31,6 @@ const view: ChatMessageView = {
   updatedAt: new Date().toISOString(),
 };
 
-const menuLabels = () =>
-  within(screen.getByRole('menu', { name: 'Menu thao tác' }))
-    .getAllByRole('menuitem')
-    .map((item) => item.textContent);
-
 afterEach(() => act(() => closeContextMenu()));
 
 describe('chat dùng menu chuột phải chung của ERP', () => {
