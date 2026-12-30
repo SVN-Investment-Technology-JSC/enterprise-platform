@@ -323,7 +323,7 @@ describe('trong và dưới bong bóng (chuẩn mục 3)', () => {
     expect(document.body.textContent).not.toMatch(/✔/);
   });
 
-  it('dòng trạng thái: Đang gửi / Gửi lỗi · Gửi lại / Đã gửi / Đã nhận / Đã xem + ảnh, "+N"', () => {
+  it('dòng trạng thái: Đang gửi / Gửi lỗi · Gửi lại / ✓ Đã gửi / ✓ Đã nhận / ✓ Đã xem + ảnh, "+N"', () => {
     const retry = jest.fn();
     const view = render(<StatusLine status={{ kind: 'failed' }} nameOf={(id) => id} onRetry={retry} />);
     expect(view.container.textContent?.trim()).toBe('Gửi lỗi · Gửi lại');
@@ -331,12 +331,16 @@ describe('trong và dưới bong bóng (chuẩn mục 3)', () => {
     expect(retry).toHaveBeenCalled();
     view.rerender(<StatusLine status={{ kind: 'sending' }} nameOf={(id) => id} />);
     expect(view.container.textContent?.trim()).toBe('Đang gửi');
+    // Chỉ MỘT dấu ✓ (một biểu tượng svg) trước Đã gửi / Đã nhận / Đã xem, không ✓✓.
     view.rerender(<StatusLine status={{ kind: 'sent' }} nameOf={(id) => id} />);
-    expect(view.container.textContent).toBe('Đã gửi');
+    expect(view.container.textContent?.trim()).toBe('Đã gửi');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
     view.rerender(<StatusLine status={{ kind: 'delivered' }} nameOf={(id) => id} />);
-    expect(view.container.textContent).toBe('Đã nhận');
+    expect(view.container.textContent?.trim()).toBe('Đã nhận');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
     view.rerender(<StatusLine status={{ kind: 'seen', readers: ['a', 'b', 'c', 'd', 'e', 'f'] }} nameOf={(id) => id.toUpperCase()} renderReader={(id) => <i data-reader={id} />} />);
-    expect(view.container.textContent).toBe('Đã xem+2');
+    expect(view.container.textContent?.trim()).toBe('Đã xem+2');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
     expect(view.container.querySelectorAll('[data-reader]')).toHaveLength(4);
     expect(view.container.querySelector('[title]')?.getAttribute('title')).toBe('Đã xem: A, B, C, D, E, F');
   });

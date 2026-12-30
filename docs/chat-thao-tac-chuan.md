@@ -42,8 +42,8 @@ Hộp xác nhận: "Thu hồi tin nhắn?" — "Mọi người trong cuộc trò
 
 ## 3. Trong và dưới bong bóng
 
-- Trạng thái tin của mình (như Zalo): chỉ dưới **tin cuối của mình**: "Đang gửi" / "Gửi lỗi · Gửi lại" / "Đã gửi" / "Đã nhận" / "Đã xem" + tối đa 4 ảnh đại diện,
-  "+N". Không có dấu ✔ trong từng bong bóng.
+- Trạng thái tin của mình (như Zalo): chỉ dưới **tin cuối của mình**: "Đang gửi" / "Gửi lỗi · Gửi lại" / "✓ Đã gửi" / "✓ Đã nhận" / "✓ Đã xem" + tối đa 4 ảnh đại diện,
+  "+N". Chỉ MỘT dấu ✓ (không ✓✓), không có dấu ✓ trong từng bong bóng.
 - Giờ gửi: trong bong bóng, góc dưới (HH:mm), mọi tin.
 - Thu hồi: tin của mình "Bạn đã thu hồi một tin nhắn", của người khác "Tin nhắn đã được thu hồi". Gỡ bởi quản trị: "Tin nhắn đã bị gỡ". Tự xoá: "Tin nhắn đã tự xoá".
 - Đã sửa: "(đã sửa)". Cảm xúc: chip dưới bong bóng, bấm giữ / rê xem ai thả.

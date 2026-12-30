@@ -10,7 +10,7 @@ import {
   type ChatReplyAttachment,
   type ChatReplyPreview,
 } from '@enterprise-platform/contracts-chat';
-import { AlertCircle, Clock, CornerUpLeft, Forward, Heart, MoreHorizontal, Pin, SmilePlus } from 'lucide-react';
+import { AlertCircle, Check, Clock, CornerUpLeft, Forward, Heart, MoreHorizontal, Pin, SmilePlus } from 'lucide-react';
 import { Fragment, memo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, ReplyThumb, type SetGroupAvatar } from './attachments';
 import styles2 from './emoji-sticker.module.scss';
@@ -151,8 +151,8 @@ function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; n
 }
 
 /**
- * Dòng trạng thái dưới tin CUỐI của mình (như Zalo): "Đang gửi" · "Gửi lỗi · Gửi lại" · "Đã gửi" · "Đã nhận" · "Đã xem" + tối đa 4 ảnh người xem, "+N".
- * Không có dấu ✔ trong từng bong bóng.
+ * Dòng trạng thái dưới tin CUỐI của mình (như Zalo): "Đang gửi" · "Gửi lỗi · Gửi lại" · "✓ Đã gửi" · "✓ Đã nhận" · "✓ Đã xem" + tối đa 4 ảnh
+ * người xem, "+N". Chỉ MỘT dấu ✓ (không ✓✓), không có dấu ✓ trong từng bong bóng.
  */
 export function StatusLine({ status, nameOf, onRetry, renderReader }: { status: DeliveryStatus; nameOf: NameOf; onRetry?: () => void; renderReader?: (userId: string) => ReactNode }) {
   if (status.kind === 'sending')
@@ -178,19 +178,19 @@ export function StatusLine({ status, nameOf, onRetry, renderReader }: { status: 
   if (status.kind === 'sent')
     return (
       <span className={styles.status} data-status="sent">
-        Đã gửi
+        <Check aria-hidden="true" /> Đã gửi
       </span>
     );
   if (status.kind === 'delivered')
     return (
       <span className={styles.status} data-status="delivered">
-        Đã nhận
+        <Check aria-hidden="true" /> Đã nhận
       </span>
     );
   const names = status.readers.map(nameOf);
   return (
     <span className={styles.status} data-status="seen" title={`Đã xem: ${names.join(', ')}`}>
-      Đã xem
+      <Check aria-hidden="true" /> Đã xem
       <span className={styles.readers}>
         {status.readers.slice(0, 4).map((userId) =>
           renderReader ? <Fragment key={userId}>{renderReader(userId)}</Fragment> : <UserAvatar key={userId} userId={userId} size={16} />,
