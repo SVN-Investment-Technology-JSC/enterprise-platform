@@ -347,6 +347,51 @@ describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn kh�
     );
   }
 
+  it('tab Khách hàng: ô tìm y như tab Nội bộ (Tất cả · Liên hệ · Tin nhắn · File); tin/tệp từ nguồn khách, tên theo dòng; bấm thì xin cuộn tới tin rồi mở cuộc', async () => {
+    const search = {
+      messages: jest.fn().mockResolvedValue({
+        rows: [{ key: 'm1', conversationId: 'k1', messageId: 'm1', title: 'Mai (tên máy chủ)', senderId: 'cus-1', senderName: 'Chị Mai', body: 'Gửi em THÔNG BÁO giá', createdAt: '2026-12-05T01:00:00Z' }],
+        hasMore: false,
+        next: null,
+      }),
+      files: jest.fn().mockResolvedValue({
+        rows: [{ key: 'f1', conversationId: 'k2', messageId: 'm2', title: 'Tuấn', senderId: ME, fileName: 'Thong_Bao_Gia.pdf', sizeBytes: 2048, createdAt: '2026-12-05T01:00:00Z' }],
+        hasMore: false,
+      }),
+      focus: jest.fn(),
+    };
+    const onOpen = jest.fn();
+    render(
+      <ConversationList
+        people={people}
+        nameOf={nameOf}
+        onCreateGroup={jest.fn()}
+        external={{ ...external(onOpen), search }}
+        segments={{ active: 'customers', onChange: jest.fn(), unread: { internal: 0, customers: 0 } }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Tìm khách hàng'), { target: { value: 'thong bao' } });
+    const tabs = within(screen.getByRole('tablist', { name: 'Kết quả tìm kiếm' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tất cả', 'Liên hệ', 'Tin nhắn', 'File']);
+    await waitFor(() => expect(search.messages).toHaveBeenCalledWith('thong bao', null));
+    expect(chatApi.searchAllMessages).not.toHaveBeenCalled();
+    const mark = await screen.findByText('THÔNG BÁO');
+    expect(mark.closest('button')?.textContent).toContain('Chị Mai: Gửi em');
+    // Tên hội thoại theo dòng của danh sách (tên gợi nhớ), không theo tên máy chủ trả.
+    expect(mark.closest('button')?.textContent).not.toContain('tên máy chủ');
+    await waitFor(() => expect(screen.getByText(/2 KB · Bạn · Anh Tuấn/)).toBeTruthy());
+    fireEvent.click(mark.closest('button') as HTMLElement);
+    expect(search.focus).toHaveBeenCalledWith('k1', 'm1');
+    expect(onOpen).toHaveBeenCalledWith('k1');
+  });
+
+  it('tab Khách hàng không có nguồn tìm: chỉ lọc theo tên như cũ', () => {
+    render(<Harness initial="customers" />);
+    fireEvent.change(screen.getByLabelText('Tìm khách hàng'), { target: { value: 'mai' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+    expect(screen.getByText('Chị Mai')).toBeTruthy();
+  });
+
   it('không có nguồn khách thì không có thanh tab con', () => {
     renderList();
     expect(screen.queryByRole('tablist', { name: 'Nhóm hội thoại' })).toBeNull();

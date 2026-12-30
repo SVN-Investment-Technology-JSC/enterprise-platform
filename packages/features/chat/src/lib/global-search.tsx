@@ -26,18 +26,98 @@ export const CHAT_SEARCH_TABS: ReadonlyArray<{ readonly id: ChatSearchTab; reado
   { id: 'files', label: 'File' },
 ];
 
+/** Chữ của ô tìm (mặc định tiếng Việt; cổng khách truyền bản theo ngôn ngữ khách chọn). */
+export interface ChatSearchLabels {
+  readonly tabs: Readonly<Record<ChatSearchTab, string>>;
+  readonly tabsLabel: string;
+  readonly messages: string;
+  readonly files: string;
+  readonly loading: string;
+  readonly retry: string;
+  readonly failed: string;
+  readonly noMessages: string;
+  readonly noFiles: string;
+  readonly seeAllMessages: string;
+  readonly seeAllFiles: string;
+  readonly more: string;
+  readonly loadingMore: string;
+  readonly you: string;
+  readonly conversation: string;
+}
+
+export const CHAT_SEARCH_LABELS_VI: ChatSearchLabels = {
+  tabs: { all: 'Tất cả', contacts: 'Liên hệ', messages: 'Tin nhắn', files: 'File' },
+  tabsLabel: 'Kết quả tìm kiếm',
+  messages: 'Tin nhắn',
+  files: 'File',
+  loading: 'Đang tìm…',
+  retry: 'Thử lại',
+  failed: 'Không tìm được, thử lại sau.',
+  noMessages: 'Không tìm thấy tin nhắn phù hợp.',
+  noFiles: 'Không tìm thấy file phù hợp.',
+  seeAllMessages: 'Xem tất cả tin nhắn',
+  seeAllFiles: 'Xem tất cả file',
+  more: 'Xem thêm',
+  loadingMore: 'Đang tải…',
+  you: 'Bạn',
+  conversation: 'Cuộc trò chuyện',
+};
+
+/** Một tin tìm được, đã dựng sẵn để vẽ (chat nội bộ hoặc nguồn ngoài như chat khách). `senderName` vắng thì lấy tên theo `senderId` từ danh bạ. */
+export interface ChatSearchMessageRow {
+  readonly key: string;
+  readonly conversationId: string;
+  readonly messageId: string;
+  readonly title: string;
+  readonly senderId: string;
+  readonly senderName?: string;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly avatar?: ReactNode;
+}
+
+/** Một tệp tìm được (tab File). */
+export interface ChatSearchFileRow {
+  readonly key: string;
+  readonly conversationId: string;
+  readonly messageId: string;
+  readonly title: string;
+  readonly senderId: string;
+  readonly senderName?: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+/**
+ * Nơi lấy kết quả Tin nhắn / File của ô tìm. Chat nội bộ dùng API chat; nguồn ngoài (ERP Connect: chat khách) đưa hàm của nó để tab Khách hàng tìm y như tab
+ * Nội bộ. `messages`: trang 20 tin, `before` = `next` của trang trước; `files`: một trang (như chat nội bộ).
+ */
+export interface ChatSearchProvider {
+  readonly messages: (query: string, before: string | null) => Promise<{ readonly rows: readonly ChatSearchMessageRow[]; readonly hasMore: boolean; readonly next: string | null }>;
+  readonly files: (query: string) => Promise<{ readonly rows: readonly ChatSearchFileRow[]; readonly hasMore: boolean }>;
+}
+
 /** Câu tìm đủ dài để tìm tin/tệp trên máy chủ (như máy chủ: tính sau khi trim, theo ký tự). */
 export function isGlobalSearchQuery(query: string): boolean {
   return Array.from(query.trim()).length >= CHAT_GLOBAL_SEARCH_MIN_LENGTH;
 }
 
 /** Thanh tab Tất cả · Liên hệ · Tin nhắn · File, ngay dưới ô tìm. */
-export function ChatSearchTabs({ value, onChange }: { readonly value: ChatSearchTab; readonly onChange: (tab: ChatSearchTab) => void }) {
+export function ChatSearchTabs({
+  value,
+  onChange,
+  labels = CHAT_SEARCH_LABELS_VI,
+}: {
+  readonly value: ChatSearchTab;
+  readonly onChange: (tab: ChatSearchTab) => void;
+  readonly labels?: ChatSearchLabels;
+}) {
   return (
-    <div className={styles.tabs} role="tablist" aria-label="Kết quả tìm kiếm">
+    <div className={styles.tabs} role="tablist" aria-label={labels.tabsLabel}>
       {CHAT_SEARCH_TABS.map((tab) => (
         <button key={tab.id} type="button" role="tab" aria-selected={value === tab.id} className={styles.tab} onClick={() => onChange(tab.id)}>
-          {tab.label}
+          {labels.tabs[tab.id]}
         </button>
       ))}
     </div>
@@ -83,7 +163,7 @@ function fileIcon(name: string) {
   return File;
 }
 
-interface SearchSource {
+export interface ChatSearchSource {
   readonly conversations: readonly ChatConversationView[];
   readonly titleOf: (conversation: ChatConversationView) => string;
   readonly nameOf: NameOf;
@@ -91,15 +171,62 @@ interface SearchSource {
 }
 
 /** Tên hiện của một cuộc (cuộc không có trong danh sách, vd đã ẩn: "Cuộc trò chuyện"). */
-function conversationTitle(source: SearchSource, conversationId: string): { readonly title: string; readonly conversation?: ChatConversationView } {
+function conversationTitle(source: ChatSearchSource, conversationId: string): { readonly title: string; readonly conversation?: ChatConversationView } {
   const conversation = source.conversations.find((item) => item.id === conversationId);
   return conversation ? { title: source.titleOf(conversation), conversation } : { title: 'Cuộc trò chuyện' };
+}
+
+/** Tìm của chat nội bộ (API chat): tin và tệp trên mọi cuộc mình tham gia. */
+function internalProvider(source: ChatSearchSource): ChatSearchProvider {
+  return {
+    messages: async (q, before) => {
+      const page = await chatApi.searchAllMessages(q, { before, limit: 20 });
+      return {
+        rows: page.hits.map((hit: ChatGlobalMessageHit) => {
+          const { title, conversation } = conversationTitle(source, hit.conversationId);
+          return {
+            key: hit.message.id,
+            conversationId: hit.conversationId,
+            messageId: hit.message.id,
+            title,
+            senderId: hit.message.senderId,
+            body: hit.message.body,
+            createdAt: hit.message.createdAt,
+            avatar: conversation ? <ConversationAvatar conversation={conversation} size={34} /> : undefined,
+          };
+        }),
+        hasMore: page.hasMore,
+        next: page.nextBefore,
+      };
+    },
+    files: async (q) => {
+      const page = await chatApi.searchAllFiles(q, { limit: 30 });
+      return {
+        rows: page.hits.map((hit: ChatGlobalFileHit) => ({
+          key: hit.attachment.id,
+          conversationId: hit.conversationId,
+          messageId: hit.messageId,
+          title: conversationTitle(source, hit.conversationId).title,
+          senderId: hit.senderId,
+          fileName: hit.attachment.fileName,
+          sizeBytes: hit.attachment.sizeBytes,
+          createdAt: hit.createdAt,
+        })),
+        hasMore: page.hasMore,
+      };
+    },
+  };
 }
 
 type Loaded<T> = { readonly state: 'loading' } | { readonly state: 'error'; readonly message: string } | { readonly state: 'done'; readonly hits: readonly T[]; readonly hasMore: boolean; readonly next: string | null };
 
 /** Gọi tìm trên máy chủ sau khi ngừng gõ ~300ms; bỏ kết quả của câu tìm cũ (gõ tiếp, đổi tab). */
-function useServerSearch<T>(query: string, fetch: (q: string, before: string | null) => Promise<{ hits: readonly T[]; hasMore: boolean; next: string | null }>, enabled: boolean) {
+function useServerSearch<T>(
+  query: string,
+  fetch: (q: string, before: string | null) => Promise<{ hits: readonly T[]; hasMore: boolean; next: string | null }>,
+  enabled: boolean,
+  failed = 'Không tìm được, thử lại sau.',
+) {
   const [result, setResult] = useState<Loaded<T>>({ state: 'loading' });
   const [busyMore, setBusyMore] = useState(false);
   const run = useRef(0);
@@ -113,7 +240,7 @@ function useServerSearch<T>(query: string, fetch: (q: string, before: string | n
     const timer = setTimeout(() => {
       fetchRef.current(q, null).then(
         (page) => id === run.current && setResult({ state: 'done', hits: page.hits, hasMore: page.hasMore, next: page.next }),
-        (cause: unknown) => id === run.current && setResult({ state: 'error', message: cause instanceof Error && cause.message ? cause.message : 'Không tìm được, thử lại sau.' }),
+        (cause: unknown) => id === run.current && setResult({ state: 'error', message: cause instanceof Error && cause.message ? cause.message : failed }),
       );
     }, 300);
     return () => clearTimeout(timer);
@@ -138,7 +265,7 @@ function useServerSearch<T>(query: string, fetch: (q: string, before: string | n
     const id = run.current;
     fetchRef.current(q, null).then(
       (page) => id === run.current && setResult({ state: 'done', hits: page.hits, hasMore: page.hasMore, next: page.next }),
-      (cause: unknown) => id === run.current && setResult({ state: 'error', message: cause instanceof Error && cause.message ? cause.message : 'Không tìm được, thử lại sau.' }),
+      (cause: unknown) => id === run.current && setResult({ state: 'error', message: cause instanceof Error && cause.message ? cause.message : failed }),
     );
   };
   return { result, more, busyMore, retry };
@@ -148,7 +275,7 @@ const PREVIEW_ROWS = 3;
 
 /**
  * Kết quả "Tin nhắn" hoặc "File" của ô tìm danh sách chat (như Zalo). `preview` (tab Tất cả): tiêu đề phần có số ("Tin nhắn (20+)"), tối đa 3 dòng và nút
- * "Xem tất cả" chuyển sang tab riêng. Bấm một dòng: mở đúng cuộc và cuộn tới tin.
+ * "Xem tất cả" chuyển sang tab riêng. Bấm một dòng: mở đúng cuộc và cuộn tới tin. `provider` vắng = chat nội bộ (`source`); có = nguồn ngoài (chat khách).
  */
 export function ChatGlobalSearchResults({
   kind,
@@ -157,35 +284,44 @@ export function ChatGlobalSearchResults({
   onMore,
   onOpen,
   source,
+  provider,
+  labels = CHAT_SEARCH_LABELS_VI,
 }: {
   readonly kind: 'messages' | 'files';
   readonly query: string;
   readonly preview?: boolean;
   readonly onMore?: () => void;
   readonly onOpen: (conversationId: string, messageId: string) => void;
-  readonly source: SearchSource;
+  readonly source: ChatSearchSource;
+  readonly provider?: ChatSearchProvider;
+  readonly labels?: ChatSearchLabels;
 }) {
-  const messages = useServerSearch<ChatGlobalMessageHit>(
+  const from = provider ?? internalProvider(source);
+  const messages = useServerSearch<ChatSearchMessageRow>(
     query,
     async (q, before) => {
-      const page = await chatApi.searchAllMessages(q, { before, limit: 20 });
-      return { hits: page.hits, hasMore: page.hasMore, next: page.nextBefore };
+      const page = await from.messages(q, before);
+      return { hits: page.rows, hasMore: page.hasMore, next: page.next };
     },
     kind === 'messages',
+    labels.failed,
   );
-  const files = useServerSearch<ChatGlobalFileHit>(
+  const files = useServerSearch<ChatSearchFileRow>(
     query,
     async (q) => {
-      const page = await chatApi.searchAllFiles(q, { limit: 30 });
-      return { hits: page.hits, hasMore: page.hasMore, next: null };
+      const page = await from.files(q);
+      return { hits: page.rows, hasMore: page.hasMore, next: null };
     },
     kind === 'files',
+    labels.failed,
   );
   const search = kind === 'messages' ? messages : files;
   const { result } = search;
-  const label = kind === 'messages' ? 'Tin nhắn' : 'File';
+  const label = kind === 'messages' ? labels.messages : labels.files;
   const count = result.state === 'done' ? `${result.hits.length}${result.hasMore ? '+' : ''}` : null;
   const shown = result.state === 'done' ? (preview ? result.hits.slice(0, PREVIEW_ROWS) : result.hits) : [];
+  const senderOf = (row: { readonly senderId: string; readonly senderName?: string }) =>
+    row.senderId && row.senderId.toLowerCase() === source.me.toLowerCase() ? labels.you : (row.senderName ?? source.nameOf(row.senderId));
   if (preview && result.state === 'done' && result.hits.length === 0) return null;
   return (
     <section className={styles.section} aria-label={label}>
@@ -196,56 +332,49 @@ export function ChatGlobalSearchResults({
           {count ? ` (${count})` : ''}
         </div>
       ) : null}
-      {result.state === 'loading' ? <p className={styles.muted}>Đang tìm…</p> : null}
+      {result.state === 'loading' ? <p className={styles.muted}>{labels.loading}</p> : null}
       {result.state === 'error' ? (
         <p className={styles.muted} role="alert">
           {result.message}{' '}
           <button type="button" className={styles.link} onClick={search.retry}>
-            Thử lại
+            {labels.retry}
           </button>
         </p>
       ) : null}
-      {result.state === 'done' && result.hits.length === 0 ? <p className={styles.muted}>Không tìm thấy {kind === 'messages' ? 'tin nhắn' : 'file'} phù hợp.</p> : null}
+      {result.state === 'done' && result.hits.length === 0 ? <p className={styles.muted}>{kind === 'messages' ? labels.noMessages : labels.noFiles}</p> : null}
       <div role="list">
         {kind === 'messages'
-          ? (shown as readonly ChatGlobalMessageHit[]).map((hit) => {
-              const { title, conversation } = conversationTitle(source, hit.conversationId);
-              const sender = hit.message.senderId.toLowerCase() === source.me.toLowerCase() ? 'Bạn' : source.nameOf(hit.message.senderId);
-              return (
-                <button key={hit.message.id} type="button" role="listitem" className={styles.row} onClick={() => onOpen(hit.conversationId, hit.message.id)}>
-                  {conversation ? (
-                    <ConversationAvatar conversation={conversation} size={34} />
-                  ) : (
-                    <span className={styles.fileIcon} aria-hidden="true">
-                      <MessageSquareText />
-                    </span>
-                  )}
-                  <span className={styles.rowText}>
-                    <span className={styles.rowTop}>
-                      <span className={styles.rowTitle}>{title}</span>
-                      <span className={styles.rowTime}>{shortTime(hit.message.createdAt)}</span>
-                    </span>
-                    <span className={styles.rowSub}>
-                      {sender}: {highlightMatch(hit.message.body, query)}
-                    </span>
+          ? (shown as readonly ChatSearchMessageRow[]).map((row) => (
+              <button key={row.key} type="button" role="listitem" className={styles.row} onClick={() => onOpen(row.conversationId, row.messageId)}>
+                {row.avatar ?? (
+                  <span className={styles.fileIcon} aria-hidden="true">
+                    <MessageSquareText />
                   </span>
-                </button>
-              );
-            })
-          : (shown as readonly ChatGlobalFileHit[]).map((hit) => {
-              const Icon = fileIcon(hit.attachment.fileName);
-              const sender = hit.senderId.toLowerCase() === source.me.toLowerCase() ? 'Bạn' : source.nameOf(hit.senderId);
+                )}
+                <span className={styles.rowText}>
+                  <span className={styles.rowTop}>
+                    <span className={styles.rowTitle}>{row.title || labels.conversation}</span>
+                    <span className={styles.rowTime}>{shortTime(row.createdAt)}</span>
+                  </span>
+                  <span className={styles.rowSub}>
+                    {senderOf(row)}: {highlightMatch(row.body, query)}
+                  </span>
+                </span>
+              </button>
+            ))
+          : (shown as readonly ChatSearchFileRow[]).map((row) => {
+              const Icon = fileIcon(row.fileName);
               return (
-                <button key={hit.attachment.id} type="button" role="listitem" className={styles.row} onClick={() => onOpen(hit.conversationId, hit.messageId)}>
+                <button key={row.key} type="button" role="listitem" className={styles.row} onClick={() => onOpen(row.conversationId, row.messageId)}>
                   <span className={styles.fileIcon} aria-hidden="true">
                     <Icon />
                   </span>
                   <span className={styles.rowText}>
                     <span className={styles.rowTop}>
-                      <span className={styles.rowTitle}>{highlightMatch(hit.attachment.fileName, query, 60)}</span>
+                      <span className={styles.rowTitle}>{highlightMatch(row.fileName, query, 60)}</span>
                     </span>
                     <span className={styles.rowSub}>
-                      {formatBytes(hit.attachment.sizeBytes)} · {sender} · {conversationTitle(source, hit.conversationId).title} · {shortTime(hit.createdAt)}
+                      {formatBytes(row.sizeBytes)} · {senderOf(row)} · {row.title || labels.conversation} · {shortTime(row.createdAt)}
                     </span>
                   </span>
                 </button>
@@ -254,12 +383,12 @@ export function ChatGlobalSearchResults({
       </div>
       {preview && result.state === 'done' && (result.hits.length > PREVIEW_ROWS || result.hasMore) && onMore ? (
         <button type="button" className={styles.more} onClick={onMore}>
-          Xem tất cả {kind === 'messages' ? 'tin nhắn' : 'file'}
+          {kind === 'messages' ? labels.seeAllMessages : labels.seeAllFiles}
         </button>
       ) : null}
       {!preview && result.state === 'done' && result.next ? (
         <button type="button" className={styles.more} disabled={search.busyMore} onClick={() => void search.more()}>
-          {search.busyMore ? 'Đang tải…' : 'Xem thêm'}
+          {search.busyMore ? labels.loadingMore : labels.more}
         </button>
       ) : null}
     </section>

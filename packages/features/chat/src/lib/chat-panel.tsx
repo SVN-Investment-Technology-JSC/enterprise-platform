@@ -387,6 +387,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
                     onChanged: reloadExternal,
                     viewer,
                     ...(listSource.renderAvatar ? { renderAvatar: listSource.renderAvatar } : {}),
+                    ...(listSource.search ? { search: listSource.search } : {}),
                   }
                 : undefined
             }

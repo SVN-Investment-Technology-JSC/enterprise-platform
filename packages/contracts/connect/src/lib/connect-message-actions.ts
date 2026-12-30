@@ -9,6 +9,7 @@
  *  - `POST messages/:id/hide` → 204 (Xoá với tôi: chỉ ẩn với chính người gọi)
  *  - `POST messages/:id/unread` → `ConnectMarkUnreadResponse` (Đánh dấu chưa đọc TỪ tin này, chỉ với chính người gọi)
  *  - `GET search?q=&before=&limit=` → `ConnectMessageSearchPage` (tìm tin trên mọi hội thoại của người gọi)
+ *  - `GET search/files?q=&limit=` → `ConnectFileSearchPage` (tìm tệp theo tên trên mọi hội thoại của người gọi, không phân biệt dấu, so theo từ)
  *  - `GET message-settings` → khách: `CustomerMessageSettingsView`; nhân viên: `StaffMessageSettingsView`
  *  - nhân viên: `PUT message-settings` (quản trị) `Partial<ConnectMessageSettings>` → `StaffMessageSettingsView`
  *  - nhân viên: `GET quick-replies?q=` → `ConnectQuickReplyList` · `POST quick-replies` `SaveQuickReplyBody` → `ConnectQuickReply` ·
@@ -17,7 +18,7 @@
  * Mọi thao tác ghi phát `connect.conversation.changed` (`change: 'conversation'`, chỉ tới chính người làm) để các thiết bị khác của người đó tải lại.
  */
 import type { ChatMemberView } from '@enterprise-platform/contracts-chat';
-import type { ConversationKind, ConnectMessageView } from './connect-contracts.js';
+import type { ConversationKind, ConnectMessageView, CustomerAttachment } from './connect-contracts.js';
 
 /** Quyền nhân viên mới của phần này (khai ở TENANT_PERMISSION_ACTIONS, nhóm "Khách hàng · ERP Connect", cấu hình trên web). */
 export const CONNECT_MESSAGE_PERMISSIONS = {
@@ -137,6 +138,27 @@ export interface ConnectMessageSearchPage {
   readonly hits: readonly ConnectMessageSearchHit[];
   readonly hasMore: boolean;
   readonly nextBefore: string | null;
+}
+
+/** Tìm tệp: số tệp mới nhất (trên mọi hội thoại của người gọi) được xét tên, như chat nội bộ (`CHAT_FILE_SEARCH_SCAN`). */
+export const CONNECT_FILE_SEARCH_SCAN = 3000;
+export const CONNECT_FILE_SEARCH_PAGE = 30;
+export const CONNECT_FILE_SEARCH_PAGE_MAX = 50;
+
+/** Một tệp khớp tên (ô tìm danh sách chat, tab "File"): bấm thì mở đúng hội thoại và cuộn tới tin chứa tệp. */
+export interface ConnectFileSearchHit {
+  readonly conversation: ConnectMessageConversationRef;
+  readonly messageId: string;
+  readonly senderId: string;
+  readonly senderType: 'staff' | 'customer' | 'system';
+  readonly senderName: string;
+  readonly createdAt: string;
+  readonly attachment: CustomerAttachment;
+}
+
+export interface ConnectFileSearchPage {
+  readonly hits: readonly ConnectFileSearchHit[];
+  readonly hasMore: boolean;
 }
 
 /* ---------------------------------- Mẫu trả lời nhanh (nhân viên) ---------------------------------- */

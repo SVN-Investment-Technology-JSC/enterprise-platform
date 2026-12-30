@@ -19,6 +19,7 @@ export {
   type ChatListItem,
   type ChatListAlert,
   type ChatListPrefsPatch,
+  type ChatListSearch,
   type ChatListSource,
   type ChatListViewer,
 } from './lib/chat-list-source';
@@ -116,3 +117,17 @@ export { ChatReminders, type ReminderDraft } from './lib/chat-reminders';
 export type { ReminderAdapter } from './lib/chat-reminders-api';
 export { maskLongNumbers, reminderTitleFromMessage } from './lib/reminder-format';
 export { useVoiceRecorder, VoiceRecordButton, VoiceRecordingStatus, type VoiceRecorder } from './lib/voice-record';
+export {
+  ChatGlobalSearchResults,
+  ChatSearchSectionHead,
+  ChatSearchTabs,
+  CHAT_SEARCH_LABELS_VI,
+  isGlobalSearchQuery,
+  highlightMatch,
+  type ChatSearchFileRow,
+  type ChatSearchLabels,
+  type ChatSearchMessageRow,
+  type ChatSearchProvider,
+  type ChatSearchSource,
+  type ChatSearchTab,
+} from './lib/global-search';

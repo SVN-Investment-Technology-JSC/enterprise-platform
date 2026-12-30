@@ -54,8 +54,19 @@ export function legacyCustomersTarget(params: Readonly<Record<string, string | u
 /** Tin cần cuộn tới khi khung khách vừa mở (từ "Tin nhắn đã lưu", liên kết tới tin ở hội thoại khác); khung lấy một lần. */
 let pendingFocus: { readonly conversationId: string; readonly messageId: string } | null = null;
 
+const focusListeners = new Set<() => void>();
+
 export function requestCustomerFocus(conversationId: string, messageId: string): void {
   pendingFocus = { conversationId: conversationId.toLowerCase(), messageId };
+  for (const listener of [...focusListeners]) listener();
+}
+
+/** Khung khách ĐANG mở nghe xin cuộn tới tin (bấm kết quả tìm của chính hội thoại đang mở); trả hàm gỡ. */
+export function onCustomerFocus(listener: () => void): () => void {
+  focusListeners.add(listener);
+  return () => {
+    focusListeners.delete(listener);
+  };
 }
 
 export function takeCustomerFocus(conversationId: string): string | null {

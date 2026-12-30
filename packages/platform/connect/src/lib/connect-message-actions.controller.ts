@@ -73,6 +73,14 @@ export class ConnectCustomerMessageController {
     return this.actions.search(principal.tenantId, viewer, await this.customers.conversationIds(principal), query);
   }
 
+  /** Tab "File" của ô tìm: tệp theo tên (không phân biệt dấu) trên mọi hội thoại khách đang là thành viên. */
+  @Get('search/files')
+  @Header('Cache-Control', NO_STORE)
+  async searchFiles(@Req() request: Request, @Query() query: { q?: string; limit?: string }) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.actions.searchFiles(principal.tenantId, viewer, await this.customers.conversationIds(principal), query);
+  }
+
   @Get('message-settings')
   @Header('Cache-Control', NO_STORE)
   async settings(@Req() request: Request) {
@@ -140,6 +148,15 @@ export class ConnectStaffMessageController {
     const { principal, ctx } = await this.context(request, false);
     const scope = await this.actions.staffSearchScope(ctx.tenantId, principal.userId, (await this.staff.chatList(principal)).map((c) => c.id));
     return this.actions.search(ctx.tenantId, ctx.viewer, scope, query);
+  }
+
+  /** Tab "File" của ô tìm: tệp theo tên trên cùng phạm vi với tìm tin (danh sách chat của mình + nhóm khách mình tham gia). */
+  @Get('search/files')
+  @Header('Cache-Control', NO_STORE)
+  async searchFiles(@Req() request: Request, @Query() query: { q?: string; limit?: string }) {
+    const { principal, ctx } = await this.context(request, false);
+    const scope = await this.actions.staffSearchScope(ctx.tenantId, principal.userId, (await this.staff.chatList(principal)).map((c) => c.id));
+    return this.actions.searchFiles(ctx.tenantId, ctx.viewer, scope, query);
   }
 
   @Get('message-settings')
