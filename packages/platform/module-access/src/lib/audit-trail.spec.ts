@@ -50,6 +50,25 @@ class CollectSink implements AuditSink {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('bộ ghi nhật ký hoạt động', () => {
+  it('lượt duyệt tại chỗ của Bán hàng mang tên rõ, vẫn không ghi giá trị gửi lên', () => {
+    const path = '/api/crm/v1/procedure-approvals/6f1c2a7e-1111-4222-8333-944455556666/decision';
+    const event = auditEventFromRequest(
+      request({
+        originalUrl: path,
+        url: path,
+        routePath: '/api/crm/v1/procedure-approvals/:instanceId/decision',
+        body: { action: 'reject', comment: 'Giá thấp' },
+      }),
+      200,
+      principal,
+      { service: 'crm-api', moduleKey: 'crm' },
+      'create',
+      5,
+    );
+    expect(event).toMatchObject({ label: 'Từ chối báo giá', category: 'update', detail: { fields: ['action', 'comment'] } });
+    expect(JSON.stringify(event)).not.toContain('Giá thấp');
+  });
+
   it('ghép tham số từ mẫu đường dẫn', () => {
     expect(routeParams('/api/hrm/v1/leave-requests/:id/approve', '/api/hrm/v1/leave-requests/L%2D1/approve?x=1')).toEqual({ id: 'L-1' });
   });

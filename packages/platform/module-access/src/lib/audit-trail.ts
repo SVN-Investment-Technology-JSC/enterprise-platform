@@ -2,6 +2,7 @@ import {
   AUDIT_INGEST_PATH,
   auditDevice,
   auditFieldNames,
+  auditNamedAction,
   auditTarget,
   classifyAuditRequest,
   maskQueryString,
@@ -216,6 +217,7 @@ export function auditEventFromRequest(
   const agent = header(request, 'user-agent') ?? '';
   const fields = request.method === 'GET' || request.method === 'DELETE' ? [] : auditFieldNames(request.body);
   const app = header(request, 'x-app-platform') ?? header(request, 'x-client-platform') ?? header(request, 'x-platform');
+  const named = route ? auditNamedAction(route, params, request.body) : null;
   return {
     tenantId: principal.kind === 'tenant-user' ? principal.tenantId : null,
     occurredAt: new Date().toISOString(),
@@ -224,7 +226,8 @@ export function auditEventFromRequest(
     actorName: principal.displayName ?? null,
     actorEmail: principal.email ?? null,
     sessionId: principal.sessionId ?? null,
-    category,
+    category: named?.category ?? category,
+    ...(named ? { label: named.label } : {}),
     action: `${request.method} ${route ?? path.split('?')[0]}`.slice(0, 240),
     module: (route && options.moduleOf?.(route)) || options.moduleKey,
     service: options.service,

@@ -566,6 +566,54 @@ export function auditHttpLabel(category: AuditCategory, route: string): string {
   return `${verb}${noun ? ` ${noun}` : ''}`.slice(0, 300);
 }
 
+const QUOTE_DECISION_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ['approve', 'Duyệt báo giá'],
+  ['reject', 'Từ chối báo giá'],
+];
+
+/**
+ * Lượt duyệt mà mẫu đường dẫn không nói được tên, vì duyệt hay từ chối nằm ở tham số hoặc trong body. `pick` chỉ dùng để
+ * chọn một nhãn cố định trong bảng; giá trị gửi lên không được ghi.
+ */
+const NAMED_ACTIONS: ReadonlyArray<{
+  readonly route: RegExp;
+  readonly labels: ReadonlyMap<string, string>;
+  readonly pick: (match: RegExpExecArray, params: Readonly<Record<string, unknown>>, body: unknown) => unknown;
+}> = [
+  {
+    // Duyệt tại chỗ trong Bán hàng một báo giá đang chạy ở Quy trình.
+    route: /^\/api\/crm\/v1\/procedure-approvals\/:[^/]+\/decision$/,
+    labels: new Map(QUOTE_DECISION_LABELS),
+    pick: (_match, _params, body) => (body as { readonly action?: unknown } | null | undefined)?.action,
+  },
+  {
+    route: /^\/api\/crm\/v1\/quotes\/:[^/]+\/versions\/:[^/]+\/:action$/,
+    labels: new Map([['submit', 'Gửi duyệt báo giá'], ...QUOTE_DECISION_LABELS]),
+    pick: (_match, params) => params['action'],
+  },
+  {
+    route: /^\/api\/crm\/v1\/quotes\/:[^/]+\/versions\/:[^/]+\/business-plan\/(submit|approve|reject)$/,
+    labels: new Map([
+      ['submit', 'Gửi duyệt phương án kinh doanh'],
+      ['approve', 'Duyệt phương án kinh doanh'],
+      ['reject', 'Từ chối phương án kinh doanh'],
+    ]),
+    pick: (match) => match[1],
+  },
+];
+
+/** Tên và loại của một lượt duyệt đặc biệt; `null` = đặt tên chung theo đường dẫn. */
+export function auditNamedAction(route: string, params: Readonly<Record<string, unknown>>, body: unknown): { label: string; category: AuditCategory } | null {
+  for (const rule of NAMED_ACTIONS) {
+    const match = rule.route.exec(route);
+    if (!match) continue;
+    const value = rule.pick(match, params, body);
+    const label = typeof value === 'string' ? rule.labels.get(value) : undefined;
+    return label ? { label, category: 'update' } : null;
+  }
+  return null;
+}
+
 /** Nhãn của một sự kiện: sự kiện đăng nhập/bảo mật theo bảng, còn lại dựng từ đường dẫn. */
 export function auditEventLabel(event: Pick<AuditEventInput, 'action' | 'category' | 'route' | 'path' | 'label'>): string {
   if (event.label && event.label.trim()) return event.label.trim().slice(0, 300);
