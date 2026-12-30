@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Pool } from 'pg';
+import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import type { AuditEventInput } from '@enterprise-platform/contracts-identity';
 import { AuditService } from './audit.service.js';
 
@@ -36,17 +36,17 @@ const ev = (over: Partial<AuditEventInput>): AuditEventInput => ({
 });
 
 integration('AuditService trên PostgreSQL thật', () => {
-  let admin: Pool;
-  let pool: Pool;
+  let admin: ReturnType<typeof createPostgresPool>;
+  let pool: ReturnType<typeof createPostgresPool>;
   let service: AuditService;
   const dbName = `audit_svc_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 
   beforeAll(async () => {
-    admin = new Pool({ connectionString: ADMIN_URL, max: 1 });
+    admin = createPostgresPool(ADMIN_URL as string, { max: 1 });
     await admin.query(`CREATE DATABASE ${dbName}`);
     const url = new URL(ADMIN_URL as string);
     url.pathname = `/${dbName}`;
-    pool = new Pool({ connectionString: url.toString(), max: 4 });
+    pool = createPostgresPool(url.toString(), { max: 4 });
     // Phần tối thiểu của DB nền tảng mà 0044 dựa vào (0001, 0006) + core_schema cho 0093 (cùng một DB để test gọn).
     await pool.query(`
       CREATE SCHEMA core_schema; CREATE SCHEMA tenancy_schema; CREATE SCHEMA integration_schema; CREATE SCHEMA audit_schema;
