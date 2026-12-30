@@ -55,6 +55,7 @@ describe('Ngưỡng của luồng duyệt Báo giá', () => {
     render(<ApprovalThresholdsPanel />);
     const box = (await screen.findByRole('checkbox', { name: 'Báo giá có dòng tự do phải duyệt' })) as HTMLInputElement;
     expect(box.checked).toBe(false);
+    expect(screen.getByText('Khi đang dùng quy trình, lựa chọn này chỉ có tác dụng qua điều kiện “Vượt ngưỡng duyệt hiện hành”.')).toBeTruthy();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Lưu ngưỡng duyệt' }));
     await waitFor(() => expect(mockApi.saveQuoteApprovalSettings).toHaveBeenCalled());

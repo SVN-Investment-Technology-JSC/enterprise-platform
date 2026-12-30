@@ -356,6 +356,8 @@ function rowOf(target: EventTarget | null, wrap: HTMLElement | null, ignoreContr
   return row;
 }
 
+const IMPORT_EMPTY_HINT = 'Chọn từ danh mục, gõ tay, hoặc nhập từ tệp Excel.';
+
 export function QuoteLinesTable({
   title,
   lines,
@@ -367,6 +369,8 @@ export function QuoteLinesTable({
   costHidden = false,
   discount,
   extra,
+  importSlot,
+  importAvailable = false,
   lineColumns = [],
   hiddenColumns = [],
   columnOrder = [],
@@ -402,6 +406,10 @@ export function QuoteLinesTable({
   discount?: { readonly enabled: boolean; readonly hint?: string; readonly onOpen: () => void };
   /** Nút phụ ở đầu thẻ (ví dụ "Tính lại giá"). */
   extra?: ReactNode;
+  /** Chỗ đặt nút nhập từ tệp, ngay cạnh nút "Thêm dòng". */
+  importSlot?: ReactNode;
+  /** Đang nhập được từ tệp Excel: bảng trống gợi ý thêm cách này. */
+  importAvailable?: boolean;
   /** Cột thêm nhanh của báo giá (chỉ cột đang hiện được vẽ). */
   lineColumns?: readonly QuoteLineColumn[];
   /** Khoá cột có sẵn bị tắt ở báo giá này (`QUOTE_LINE_STANDARD_COLUMNS`). */
@@ -597,6 +605,7 @@ export function QuoteLinesTable({
           <Plus size={14} aria-hidden="true" /> Dòng tự do
         </button>
       ) : null}
+      {importSlot}
       {canAdd ? (
         <button
           type="button"
@@ -664,7 +673,7 @@ export function QuoteLinesTable({
             rowProps={canReorder ? (row) => reorder.rowProps(row.id) : undefined}
             rowClassName={canReorder ? (row) => reorder.rowClass(row.id) : undefined}
             noun="dòng"
-            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.' : undefined }}
+            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? (importAvailable ? IMPORT_EMPTY_HINT : 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.') : undefined }}
           />
           {canReorder ? <ReorderStatus reorder={reorder} /> : null}
         </div>

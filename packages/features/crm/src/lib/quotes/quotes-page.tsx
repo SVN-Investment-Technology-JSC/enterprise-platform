@@ -50,7 +50,6 @@ import {
   organizationIdOf,
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
-import { AwaitingApprovalBlock } from '../tasks/awaiting-approval-block';
 import {
   Callout,
   Card,
@@ -148,20 +147,16 @@ export const QUOTES_TABLE_ID = 'crm.quotes';
 
 /**
  * Danh sách báo giá trong phạm vi dữ liệu: tìm theo mã báo giá, tên khách; lọc trạng thái, người phụ trách, "Cần tôi
- * duyệt" (D3-33); sắp xếp mọi cột ở server, kéo co giãn cột; phân trang theo số trang. Đầu danh sách có khối thu gọn
- * "Cần tôi duyệt".
+ * duyệt" (D3-33); sắp xếp mọi cột ở server, kéo co giãn cột; phân trang theo số trang.
  */
 export function QuotesPage({
   onOpen,
   onCreate,
-  onOpenProcedure,
 }: {
   /** Mở báo giá; nhận id hoặc đoạn `quoteSub` (id kèm khối mở sẵn). */
   onOpen: (id: string) => void;
   /** Mở màn lập mới `quotes/new` (plan 9.5). */
   onCreate: () => void;
-  /** Sang hồ sơ Quy trình (spec thay được); mặc định `location.assign`. */
-  onOpenProcedure?: (href: string) => void;
 }) {
   const { people, currentUserId, capabilities } = useCrm();
   const canWrite = useCanWriteQuote();
@@ -321,7 +316,6 @@ export function QuotesPage({
         count={list.loading && !list.items.length ? undefined : list.total}
         actions={createButton}
       />
-      <AwaitingApprovalBlock onOpenQuote={onOpen} onOpenProcedure={onOpenProcedure} />
       {canWrite ? <TestinghubInboundBlock /> : null}
       <Card flush className={listStyles.card} aria-label="Danh sách báo giá">
         <FilterBar active={filtered} onReset={resetFilters}>

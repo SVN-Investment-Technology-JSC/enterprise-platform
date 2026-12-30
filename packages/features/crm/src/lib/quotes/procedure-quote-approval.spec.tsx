@@ -20,9 +20,10 @@ jest.mock('../crm-api', () => ({
 const allowed = { canApprove: true, canReject: true, stepId: 'step-1', roleStage: 'A', blocker: null };
 const onDecided = jest.fn();
 const onStale = jest.fn();
-const show = () =>
+const show = (hideProcedureLink?: boolean) =>
   render(
     <ProcedureQuoteApproval
+      hideProcedureLink={hideProcedureLink}
       instanceId="inst-1"
       procedureHref="/modules/procedure#workspace/inst-1"
       subject="Báo giá phiên bản 1"
@@ -56,6 +57,18 @@ describe('Duyệt tại chỗ báo giá đang ở Quy trình', () => {
       idempotencyKey: expect.any(String),
     });
     expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
+  });
+
+  it('ẩn liên kết phụ khi duyệt được tại đây; bị vướng thì liên kết vẫn hiện', async () => {
+    const view = show(true);
+    expect(await screen.findByRole('textbox', { name: 'Ý kiến duyệt' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Duyệt trên Quy trình/ })).toBeNull();
+    view.unmount();
+
+    mockOptions.mockResolvedValue({ canApprove: false, canReject: false, stepId: 'step-1', roleStage: 'R', blocker: 'Cần nhập thêm ở Quy trình.' });
+    show(true);
+    expect(await screen.findByText('Cần nhập thêm ở Quy trình.')).toBeTruthy();
+    expect(link()).toBeTruthy();
   });
 
   it('bị vướng thì chỉ hiện lý do và liên kết', async () => {

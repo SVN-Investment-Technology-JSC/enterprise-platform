@@ -112,11 +112,15 @@ export function QuoteSheetDialog({ profiles, detail, mode, percent, busy, close,
   const [limit, setLimit] = useState(60);
   const version = detail.version;
   const selected = rows.filter(chosen);
-  const conflicts = editing ? [] : rows.filter((r) => invalidSheetAmount(r.incoming, r.original));
+  // Nhập lần đầu: mỗi dòng có ô chọn, dòng bỏ chọn không gửi nên không đòi xác nhận thành tiền.
+  const pickRows = mode === 'INITIAL';
+  const conflicts = editing ? [] : (pickRows ? selected : rows).filter((r) => invalidSheetAmount(r.incoming, r.original));
   const preview = rows.reduce((sum, r) => sum + amountAfter(r) - (r.original?.amount ?? cost(r.original)), 0);
   const missing = rows.filter((r) => !r.incoming);
   const hasNew = rows.some((r) => r.add);
-  const noPrice = selected.some((r) => (r.add || r.price) && r.incoming?.material == null && r.incoming?.labor == null);
+  const noPrice = selected.filter((r) => (r.add || r.price) && r.incoming?.material == null && r.incoming?.labor == null).length;
+  // Thuế theo tổng đơn: máy chủ bỏ qua thuế suất dòng nên không hỏi VAT.
+  const needsVat = hasNew && version.form.taxMode !== 'ORDER';
   const visible = rows.filter((r) =>
     [r.original?.name, r.incoming?.name, r.original?.code, r.incoming?.code].join(' ').toLowerCase().includes(filter.trim().toLowerCase()),
   );
@@ -189,7 +193,7 @@ export function QuoteSheetDialog({ profiles, detail, mode, percent, busy, close,
           sheet: sheet?.name,
           templateName: sheet?.templateName,
           confirmAmounts: !!conflicts.length && amountConfirmed,
-          vat: hasNew ? Number(vat) : undefined,
+          vat: needsVat ? Number(vat) : undefined,
           rows: payload.map(({ lineId, incoming, quantity, price, add, remove, acceptCode, keyChanged }) => ({
             ...(acceptCode ? { acceptCode } : {}),
             ...(keyChanged ? { keyChanged } : {}),
@@ -224,14 +228,19 @@ export function QuoteSheetDialog({ profiles, detail, mode, percent, busy, close,
         !rows.length ||
         (!feedback && !selected.length) ||
         invalid ||
-        noPrice ||
+        !!noPrice ||
         (feedback && !sheet?.code && !confirmed) ||
         (!!conflicts.length && !amountConfirmed) ||
-        (hasNew && (!vat || Number(vat) < 0 || Number(vat) > 100))
+        (needsVat && (!vat || Number(vat) < 0 || Number(vat) > 100))
       }
+      footerStart={needsVat && !vat ? <span role="status">Nhập mức VAT để áp dụng.</span> : undefined}
       error={
         error ||
-        (invalid ? 'Kiểm tra số lượng và đơn giá.' : noPrice ? 'Còn dòng được chọn chưa có giá. Hãy nhập giá hoặc bỏ chọn.' : '')
+        (invalid
+          ? 'Kiểm tra số lượng và đơn giá.'
+          : noPrice
+            ? `Còn ${noPrice} dòng chưa có đơn giá. Nhập giá hoặc bỏ chọn các dòng đó.`
+            : '')
       }
       dirty={!!selected.length}
       notice={
@@ -353,9 +362,9 @@ export function QuoteSheetDialog({ profiles, detail, mode, percent, busy, close,
                   {rows.length} khác biệt · {missing.length} dòng thiếu
                 </b>
               )}
-              {hasNew && (
+              {needsVat && (
                 <label>
-                  VAT dòng mới (%){' '}
+                  VAT áp cho mọi dòng nhập (%){' '}
                   <input type="number" min="0" max="100" required value={vat} onChange={(e) => setVat(e.target.value)} />
                 </label>
               )}
@@ -394,7 +403,23 @@ export function QuoteSheetDialog({ profiles, detail, mode, percent, busy, close,
                     return (
                       <tr key={r.index}>
                         <td>
-                          <strong>{a?.name ?? b?.name}</strong>
+                          {pickRows ? (
+                            <label className={styles.rowPick}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Chọn dòng ${b?.name}`}
+                                checked={r.add}
+                                onChange={(e) => {
+                                  // Chọn thêm một dòng lệch thành tiền thì phải xác nhận lại.
+                                  if (e.target.checked && invalidSheetAmount(b)) setAmountConfirmed(false);
+                                  patch(r.index, { add: e.target.checked });
+                                }}
+                              />
+                              <strong>{b?.name}</strong>
+                            </label>
+                          ) : (
+                            <strong>{a?.name ?? b?.name}</strong>
+                          )}
                           <small>
                             {(a ?? b)?.unit} · {(a ?? b)?.origin || 'Chưa rõ xuất xứ'}
                           </small>

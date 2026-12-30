@@ -6,6 +6,7 @@ import type {
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid } from '../domain/fields.js';
 import type { CrmActor } from './crm-actor.js';
+import type { AwaitingApprovalReader } from './crm-task.service.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { ProcedureDecisionClient, QuoteApprovalTarget, QuoteProcedureApprovals } from './procedure-approval.port.js';
 import type { QuoteStore } from './quote-store.port.js';
@@ -23,7 +24,8 @@ export type CrmProcedureDecisionRequest = Partial<
 /**
  * Duyệt / từ chối ngay trong Bán hàng một báo giá đang chạy ở Quy trình. Quy trình vẫn là nơi quyết định ai được làm gì
  * (theo phân công của bước, không đòi thêm `crm.quote.approve`). Cố ý KHÔNG đòi quyền vào phân hệ Quy trình: người được
- * giao bước duyệt ngay trong Bán hàng. Bán hàng thêm hai luật: phải xem được báo giá và người gửi phiên bản không tự quyết.
+ * giao bước duyệt ngay trong Bán hàng. Bán hàng thêm hai luật: phải xem được báo giá (trong phạm vi, hoặc đang đến lượt
+ * duyệt đúng báo giá đó) và người gửi phiên bản không tự quyết.
  */
 export class ProcedureApprovalService {
   constructor(
@@ -32,6 +34,8 @@ export class ProcedureApprovalService {
     private readonly scopes: Pick<CrmDataScopeService, 'access'>,
     private readonly procedures: ProcedureDecisionClient,
     private readonly warn: (message: string) => void = () => undefined,
+    /** Người đến lượt duyệt ngoài phạm vi dữ liệu; rỗng thì chỉ theo phạm vi. */
+    private readonly approvers?: Pick<AwaitingApprovalReader, 'isCurrentApprover'>,
   ) {}
 
   async options(actor: CrmActor, instanceId: string): Promise<ProcedureDecisionOptions> {
@@ -92,13 +96,15 @@ export class ProcedureApprovalService {
     return { actorUserId: actor.userId, sourceType: 'crm_quote' as const, sourceId: target.linkId };
   }
 
-  /** Hồ sơ của một phiên bản báo giá người này xem được (cùng phạm vi với màn xem báo giá); còn lại là 404. */
+  /** Hồ sơ của một phiên bản báo giá người này xem được (cùng luật với màn xem báo giá); còn lại là 404. */
   private async target(actor: CrmActor, instanceId: string): Promise<QuoteApprovalTarget> {
     const target = isUuid(instanceId) ? await this.approvals.find(actor.tenantId, instanceId) : undefined;
     if (!target) throw new CrmNotFoundError(NOT_FOUND);
     const { read } = await this.scopes.access(actor, 'crm.opportunity');
     const visible = await this.quotes.getQuote(actor.tenantId, read, target.quoteId, target.versionNo);
-    if (!visible) throw new CrmNotFoundError(NOT_FOUND);
+    if (!visible && !(isPending(target) && (await this.approvers?.isCurrentApprover(actor, target.quoteId)))) {
+      throw new CrmNotFoundError(NOT_FOUND);
+    }
     return target;
   }
 }

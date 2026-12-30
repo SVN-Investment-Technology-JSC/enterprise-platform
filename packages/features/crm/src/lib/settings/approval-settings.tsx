@@ -17,8 +17,8 @@ import { numberText } from './settings.model';
 
 /**
  * Ngưỡng của luồng duyệt Báo giá: "khi nào báo giá phải duyệt" (hạn mức chiết khấu theo vai trò người lập, biên lợi nhuận tối
- * thiểu) và cách so lệch phương án kinh doanh. Là MỘT bộ cho Báo giá của công ty, hiện ở thẻ "Ngưỡng" của trình thiết kế luồng
- * Báo giá và ở trang riêng khi chưa có luồng nào. Người duyệt không cấu hình ở đây mà ở sơ đồ luồng. Sửa cần quyền cấu hình
+ * thiểu) và cách so lệch phương án kinh doanh. Là MỘT bộ cho Báo giá của công ty, chỉ hiện ở trang "Ngưỡng duyệt" (nút ở
+ * đầu trang Quy trình duyệt). Người duyệt không cấu hình ở đây mà ở sơ đồ luồng. Sửa cần quyền cấu hình
  * Quy trình duyệt (`crm.approval_flow.write`) hoặc quản trị bán hàng (`crm.manage`); xem cần quyền xem Quy trình duyệt hoặc
  * quản trị bán hàng. Server kiểm quyền lại.
  */
@@ -200,6 +200,7 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
           <input type="checkbox" checked={form.values.freeLines} disabled={!canEdit} onChange={(event) => form.set('freeLines', event.target.checked)} />
           Báo giá có dòng tự do phải duyệt
         </label>
+        <span className={styles.fieldHint}>Khi đang dùng quy trình, lựa chọn này chỉ có tác dụng qua điều kiện “Vượt ngưỡng duyệt hiện hành”.</span>
       </FormSection>
     </SettingsFormCard>
   );

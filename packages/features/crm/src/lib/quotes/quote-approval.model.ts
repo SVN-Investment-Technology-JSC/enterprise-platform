@@ -12,8 +12,25 @@ export type NameOf = (userId: string | null | undefined) => string;
 
 type StepVersion = Pick<
   QuoteVersion,
-  'status' | 'requiresApproval' | 'submittedAt' | 'submittedBy' | 'approvedAt' | 'approvedBy' | 'rejectedAt' | 'rejectedBy' | 'sentAt' | 'respondedAt' | 'createdAt'
+  | 'status'
+  | 'requiresApproval'
+  | 'approvalReasons'
+  | 'submittedAt'
+  | 'submittedBy'
+  | 'approvedAt'
+  | 'approvedBy'
+  | 'rejectedAt'
+  | 'rejectedBy'
+  | 'sentAt'
+  | 'respondedAt'
+  | 'createdAt'
 >;
+
+/**
+ * Cách người xem sẽ trình bản Nháp, khi không chỉ theo ngưỡng: `flow` là có luồng duyệt Hoạt động (luôn đi theo luồng);
+ * `admin` là quản trị viên tenant và chưa có luồng (máy chủ duyệt thẳng dù có lý do cần duyệt).
+ */
+export type SubmitRoute = 'flow' | 'admin';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -41,7 +58,13 @@ const CLOSED_EARLY: readonly QuoteStatus[] = ['EXPIRED', 'SUPERSEDED'];
  * khách), nên phiên bản hết hiệu lực hay bị thay thế vẫn hiện đúng những bước đã đi qua. `waitingFor`: tên người đang
  * phải duyệt, thiếu thì hiện câu chung.
  */
-export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approvalCheck?: QuoteDetail['approvalCheck'], waitingFor?: string): StepItem[] {
+export function quoteProgressSteps(
+  version: StepVersion,
+  nameOf: NameOf,
+  approvalCheck?: QuoteDetail['approvalCheck'],
+  waitingFor?: string,
+  submitRoute?: SubmitRoute,
+): StepItem[] {
   const { status } = version;
   const closedEarly = CLOSED_EARLY.includes(status);
 
@@ -58,16 +81,15 @@ export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approva
     approval = {
       id: 'approval',
       label: 'Duyệt',
-      sub: version.requiresApproval ? byline(nameOf, version.approvedBy, version.approvedAt) : 'Không vượt ngưỡng, duyệt thẳng',
+      // Duyệt thẳng mà vẫn có lý do cần duyệt: chỉ xảy ra khi quản trị viên tenant trình.
+      sub: version.requiresApproval
+        ? byline(nameOf, version.approvedBy, version.approvedAt)
+        : version.approvalReasons.length
+          ? 'Quản trị viên trình, duyệt thẳng'
+          : 'Không vượt ngưỡng, duyệt thẳng',
       state: 'done',
     };
-  else if (status === 'DRAFT')
-    approval = {
-      id: 'approval',
-      label: 'Duyệt',
-      sub: approvalCheck ? (approvalCheck.length ? `Cần duyệt (${approvalCheck.length} lý do)` : 'Không cần duyệt') : undefined,
-      state: 'pending',
-    };
+  else if (status === 'DRAFT') approval = { id: 'approval', label: 'Duyệt', sub: draftApprovalText(approvalCheck, submitRoute), state: 'pending' };
   else approval = { id: 'approval', label: 'Duyệt', state: closedEarly ? 'skipped' : 'done' };
 
   const rejected = approval.state === 'rejected';
@@ -84,6 +106,14 @@ export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approva
   else response = { id: 'response', label: 'Khách phản hồi', state: rejected ? 'skipped' : 'pending' };
 
   return [draft, approval, send, response];
+}
+
+/** Câu dự báo ở bước Duyệt của bản Nháp; chưa biết thì để trống. */
+function draftApprovalText(approvalCheck: QuoteDetail['approvalCheck'] | undefined, submitRoute: SubmitRoute | undefined): string | undefined {
+  if (submitRoute === 'flow') return 'Theo quy trình';
+  if (!approvalCheck) return undefined;
+  if (!approvalCheck.length) return 'Không cần duyệt';
+  return submitRoute === 'admin' ? 'Duyệt ngay (quản trị viên)' : `Cần duyệt (${approvalCheck.length} lý do)`;
 }
 
 const APPROVAL_ACTIONS: ReadonlySet<string> = new Set(['submit', 'approve', 'reject']);

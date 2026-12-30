@@ -240,7 +240,8 @@ export class QuoteService {
     if (tracking && !canCoach(actor) && !actor.canWriteQuote) throw new CrmForbiddenError('Bạn không có quyền theo dõi báo giá.');
     const awaiting = flagOf(query?.awaitingMyApproval);
     const ids = awaiting ? (this.approvals ? await this.approvals.awaitingQuoteIds(actor) : []) : undefined;
-    return this.quotes.listQuotes(actor.tenantId, scope, {
+    // Id "Cần tôi duyệt" do máy chủ tính, gồm cả báo giá ngoài phạm vi đang đến lượt người xem: chỉ giới hạn theo id.
+    return this.quotes.listQuotes(actor.tenantId, ids && !tracking ? { kind: 'all' } : scope, {
       ...(ids ? { ids } : {}),
       ...(flagOf(query?.contractLinkable) ? { contractLinkable: true } : {}),
       q: normalizeSearch(query.q),
@@ -258,19 +259,44 @@ export class QuoteService {
 
   /**
    * Chi tiết cho màn xem (`GET quotes/:id`): mở theo phạm vi xem theo nhánh `crm.opportunity`; báo giá chỉ thấy nhờ
-   * nhánh gắn `readOnly` (mọi lệnh ghi vẫn theo phạm vi ghi, trả 403).
+   * nhánh gắn `readOnly` (mọi lệnh ghi vẫn theo phạm vi ghi, trả 403). Người đang đến lượt duyệt theo hồ sơ Quy trình
+   * mở được đúng báo giá đó dù ngoài phạm vi (`readOnly`, `approverOnly`); hết lượt là 404.
    */
   async view(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
     const number = versionNo === undefined || versionNo === '' ? undefined : versionNoOf(versionNo);
     const access = await this.scopes.access(actor, 'crm.opportunity');
     if (!isUuid(id)) throw new CrmNotFoundError(QUOTE_NOT_FOUND);
     const detail = await this.quotes.getQuote(actor.tenantId, access.read, id, number);
-    if (!detail) throw new CrmNotFoundError(number ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
+    if (!detail) {
+      const granted = await this.approverDetail(actor, id, number);
+      if (granted) return { ...(await this.present(actor, granted)), readOnly: true, approverOnly: true };
+      throw new CrmNotFoundError(number ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
+    }
     // Báo giá của người ngoài phạm vi ghi vẫn ghi được nếu thấy nhờ giai đoạn giao cho mình hay đang theo dõi: kiểm lại.
     const readOnly =
       branchOnlyOwner(access, detail.ownerUserId) && !(await this.quotes.getQuote(actor.tenantId, access.write, id, number));
     const shown = await this.present(actor, detail);
     return readOnly ? { ...shown, readOnly: true } : shown;
+  }
+
+  /**
+   * Cho các khối đọc cạnh màn chi tiết (đang chờ ai, tiến trình duyệt): như `get`, cộng người đang đến lượt duyệt. Không
+   * dùng cho lối ghi.
+   */
+  async getForReview(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> {
+    try {
+      return await this.get(actor, id, versionNo);
+    } catch (error) {
+      const hidden = error instanceof CrmNotFoundError || error instanceof CrmForbiddenError;
+      if (!hidden || !(await this.approvals?.isCurrentApprover(actor, id))) throw error;
+      return this.view(actor, id, versionNo);
+    }
+  }
+
+  /** Báo giá đọc ngoài phạm vi vì người xem đang đến lượt duyệt; Quy trình được hỏi lại ở mỗi lần đọc. */
+  private async approverDetail(actor: CrmActor, id: string, versionNo?: number): Promise<QuoteDetail | undefined> {
+    if (!(await this.approvals?.isCurrentApprover(actor, id))) return undefined;
+    return this.quotes.getQuote(actor.tenantId, { kind: 'all' }, id, versionNo);
   }
 
   /** Chi tiết trong phạm vi ghi (đối tượng liên kết, đọc lại sau khi ghi); không mở theo nhánh. */
@@ -1666,6 +1692,10 @@ export class QuoteService {
     const detail = await this.quotes.getQuote(actor.tenantId, scope, id, versionNo);
     if (detail) return detail;
     if (mode === 'write') await this.assertNotBranchOnly(actor, id);
+    else {
+      const granted = await this.approverDetail(actor, id, versionNo);
+      if (granted) return granted;
+    }
     throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản báo giá.' : QUOTE_NOT_FOUND);
   }
 
@@ -1688,7 +1718,7 @@ const COST_REASON_CODES: readonly string[] = ['MARGIN_BELOW_MIN', 'COST_UNKNOWN'
 const COST_REASON_HIDDEN = 'Chi tiết liên quan giá vốn, lợi nhuận không hiển thị với quyền của bạn.';
 
 /** Giữ mã lý do (để biết cần duyệt) nhưng bỏ chữ có số giá vốn, biên khi người xem không có quyền. */
-function maskCostReasons(reasons: readonly QuoteApprovalReason[], costVisible: boolean): QuoteApprovalReason[] {
+export function maskCostReasons(reasons: readonly QuoteApprovalReason[], costVisible: boolean): QuoteApprovalReason[] {
   if (costVisible) return [...reasons];
   return reasons.map((reason) => (COST_REASON_CODES.includes(reason.code) ? { code: reason.code, message: COST_REASON_HIDDEN } : reason));
 }

@@ -519,13 +519,13 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     {
       provide: ApprovalProgressService,
       useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService) =>
-        new ApprovalProgressService(quotes, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
+        new ApprovalProgressService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
       inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService],
     },
     // Duyệt tại chỗ báo giá đang chạy ở Quy trình.
     {
       provide: ProcedureApprovalService,
-      useFactory: (database: CrmDatabase, quotes: QuoteStore, scopes: CrmDataScopeService, procedures: HttpProcedureClient) => {
+      useFactory: (database: CrmDatabase, quotes: QuoteStore, scopes: CrmDataScopeService, procedures: HttpProcedureClient, tasks: CrmTaskService) => {
         const logger = new Logger(ProcedureApprovalService.name);
         return new ProcedureApprovalService(
           new PostgresQuoteProcedureApprovals(database),
@@ -533,14 +533,16 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
           scopes,
           procedures,
           (message) => logger.warn(message),
+          tasks,
         );
       },
-      inject: [CrmDatabase, CRM_QUOTE_STORE, CrmDataScopeService, CRM_PROCEDURE_CLIENT],
+      inject: [CrmDatabase, CRM_QUOTE_STORE, CrmDataScopeService, CRM_PROCEDURE_CLIENT, CrmTaskService],
     },
     {
       provide: ApprovalWaitingService,
       useFactory: (quotes: QuoteService, contracts: ContractService, orders: SalesOrderService, procedures: ProcedureActionableReader, reportingLines: ReportingLineReader) =>
-        new ApprovalWaitingService(quotes, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
+        // Người đến lượt duyệt ngoài phạm vi vẫn đọc được khối "đang chờ ai" của đúng báo giá đó.
+        new ApprovalWaitingService({ get: (actor, id, versionNo) => quotes.getForReview(actor, id, versionNo) }, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
       inject: [QuoteService, ContractService, SalesOrderService, CRM_PROCEDURE_CLIENT, REPORTING_LINE_READER],
     },
     {

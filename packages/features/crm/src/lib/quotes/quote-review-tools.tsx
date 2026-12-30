@@ -11,6 +11,7 @@ import {
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ChevronDown, FileSpreadsheet, MessagesSquare, TableProperties, Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CrmDialog } from '../components/crm-ui';
 import { useCrm } from '../crm-context';
 import { getQuoteExcelSettings, postQuoteReview, quoteReviews } from '../crm-api';
@@ -20,6 +21,7 @@ import { quoteFormErrorMessage } from './quote-form-edit.model';
 import { QuoteSheetDialog, RowValues } from './quote-sheet-dialog';
 import { exportCustomerSheet } from './quote-sheet.model';
 import styles from './quote-review.module.scss';
+import salesStyles from '../sales.module.scss';
 
 function feedbackAction(r: NonNullable<QuoteReviewEntry['feedback']>['rows'][number]) {
   if (r.remove) return 'Bỏ khỏi nháp';
@@ -91,6 +93,10 @@ type Props = {
   editable: boolean;
   sent: boolean;
   run: (work: () => Promise<QuoteDetail>, success?: string) => Promise<boolean>;
+  /** Chỗ cạnh nút "Thêm dòng" của khối dòng hàng: nút "Nhập Excel" hiện ở đó. */
+  importSlot: HTMLElement | null;
+  /** Báo cho màn cha biết lúc nào nhập được từ tệp (để gợi ý ở bảng trống). */
+  onImportReady: (ready: boolean) => void;
 };
 
 function ExcelExport({ detail, profiles, disabled }: {
@@ -132,7 +138,7 @@ function ExcelExport({ detail, profiles, disabled }: {
   );
 }
 
-export function QuoteReviewTools({ detail, editable, sent, busy, dirty, run }: Props) {
+export function QuoteReviewTools({ detail, editable, sent, busy, dirty, run, importSlot, onImportReady }: Props) {
   const { capabilities: c, currentUserId } = useCrm();
   const sales = c.canWriteQuote && detail.ownerUserId === currentUserId;
   const manager = c.isTenantAdmin || c.canManage || c.canApproveQuote;
@@ -187,6 +193,12 @@ export function QuoteReviewTools({ detail, editable, sent, busy, dirty, run }: P
       clearInterval(timer);
     };
   }, [detail.id, v.versionNo, v.revision, allowed, reload, mode]);
+  const canImport = canEdit && !sent && editable && !v.lines.length;
+  const importReady = canImport && !!v.priceListId && profileState === 'ready';
+  useEffect(() => {
+    onImportReady(importReady);
+    return () => onImportReady(false);
+  }, [importReady, onImportReady]);
   if (!allowed) return null;
   const last = entries[0];
   const close = () => {
@@ -229,15 +241,15 @@ export function QuoteReviewTools({ detail, editable, sent, busy, dirty, run }: P
     <section className={styles.tools} aria-label="Excel và hỗ trợ Sales">
       <div className={styles.actions}>
         {profileState === 'error' && <button type="button" onClick={() => setRetry((n) => n + 1)}>Không tải được mẫu Excel · Thử lại</button>}
-        {canEdit && (sent || (editable && !v.lines.length)) && (
+        {canEdit && sent && (
           <button
             type="button"
             disabled={disabled || !v.priceListId || profileState !== 'ready'}
             title={!v.priceListId ? 'Chọn và lưu bảng giá trước khi nhập' : 'Đọc tệp Excel'}
-            onClick={() => setMode(sent ? 'FEEDBACK' : 'INITIAL')}
+            onClick={() => setMode('FEEDBACK')}
           >
             <FileSpreadsheet size={16} />
-            {sent ? 'Nhận phản hồi Excel' : 'Nhập Excel'}
+            Nhận phản hồi Excel
           </button>
         )}
         {canEdit && editable && !!v.lines.length && (
@@ -267,6 +279,18 @@ export function QuoteReviewTools({ detail, editable, sent, busy, dirty, run }: P
       ) : error ? (
         <small>{error}</small>
       ) : null}
+      {canImport && importSlot && createPortal(
+        <button
+          type="button"
+          className={salesStyles.buttonGhost}
+          disabled={disabled || !v.priceListId || profileState !== 'ready'}
+          title={!v.priceListId ? 'Chọn và lưu bảng giá trước khi nhập' : 'Đọc tệp Excel'}
+          onClick={() => setMode('INITIAL')}
+        >
+          <FileSpreadsheet size={14} aria-hidden="true" /> Nhập Excel
+        </button>,
+        importSlot,
+      )}
       {mode && mode !== 'REVIEW' && (
         <QuoteSheetDialog profiles={profiles} mode={mode} detail={detail} busy={busy} run={run} close={close} percent={suggested} />
       )}

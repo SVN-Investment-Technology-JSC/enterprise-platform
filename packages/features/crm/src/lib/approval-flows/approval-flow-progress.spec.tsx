@@ -10,7 +10,8 @@ jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy(
 jest.mock('./approval-flows.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('../quotes/quote-workspace.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('@enterprise-platform/shared-ui', () => ({ toast: { success: jest.fn(), error: jest.fn() }, formatDateTime: (value: string) => value }));
-jest.mock('../crm-context', () => ({ useCrm: () => ({ capabilities: {}, people: [] }) }));
+let mockCapabilities: Record<string, boolean> = {};
+jest.mock('../crm-context', () => ({ useCrm: () => ({ capabilities: mockCapabilities, people: [] }) }));
 
 const mockLoad = jest.fn();
 jest.mock('../crm-api', () => ({
@@ -40,7 +41,10 @@ const progress = (patch: Partial<ApprovalProgress> = {}): ApprovalProgress => ({
   ...patch,
 });
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockCapabilities = {};
+});
 
 describe('Thanh tiến trình duyệt trong chi tiết báo giá', () => {
   it('hiện tên luồng, điều kiện đã chọn, đang chờ ai và các bước (đã duyệt, đang chờ)', async () => {
@@ -91,6 +95,18 @@ describe('Thông báo trước khi gửi duyệt', () => {
     render(<ApprovalCheckCallout detail={detail({ approvalFlow: { id: 'f1', name: 'Duyệt báo giá chuẩn', showDiagram: true }, approvalCheck: [] }, { status: 'DRAFT' })} />);
     expect(screen.getByText('Báo giá sẽ được duyệt theo quy trình “Duyệt báo giá chuẩn”.')).toBeTruthy();
     expect(screen.queryByText(/duyệt ngay/)).toBeNull();
+  });
+
+  it('chưa có luồng mà vượt ngưỡng: người thường thấy cần duyệt, quản trị viên thấy được duyệt ngay', () => {
+    const over = detail({ approvalFlow: null, approvalCheck: [{ code: 'OVERRIDE', message: 'Có ghi đè giá.' }] }, { status: 'DRAFT' });
+    const { unmount } = render(<ApprovalCheckCallout detail={over} />);
+    expect(screen.getByText('Báo giá này cần duyệt khi gửi:')).toBeTruthy();
+    expect(screen.queryByText(/quản trị viên/)).toBeNull();
+    unmount();
+    mockCapabilities = { isTenantAdmin: true };
+    render(<ApprovalCheckCallout detail={over} />);
+    expect(screen.getByText('Bạn là quản trị viên nên báo giá được duyệt ngay khi trình. Người khác sẽ phải chờ duyệt vì:')).toBeTruthy();
+    expect(screen.getByText('Có ghi đè giá.')).toBeTruthy();
   });
 
   it('chưa có luồng: giữ cách cũ (không vượt ngưỡng thì duyệt ngay)', () => {

@@ -55,7 +55,7 @@ Cấu hình được lưu trong `crm_schema.settings` của tenant đăng nhập
 
 | Bước | Người thao tác | Thao tác và kết quả cần kiểm tra |
 | --- | --- | --- |
-| 1 | Sales | Lập báo giá, chọn bảng giá và lưu nháp. Trên nháp trống chọn **Nhập Excel**. Chọn trang tính đúng lần, kiểm tra mẫu và cột, nhập thuế suất cho dòng mới và kiểm tra tổng. |
+| 1 | Sales | Lập báo giá, chọn bảng giá và lưu nháp. Trên nháp trống, tại khối **Dòng hàng** chọn **Nhập Excel** (cạnh **Thêm dòng**). Chọn trang tính đúng lần, kiểm tra mẫu và cột, bỏ chọn dòng không muốn nhập, nhập mức VAT áp cho các dòng nhập (không cần khi mẫu tính thuế theo tổng đơn) và kiểm tra tổng. |
 | 2 | Quản lý | Mở **Theo dõi nhóm**. Tìm báo giá vừa lập theo Sales hoặc mã. Bản hiện tại đã có giá trị, cột lần gửi gần nhất vẫn là “Chưa gửi”. |
 | 3 | Sales | Dùng **Sửa hàng loạt** để chỉnh số lượng hoặc đơn giá theo từng dòng. Thử giảm 5% cho vật tư, nhân công hoặc cả hai. Chọn **Đặt lại** để bỏ phần xem thử. |
 | 4 | Sales | Trình duyệt theo cấu hình. Xuất Excel chi tiết sau khi duyệt. Dùng trạng thái **Đã gửi khách** trên hồ sơ thử để mô phỏng phản hồi. |

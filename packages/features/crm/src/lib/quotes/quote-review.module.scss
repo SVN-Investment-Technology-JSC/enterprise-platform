@@ -204,6 +204,10 @@
     display: flex;
     white-space: nowrap;
   }
+  .rowPick {
+    white-space: normal;
+    cursor: pointer;
+  }
 
   .editTable {
     th:not(:first-child),

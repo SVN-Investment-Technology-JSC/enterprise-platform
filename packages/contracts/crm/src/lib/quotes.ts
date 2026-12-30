@@ -386,6 +386,11 @@ export interface QuoteDetail extends QuoteSummary {
    * Giao diện ẩn mọi nút sửa, xoá, chuyển trạng thái; máy chủ vẫn chặn (403). Vắng là không giới hạn thêm.
    */
   readonly readOnly?: boolean;
+  /**
+   * Ngoài phạm vi dữ liệu của người gọi, mở được chỉ vì đang đến lượt họ duyệt (luôn kèm `readOnly`). Hết lượt thì máy chủ
+   * trả 404, giao diện quay về danh sách.
+   */
+  readonly approverOnly?: boolean;
   readonly acceptedVersion: number | null;
   readonly convertedAt: string | null;
   /** Có khi đã chuyển thành hợp đồng (`convertedAt`). */

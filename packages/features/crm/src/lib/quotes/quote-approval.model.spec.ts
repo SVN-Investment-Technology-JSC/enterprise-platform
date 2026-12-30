@@ -8,6 +8,7 @@ type StepVersion = Parameters<typeof quoteProgressSteps>[0];
 const version = (patch: Partial<QuoteVersion> = {}): StepVersion => ({
   status: 'DRAFT',
   requiresApproval: false,
+  approvalReasons: [],
   submittedAt: null,
   submittedBy: null,
   approvedAt: null,
@@ -26,6 +27,20 @@ describe('quoteProgressSteps', () => {
     expect(states(quoteProgressSteps(version(), nameOf))).toEqual(['current', 'pending', 'pending', 'pending']);
     expect(quoteProgressSteps(version(), nameOf, [{ code: 'DISCOUNT', message: 'x' }])[1].sub).toBe('Cần duyệt (1 lý do)');
     expect(quoteProgressSteps(version(), nameOf, [])[1].sub).toBe('Không cần duyệt');
+  });
+
+  it('Nháp: có luồng duyệt thì "Theo quy trình"; quản trị viên chưa có luồng thì duyệt ngay dù có lý do', () => {
+    const reasons = [{ code: 'DISCOUNT_OVER_LIMIT' as const, message: 'x' }];
+    expect(quoteProgressSteps(version(), nameOf, [], undefined, 'flow')[1].sub).toBe('Theo quy trình');
+    expect(quoteProgressSteps(version(), nameOf, reasons, undefined, 'flow')[1].sub).toBe('Theo quy trình');
+    expect(quoteProgressSteps(version(), nameOf, reasons, undefined, 'admin')[1].sub).toBe('Duyệt ngay (quản trị viên)');
+    expect(quoteProgressSteps(version(), nameOf, [], undefined, 'admin')[1].sub).toBe('Không cần duyệt');
+  });
+
+  it('Đã duyệt thẳng mà vẫn có lý do cần duyệt: ghi là quản trị viên trình, không nói không vượt ngưỡng', () => {
+    const approvalReasons = [{ code: 'DISCOUNT_OVER_LIMIT' as const, message: 'x' }];
+    const approved = quoteProgressSteps(version({ status: 'APPROVED', approvedAt: '2026-11-04', approvalReasons }), nameOf);
+    expect(approved[1].sub).toBe('Quản trị viên trình, duyệt thẳng');
   });
 
   it('Chờ duyệt, bị từ chối: bước duyệt hiện người và ngày từ chối, các bước sau bỏ qua', () => {

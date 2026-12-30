@@ -32,8 +32,8 @@ Muốn duyệt lần lượt thì thêm nhiều bước.
 Biên lợi nhuận tính theo phần trăm (nhập 40 là 40%); báo giá thiếu giá vốn thì không có biên và rơi vào nhánh "Còn lại".
 
 ## Ngưỡng
-Ngưỡng duyệt báo giá (hạn mức chiết khấu theo vai, biên tối thiểu, so lệch phương án kinh doanh) là **một phần của quy trình Báo giá**: thẻ **Ngưỡng** trong trình
-thiết kế (và trang `#settings/approval-flows/thresholds` khi chưa có quy trình). Một bộ cho cả công ty, lưu ở chỗ cũ (`crm_schema.settings`, khoá `quote.approval`).
+Ngưỡng duyệt báo giá (hạn mức chiết khấu theo vai, biên tối thiểu, so lệch phương án kinh doanh) chỉ sửa ở một chỗ: trang `#settings/approval-flows/thresholds`,
+mở bằng nút **Ngưỡng duyệt** ở dòng trạng thái đầu trang Quy trình duyệt. Một bộ cho cả công ty, lưu ở chỗ cũ (`crm_schema.settings`, khoá `quote.approval`).
 Điều kiện "Vượt ngưỡng duyệt hiện hành" trong sơ đồ dùng bộ này. Phần "Cách duyệt" (gắn tay quy trình) đã bỏ khỏi giao diện.
 
 ## Quyền (nhóm Kinh doanh, không đi theo `crm.manage`)

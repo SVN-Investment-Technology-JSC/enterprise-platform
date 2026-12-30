@@ -22,9 +22,19 @@ export type ProcedureQuoteApprovalProps = Omit<
   readonly onDecided: (finished: boolean) => void;
   /** Hồ sơ hoặc báo giá đã đổi trước khi bấm: tải lại dữ liệu bên ngoài. */
   readonly onStale?: () => void;
+  /** Duyệt được tại đây thì bỏ liên kết phụ sang Quy trình; chưa duyệt được tại đây thì liên kết vẫn hiện. */
+  readonly hideProcedureLink?: boolean;
 };
 
-export function ProcedureQuoteApproval({ instanceId, procedureHref, onDecided, onStale, extra, ...panel }: ProcedureQuoteApprovalProps) {
+export function ProcedureQuoteApproval({
+  instanceId,
+  procedureHref,
+  onDecided,
+  onStale,
+  hideProcedureLink,
+  extra,
+  ...panel
+}: ProcedureQuoteApprovalProps) {
   const [options, setOptions] = useState<ProcedureDecisionOptions>();
   /** Cùng một quyết định bấm lại (mất mạng) dùng lại khoá, để Quy trình không ghi hai lần. */
   const keys = useRef(new Map<string, string>());
@@ -72,7 +82,8 @@ export function ProcedureQuoteApproval({ instanceId, procedureHref, onDecided, o
       onDecided(finished);
     } catch (cause) {
       const status = (cause as { statusCode?: number } | null)?.statusCode;
-      if (status === 403 || status === 409) {
+      // 404: người duyệt ngoài phạm vi đã hết lượt (hồ sơ được xử lý nơi khác).
+      if (status === 403 || status === 404 || status === 409) {
         void load();
         onStale?.();
       }
@@ -91,7 +102,7 @@ export function ProcedureQuoteApproval({ instanceId, procedureHref, onDecided, o
       onApprove={inline && options?.canApprove ? decide('approve') : undefined}
       onReject={inline && options?.canReject ? decide('reject') : undefined}
       extra={
-        inline ? (
+        inline && !hideProcedureLink ? (
           <>
             {extra}
             <a className={styles.buttonGhost} href={procedureHref}>

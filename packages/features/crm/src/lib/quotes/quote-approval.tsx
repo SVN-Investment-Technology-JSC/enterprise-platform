@@ -23,8 +23,14 @@ import local from './quote-workspace.module.scss';
 
 /** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
 export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
-  const { people } = useCrm();
-  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck, waitingNames(waiting, people)?.short);
+  const { people, capabilities } = useCrm();
+  const steps = quoteProgressSteps(
+    detail.version,
+    (userId) => personName(people, userId),
+    detail.approvalCheck,
+    waitingNames(waiting, people)?.short,
+    detail.approvalFlow ? 'flow' : capabilities.isTenantAdmin ? 'admin' : undefined,
+  );
   return (
     <div className={local.progress}>
       <Steps steps={steps} aria-label={`Tiến độ phiên bản ${detail.version.versionNo}`} />
@@ -37,6 +43,7 @@ export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waitin
  * `QuoteApprovalPanels` ngay dưới đầu trang.
  */
 export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
+  const { capabilities } = useCrm();
   if (detail.version.status !== 'DRAFT') return null;
   // Có luồng duyệt Hoạt động thì luồng quyết định ai duyệt (kể cả khi không vượt ngưỡng): báo rõ để người lập biết trước.
   if (detail.approvalFlow) {
@@ -47,8 +54,17 @@ export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
     );
   }
   if (!detail.approvalCheck) return null;
+  // Chưa có luồng Hoạt động thì máy chủ duyệt thẳng khi quản trị viên tenant trình, dù có lý do cần duyệt.
   return detail.approvalCheck.length ? (
-    <Callout tone="warning" role="status" title="Báo giá này cần duyệt khi gửi:">
+    <Callout
+      tone="warning"
+      role="status"
+      title={
+        capabilities.isTenantAdmin
+          ? 'Bạn là quản trị viên nên báo giá được duyệt ngay khi trình. Người khác sẽ phải chờ duyệt vì:'
+          : 'Báo giá này cần duyệt khi gửi:'
+      }
+    >
       <ul className={local.reasonList}>
         {detail.approvalCheck.map((reason) => (
           <li key={`${reason.code}-${reason.message}`}>{reason.message}</li>
@@ -149,6 +165,8 @@ export function QuoteApprovalPanels({
           rejectLabel="Từ chối duyệt"
           onDecided={onReload}
           onStale={onReload}
+          // Mở được chỉ vì đến lượt duyệt (ngoài phạm vi): không dẫn sang phân hệ Quy trình mà họ có thể không vào được.
+          hideProcedureLink={detail.approverOnly}
         />
       ) : (
       <ApprovalPanel
