@@ -29,6 +29,7 @@ import { isUuid, requireUuid } from './connect-messaging.js';
 import type { RateStore } from './connect-rate-limiter.js';
 import { staffCan, type StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
+import { foldSql } from './connect-fold-sql.js';
 import { blindSearchCondition, collectSearchMatches } from '@enterprise-platform/platform-chat/message-crypto';
 import {
   countQuickReplies,
@@ -58,14 +59,7 @@ const SEARCH_PAGE_MAX = 50;
 const SEARCH_MAX_LENGTH = 100;
 const NOT_READY = 'Tính năng này chưa sẵn sàng cho doanh nghiệp của bạn, vui lòng thử lại sau khi hệ thống được cập nhật.';
 
-/** Bỏ dấu tiếng Việt trong SQL (tìm "bao gia" ra "báo giá") mà không cần tiện ích `unaccent`: `translate` từng ký tự có dấu sang ký tự không dấu. */
-const VN_LETTERS: ReadonlyArray<readonly [string, string]> = [
-  ['àáạảãâầấậẩẫăằắặẳẵ', 'a'], ['èéẹẻẽêềếệểễ', 'e'], ['ìíịỉĩ', 'i'], ['òóọỏõôồốộổỗơờớợởỡ', 'o'], ['ùúụủũưừứựửữ', 'u'], ['ỳýỵỷỹ', 'y'], ['đ', 'd'],
-];
-/** Chữ có dấu (thường và HOA: `lower()` của DB dùng LC_CTYPE "C" không hạ chữ HOA có dấu) và chữ không dấu tương ứng, cùng độ dài. */
-export const VN_ACCENTED = VN_LETTERS.map(([chars]) => chars + chars.toUpperCase()).join('');
-export const VN_PLAIN = VN_LETTERS.map(([chars, plain]) => plain.repeat(chars.length * 2)).join('');
-const foldSql = (expr: string) => `translate(lower(${expr}), '${VN_ACCENTED}', '${VN_PLAIN}')`;
+export { VN_ACCENTED, VN_PLAIN } from './connect-fold-sql.js';
 
 /** Câu tìm đã gọn khoảng trắng (chưa bỏ dấu); null khi rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH`. */
 function searchText(q: unknown): string | null {

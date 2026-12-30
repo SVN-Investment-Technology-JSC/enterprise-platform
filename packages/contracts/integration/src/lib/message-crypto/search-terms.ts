@@ -62,6 +62,23 @@ export function containsInsensitive(text: string, query: string): boolean {
   return text.normalize('NFC').toLowerCase().includes(query.normalize('NFC').toLowerCase());
 }
 
+/** Chữ thường NFC bỏ dấu tiếng Việt (đ → d): khoá so khớp "không phân biệt dấu" ("thong bao" khớp "Thông báo"). */
+export function foldSearchText(text: string): string {
+  return foldDiacritics(text.normalize('NFC').toLowerCase());
+}
+
+/** Lọc lại không phân biệt hoa thường VÀ không phân biệt dấu (chứa chuỗi con), như tìm của Zalo. */
+export function containsFolded(text: string, query: string): boolean {
+  return foldSearchText(text).includes(foldSearchText(query));
+}
+
+/** Như `containsFolded` nhưng coi mọi ký tự không phải chữ/số (`_`, `-`, `.`, khoảng trắng...) là một khoảng trắng: "Thong_Bao_Ford.docx" khớp "thong bao". */
+export function containsFoldedWords(text: string, query: string): boolean {
+  const words = (value: string) => ` ${foldSearchText(value).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+  const needle = words(query).trim();
+  return needle.length > 0 && words(text).includes(needle);
+}
+
 /** Số ký tự như `char_length` của Postgres (điểm mã Unicode), để kiểm độ dài bản rõ đúng như ràng buộc CHECK cũ. */
 export function plainLength(value: string): number {
   return Array.from(value).length;

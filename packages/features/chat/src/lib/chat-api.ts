@@ -24,6 +24,9 @@ import {
   type ChatPinList,
   type ChatReadAllResponse,
   type ChatSaveMessageResponse,
+  type ChatGlobalFileSearchPage,
+  type ChatGlobalMessageSearchPage,
+  type ChatMyGroupsResponse,
   type ChatSavedMessagePage,
   type ChatSavedMessagesQuery,
   type ChatSettings,
@@ -185,6 +188,21 @@ export const chatApi = {
     const suffix = query.toString();
     return request<ChatSavedMessagePage>(`${CHAT_API_ROOT}/saved-messages${suffix ? `?${suffix}` : ''}`);
   },
+  /** Ô tìm của danh sách chat (như Zalo): tin chữ trên mọi cuộc mình tham gia, không phân biệt dấu; trang kế `before` = `nextBefore`. */
+  searchAllMessages: (q: string, options: { readonly before?: string | null; readonly limit?: number } = {}) => {
+    const query = new URLSearchParams({ q });
+    if (options.before) query.set('before', options.before);
+    if (options.limit) query.set('limit', String(options.limit));
+    return request<ChatGlobalMessageSearchPage>(`${CHAT_API_ROOT}/search/messages?${query.toString()}`);
+  },
+  /** Ô tìm của danh sách chat, phần "File": tệp đã gửi theo tên, không phân biệt dấu. */
+  searchAllFiles: (q: string, options: { readonly limit?: number } = {}) => {
+    const query = new URLSearchParams({ q });
+    if (options.limit) query.set('limit', String(options.limit));
+    return request<ChatGlobalFileSearchPage>(`${CHAT_API_ROOT}/search/files?${query.toString()}`);
+  },
+  /** "Nhóm của tôi (N)": mọi nhóm mình đang tham gia, kể cả nhóm đã ẩn. */
+  myGroups: () => request<ChatMyGroupsResponse>(`${CHAT_API_ROOT}/groups`),
   /** "Đánh dấu chưa đọc từ tin này": trả số chưa đọc mới của cuộc (mở/đọc lại cuộc là hết). */
   markUnreadFrom: (id: string) => request<ChatMarkUnreadResponse>(`${message(id)}/unread`, { method: 'POST' }),
   /** Chuyển tiếp tin (chữ và tệp) sang các cuộc khác của mình. */

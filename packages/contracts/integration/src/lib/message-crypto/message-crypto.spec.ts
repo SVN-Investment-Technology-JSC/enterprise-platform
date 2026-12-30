@@ -14,7 +14,7 @@ import {
 import { parseMessageCryptoConfig, setMessageCryptoConfigForTests } from './config.js';
 import { openJsonGroup, openJsonKeys, sealJsonGroup, sealJsonKeys } from './json-fields.js';
 import { blindSearchCondition, collectSearchMatches } from './search.js';
-import { containsInsensitive, foldDiacritics, indexTerms, plainLength, queryTerms, searchWords } from './search-terms.js';
+import { containsFolded, containsFoldedWords, containsInsensitive, foldDiacritics, foldSearchText, indexTerms, plainLength, queryTerms, searchWords } from './search-terms.js';
 import { MESSAGE_UNREADABLE_TEXT, messageCipher, plainMessageCipher, type Queryable } from './tenant-cipher.js';
 
 const key32 = () => randomBytes(32).toString('base64');
@@ -319,5 +319,21 @@ describe('điều kiện tìm và gom kết quả', () => {
     expect(result.hasMore).toBe(true);
     const tail = await collectSearchMatches(fetch, (n) => n > 195, 10);
     expect(tail).toEqual({ rows: [196, 197, 198, 199], hasMore: false });
+  });
+});
+
+describe('so khớp không phân biệt dấu (tìm như Zalo)', () => {
+  it('bỏ dấu, hạ chữ thường, đ → d; chứa chuỗi con', () => {
+    expect(foldSearchText('Thông BÁO Đường')).toBe('thong bao duong');
+    expect(containsFolded('Anh xem THÔNG BÁO nộp thuế', 'thong bao')).toBe(true);
+    expect(containsFolded('Anh xem THÔNG BÁO nộp thuế', 'NỘP thue')).toBe(true);
+    expect(containsFolded('Anh xem thông báo', 'bao gia')).toBe(false);
+  });
+  it('tên tệp: `_`, `-`, `.` coi như khoảng trắng', () => {
+    expect(containsFoldedWords('Thong_Bao_Thanh_Ly_Xe_Ford.docx', 'thong bao')).toBe(true);
+    expect(containsFoldedWords('Giấy thông báo nộp thuế.PDF', 'thue pdf')).toBe(true);
+    expect(containsFoldedWords('BPPVC-Thong bao hoan thanh.docx', 'thong ba')).toBe(true);
+    expect(containsFoldedWords('Bao_cao.xlsx', 'thong bao')).toBe(false);
+    expect(containsFoldedWords('Bao_cao.xlsx', '__')).toBe(false);
   });
 });

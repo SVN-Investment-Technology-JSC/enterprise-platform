@@ -11,7 +11,7 @@ import {
   type AuditSettingsView,
   type AuditVerifyResult,
 } from '@enterprise-platform/contracts-identity';
-import { DataGrid, SearchableSelect, type DataGridColumn } from '@enterprise-platform/shared-ui';
+import { AppIcon, DataGrid, SearchableSelect, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Archive, Download, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -183,21 +183,21 @@ export function AuditLogView({ mode, initialActorId = '', compact = false }: { m
         </div>
         <input aria-label="Tìm" className={`${INPUT} w-44`} placeholder="Tìm thao tác, IP…" value={filters.q} onChange={(e) => set('q', e.target.value)} />
         <button type="submit" className={PRIMARY} disabled={Boolean(busy)}>
-          <Search className="size-4" />
+          <AppIcon slot="audit.search" fallback={Search} className="size-4" />
           Lọc
         </button>
         <button type="button" className={BTN} disabled={Boolean(busy)} onClick={() => void exportCsv()}>
-          <Download className="size-4" />
+          <AppIcon slot="audit.export" fallback={Download} className="size-4" />
           Xuất CSV
         </button>
         {mode === 'admin' ? (
           <>
             <button type="button" className={BTN} disabled={Boolean(busy)} onClick={() => void runVerify()}>
-              <ShieldCheck className="size-4" />
+              <AppIcon slot="audit.verify" fallback={ShieldCheck} className="size-4" />
               Kiểm tra toàn vẹn
             </button>
             <button type="button" className={BTN} onClick={() => void openArchives()}>
-              <Archive className="size-4" />
+              <AppIcon slot="audit.archive" fallback={Archive} className="size-4" />
               Bản lưu trữ
             </button>
           </>
@@ -230,7 +230,7 @@ export function AuditLogView({ mode, initialActorId = '', compact = false }: { m
       {cursor ? (
         <div className="mt-2 flex justify-center">
           <button type="button" className={BTN} disabled={Boolean(busy)} onClick={() => void load(cursor)}>
-            <RefreshCw className="size-4" />
+            <AppIcon slot="audit.refresh" fallback={RefreshCw} className="size-4" />
             {busy === 'more' ? 'Đang tải…' : 'Tải thêm'}
           </button>
         </div>
@@ -267,7 +267,7 @@ export function AuditLogView({ mode, initialActorId = '', compact = false }: { m
                       className={BTN}
                       onClick={() => void downloadAuditArchive(archive.month).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tải được.'))}
                     >
-                      <Download className="size-4" />
+                      <AppIcon slot="audit.export" fallback={Download} className="size-4" />
                       Tải
                     </button>
                   )}

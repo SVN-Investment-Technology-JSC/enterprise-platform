@@ -6,6 +6,7 @@ import {
   type ChatCallMeta,
   type ChatConversationKind,
   type ChatConversationView,
+  type ChatGlobalFileHit,
   type ChatMemberRole,
   type ChatMemberView,
   type ChatGroupSettings,
@@ -28,7 +29,9 @@ import {
   MESSAGE_FIELDS,
   blindSearchCondition,
   collectSearchMatches,
-  containsInsensitive,
+  containsFolded,
+  containsFoldedWords,
+  foldSearchText,
   messageCipher,
   openJsonKeys,
   openLocationMeta,
@@ -810,9 +813,11 @@ export async function listConversations(
   db: ChatDb,
   userId: string,
   conversationId?: string,
-  options: { readonly hides?: boolean } = {},
+  options: { readonly hides?: boolean; readonly includeHidden?: boolean } = {},
 ): Promise<ChatConversationView[]> {
   const notHidden = options.hides ? `AND ${notHiddenFor('x', '$1')}` : '';
+  // "Nhóm của tôi" cần cả cuộc đã "Ẩn trò chuyện"; danh sách chat thì chỉ hiện cuộc ẩn khi có tin mới hơn mốc ẩn.
+  const hiddenFilter = options.includeHidden ? '' : `AND ($2::uuid IS NOT NULL OR mine.hidden_at IS NULL OR last.created_at > mine.hidden_at)`;
   const result = await db.query<ListRow>(
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
@@ -876,7 +881,7 @@ export async function listConversations(
           LIMIT 1
        ) last ON true
       WHERE ($2::uuid IS NULL OR mine.id = $2::uuid)
-        AND ($2::uuid IS NOT NULL OR mine.hidden_at IS NULL OR last.created_at > mine.hidden_at)
+        ${hiddenFilter}
       ORDER BY (mine.pinned_at IS NOT NULL) DESC, (mine.kind = 'company' OR mine.company_wide) DESC, mine.pinned_at DESC NULLS LAST,
                GREATEST(COALESCE(mine.last_message_at, mine.created_at), mine.cleared_at) DESC, mine.id`,
     [userId, conversationId ?? null],
@@ -1060,16 +1065,17 @@ export async function searchMessages(
   clearedAt: string | null = null,
   viewer: MessageViewer | null = null,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
-  // Tin đã mã hoá: lấy ứng viên theo chỉ mục tìm kiếm mù rồi giải mã, lọc lại đúng như ILIKE cũ; tin bản rõ cũ vẫn lọc bằng ILIKE.
+  // Không phân biệt dấu (như Zalo: "thong bao" ra "Thông báo"). Tin đã mã hoá: ứng viên theo chỉ mục tìm kiếm mù (biến thể bỏ dấu) rồi giải mã,
+  // lọc lại bằng bản bỏ dấu; tin bản rõ cũ lọc bằng bản bỏ dấu trong SQL.
   const cipher = await messageCipher(db);
   const condition = blindSearchCondition({
     cipher,
     field: BODY,
     query,
-    accentSensitive: true,
+    accentSensitive: false,
     tokensColumn: 'm.search_tokens',
     bodyColumn: 'm.body',
-    plainPredicate: 'm.body ILIKE $2',
+    plainPredicate: `${foldSql('m.body')} LIKE $2`,
     nextParam: 7,
   });
   // Tham số người xem đặt sau các tham số của điều kiện tìm mù (số lượng thay đổi theo từ khoá).
@@ -1091,13 +1097,144 @@ export async function searchMessages(
               ${hidesFor ? `AND ${notHiddenFor('m', hideParam)}` : ''}
             ORDER BY m.created_at DESC, m.id DESC
             LIMIT $3`,
-          [conversationId, `%${escapeLike(query)}%`, size, before, clearedAt, after?.id ?? null, ...condition.params, ...(hidesFor ? [hidesFor] : [])],
+          [conversationId, `%${escapeLike(foldSearchText(query))}%`, size, before, clearedAt, after?.id ?? null, ...condition.params, ...(hidesFor ? [hidesFor] : [])],
         )
       ).rows,
-    (row) => containsInsensitive(cipher.open(BODY, row.body), query),
+    (row) => containsFolded(cipher.open(BODY, row.body), query),
     limit,
   );
   return { messages: await hydrate(db, found.rows, viewer), hasMore: found.hasMore };
+}
+
+/** Bỏ dấu tiếng Việt trong SQL (tìm "thong bao" ra "thông báo") mà không cần tiện ích `unaccent`: `translate` từng ký tự có dấu sang không dấu. */
+const VN_LETTERS: ReadonlyArray<readonly [string, string]> = [
+  ['àáạảãâầấậẩẫăằắặẳẵ', 'a'], ['èéẹẻẽêềếệểễ', 'e'], ['ìíịỉĩ', 'i'], ['òóọỏõôồốộổỗơờớợởỡ', 'o'], ['ùúụủũưừứựửữ', 'u'], ['ỳýỵỷỹ', 'y'], ['đ', 'd'],
+];
+/** Chữ có dấu (thường và HOA: `lower()` của DB dùng LC_CTYPE "C" không hạ chữ HOA có dấu) và chữ không dấu tương ứng, cùng độ dài. */
+const VN_ACCENTED = VN_LETTERS.map(([chars]) => chars + chars.toUpperCase()).join('');
+const VN_PLAIN = VN_LETTERS.map(([chars, plain]) => plain.repeat(chars.length * 2)).join('');
+const foldSql = (expr: string) => `translate(lower(${expr}), '${VN_ACCENTED}', '${VN_PLAIN}')`;
+
+/**
+ * Các cuộc người dùng `$1` đang tham gia kèm mốc "Xoá lịch sử" của họ: nhóm/1-1 còn là thành viên, cuộc chung toàn công ty thì ai cũng ở trong
+ * (như `listConversations`).
+ */
+const MY_CONVERSATIONS = `mine AS (
+       SELECT c.id, m.cleared_at FROM chat_schema.conversations c
+         JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
+        WHERE c.kind <> 'company'
+       UNION ALL
+       SELECT c.id, m.cleared_at FROM chat_schema.conversations c
+         LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1
+        WHERE c.kind = 'company'
+     )`;
+
+/**
+ * Tìm tin chữ trên MỌI cuộc người xem đang tham gia (ô tìm của danh sách chat, như Zalo), mới → cũ, không phân biệt hoa thường và dấu. Bỏ tin đã thu
+ * hồi, tin hệ thống, tin trước mốc "Xoá lịch sử" của cuộc đó, tin chỉ dành cho người khác (`audience`) và tin người xem đã "Xoá chỉ ở phía tôi".
+ * `before` là id tin cuối trang trước.
+ */
+export async function searchAllMessages(
+  db: ChatDb,
+  viewer: MessageViewer,
+  query: string,
+  before: string | null,
+  limit: number,
+): Promise<{ hits: { conversationId: string; message: ChatMessageView }[]; hasMore: boolean }> {
+  const cipher = await messageCipher(db);
+  const condition = blindSearchCondition({
+    cipher,
+    field: BODY,
+    query,
+    accentSensitive: false,
+    tokensColumn: 'm.search_tokens',
+    bodyColumn: 'm.body',
+    plainPredicate: `${foldSql('m.body')} LIKE $2`,
+    nextParam: 6,
+  });
+  const found = await collectSearchMatches<MessageRow>(
+    async (after, size) =>
+      (
+        await db.query<MessageRow>(
+          `WITH ${MY_CONVERSATIONS}
+           ${MESSAGE_SELECT}
+            JOIN mine ON mine.id = m.conversation_id
+            WHERE m.kind = 'text' AND NOT m.is_deleted
+              AND (mine.cleared_at IS NULL OR m.created_at > mine.cleared_at)
+              AND ${visibleTo('m', '$1')}
+              AND ${condition.sql}
+              AND ($4::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid))
+              AND ($5::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $5::uuid))
+              ${viewer.actions ? `AND ${notHiddenFor('m', '$1')}` : ''}
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT $3`,
+          [viewer.userId, `%${escapeLike(foldSearchText(query))}%`, size, before, after?.id ?? null, ...condition.params],
+        )
+      ).rows,
+    (row) => containsFolded(cipher.open(BODY, row.body), query),
+    limit,
+  );
+  const messages = await hydrate(db, found.rows, viewer);
+  return { hits: messages.map((message) => ({ conversationId: message.conversationId, message })), hasMore: found.hasMore };
+}
+
+/**
+ * Tìm tệp đã gửi theo tên (không phân biệt hoa thường và dấu) trên mọi cuộc người xem đang tham gia, mới → cũ. Tên tệp có thể đã mã hoá và không
+ * có chỉ mục tìm kiếm mù, nên đọc `scan` tệp gần nhất rồi giải mã, lọc lại.
+ */
+export async function searchAllFiles(
+  db: ChatDb,
+  viewer: MessageViewer,
+  query: string,
+  limit: number,
+  scan: number,
+): Promise<{ hits: ChatGlobalFileHit[]; hasMore: boolean }> {
+  const cipher = await messageCipher(db);
+  const rows = (
+    await db.query<{ id: string; message_id: string; conversation_id: string; file_name: string; content_type: string; size_bytes: string; is_image: boolean; sender_id: string; created_at: Date | string }>(
+      `WITH ${MY_CONVERSATIONS}
+       SELECT a.id, a.message_id, m.conversation_id, a.file_name, a.content_type, a.size_bytes, a.is_image, m.sender_id, m.created_at
+         FROM chat_schema.attachments a
+         JOIN chat_schema.messages m ON m.id = a.message_id
+         JOIN mine ON mine.id = m.conversation_id
+        WHERE NOT m.is_deleted
+          AND (mine.cleared_at IS NULL OR m.created_at > mine.cleared_at)
+          AND ${visibleTo('m', '$1')}
+          ${viewer.actions ? `AND ${notHiddenFor('m', '$1')}` : ''}
+        ORDER BY m.created_at DESC, a.id
+        LIMIT $2`,
+      [viewer.userId, scan],
+    )
+  ).rows;
+  const hits: ChatGlobalFileHit[] = [];
+  for (const row of rows) {
+    const fileName = cipher.open(FILE_NAME, row.file_name);
+    // Tên tệp hay nối từ bằng `_`, `-`, `.` ("Thong_Bao_Ford.docx"): so theo từ, như Zalo.
+    if (!containsFoldedWords(fileName, query)) continue;
+    hits.push({
+      conversationId: row.conversation_id,
+      messageId: row.message_id,
+      senderId: row.sender_id,
+      createdAt: new Date(row.created_at).toISOString(),
+      attachment: { id: row.id, fileName, contentType: row.content_type, sizeBytes: Number(row.size_bytes), isImage: row.is_image },
+    });
+    if (hits.length > limit) break;
+  }
+  return { hits: hits.slice(0, limit), hasMore: hits.length > limit };
+}
+
+/** "Nhóm của tôi": mọi nhóm và cuộc chung toàn công ty người dùng đang tham gia, KỂ CẢ cuộc đã "Ẩn trò chuyện", sắp theo tên. */
+export async function listMyGroups(
+  db: ChatDb,
+  userId: string,
+  options: { readonly hides?: boolean } = {},
+): Promise<{ groups: ChatConversationView[]; hiddenIds: string[] }> {
+  const all = await listConversations(db, userId, undefined, { ...options, includeHidden: true });
+  const groups = all
+    .filter((conversation) => conversation.kind === 'group' || conversation.kind === 'company')
+    .sort((a, b) => (a.title ?? CHAT_COMPANY_TITLE).localeCompare(b.title ?? CHAT_COMPANY_TITLE, 'vi'));
+  const visible = new Set((await listConversations(db, userId, undefined, options)).map((conversation) => conversation.id));
+  return { groups, hiddenIds: groups.filter((group) => !visible.has(group.id)).map((group) => group.id) };
 }
 
 /** Doanh nghiệp đã có bảng tin ghim (migration 0023)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */

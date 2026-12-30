@@ -50,7 +50,8 @@ import { ConnectScope, type ScopeActor } from './connect-scope.js';
 import { ConnectPrivacy, liveMessageSql } from './connect-privacy.js';
 import { MessageActionsSchema, notHiddenSql, readMessageSettings, savedMessageIds } from './connect-message-actions.store.js';
 import type { StoredLocation } from '@enterprise-platform/platform-chat/location';
-import { blindSearchCondition, collectSearchMatches, containsInsensitive } from '@enterprise-platform/platform-chat/message-crypto';
+import { blindSearchCondition, collectSearchMatches, containsFolded, foldSearchText } from '@enterprise-platform/platform-chat/message-crypto';
+import { foldSql } from './connect-fold-sql.js';
 import { ConnectReminders } from './connect-reminders.js';
 import { ConnectLocations, connectLocationView, insertFirstPoint, pointsReady, prepareConnectLocation, type StoredConnectLocation } from './connect-location.js';
 
@@ -738,11 +739,12 @@ export class ConnectChat {
     const columns = await this.privacy.columns(tenantId, db);
     const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
     const hidden = notHiddenSql(await this.actionsSchema.ready(tenantId, db), 'm', '$2', '$3');
-    // Tin đã mã hoá: ứng viên theo chỉ mục tìm kiếm mù, giải mã rồi lọc lại đúng như ILIKE cũ; tin bản rõ cũ vẫn lọc bằng ILIKE.
+    // Không phân biệt dấu (như Zalo, cùng kiểu với chat nội bộ): tin đã mã hoá lấy ứng viên theo chỉ mục tìm kiếm mù (biến thể bỏ dấu) rồi giải mã,
+    // lọc lại bằng bản bỏ dấu; tin bản rõ cũ lọc bằng bản bỏ dấu trong SQL.
     const cipher = await store.messageCipher(db);
     const condition = blindSearchCondition({
-      cipher, field: store.CONNECT_FIELDS.body, query: q, accentSensitive: true,
-      tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: 'm.body ILIKE $4', nextParam: 8,
+      cipher, field: store.CONNECT_FIELDS.body, query: q, accentSensitive: false,
+      tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: `${foldSql('m.body')} LIKE $4`, nextParam: 8,
     });
     const found = await collectSearchMatches<store.MessageRow>(
       async (after, size) =>
@@ -752,9 +754,9 @@ export class ConnectChat {
             WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.kind = 'text' AND ${condition.sql} AND m.seq > coalesce(p.cleared_seq, 0) AND ($5::bigint IS NULL OR m.seq < $5)${hidden}
               AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
             ORDER BY m.seq DESC LIMIT $6`,
-          [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, after ? Number(after.seq) : beforeSeq, size, cutoff, ...condition.params],
+          [access.conversation.id, viewer.type, viewer.id, `%${foldSearchText(q).replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, after ? Number(after.seq) : beforeSeq, size, cutoff, ...condition.params],
         )).rows),
-      (row) => containsInsensitive(row.body, q),
+      (row) => containsFolded(row.body, q),
       CHAT_SEARCH_PAGE_SIZE,
     );
     return { messages: await this.messageViews(tenantId, viewer, found.rows), hasMore: found.hasMore };

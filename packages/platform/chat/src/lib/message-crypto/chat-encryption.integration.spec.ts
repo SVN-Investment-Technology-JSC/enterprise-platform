@@ -194,12 +194,13 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     const links = await chat.shared(an, direct.id, { kind: 'link' });
     expect(links.items.map((item) => item.url)).toEqual(['https://erp.vn/bg']);
 
-    // Tìm: như ILIKE cũ (không phân biệt hoa thường, phân biệt dấu); gõ dở vẫn ra.
+    // Tìm: không phân biệt hoa thường VÀ dấu (như Zalo, góp ý 31/12: "bao gia" ra "Báo giá"); gõ dở vẫn ra.
     const search = async (q: string) => (await chat.searchMessages(an, direct.id, { q })).messages.map((m) => m.id);
     expect(await search('hợp đồ')).toEqual([first.message.id]);
     expect(await search('HỢP ĐỒNG THÁNG')).toEqual([first.message.id]);
     expect(await search('báo')).toEqual([reply.message.id, first.message.id]);
-    expect(await search('bao gia')).toEqual([]);
+    expect(await search('bao gia')).toEqual([reply.message.id, first.message.id]);
+    expect(await search('HOP DONG thang')).toEqual([first.message.id]);
     expect(await search('erp.vn/bg')).toEqual([first.message.id]);
     expect(await search('://')).toEqual([first.message.id]);
     // Khác biệt đã ghi trong tài liệu: từ đầu của cụm tìm phải là đầu một từ.

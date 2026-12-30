@@ -267,7 +267,7 @@ Cách đã chọn là **chỉ mục mù (blind index)**, rồi **giải mã và 
   HMAC mỗi tin.
 - **Khi tìm.** HMAC tiền tố của từng từ gõ vào lọc ra ứng viên (`search_tokens @> ...`, có chỉ mục GIN). Ứng viên được giải mã và lọc lại bằng
   bản rõ, giữ đúng ngữ nghĩa cũ ở từng nơi:
-  - tìm trong một cuộc (chat nội bộ và Connect): như `ILIKE '%q%'`, không phân biệt hoa thường, **có** phân biệt dấu;
+  - tìm trong một cuộc (chat nội bộ và Connect, từ 31/12), ô tìm chung của danh sách chat (`GET chat/search/messages`, `search/files`) và hộp thư nhân viên: không phân biệt hoa thường **và không phân biệt dấu** (như Zalo; ứng viên theo biến thể bỏ dấu, lọc lại bằng `containsFolded`);
   - tìm trên mọi cuộc của Connect: bỏ dấu ("bao gia" ra "báo giá");
   - tìm ở hộp thư nhân viên theo tin cuối: `preview_tokens`, như ILIKE.
 - **Tin bản rõ cũ** (chưa chuyển) vẫn tìm bằng điều kiện cũ trên `body`. Vì vậy trong lúc job đang chạy, tìm kiếm vẫn đầy đủ.
