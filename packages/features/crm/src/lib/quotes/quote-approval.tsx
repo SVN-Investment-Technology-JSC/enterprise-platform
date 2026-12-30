@@ -124,7 +124,8 @@ export function QuoteApprovalPanels({
   /** Người xem được duyệt trực tiếp báo giá này (theo `quoteActions`). */
   canDecideQuote: boolean;
   onDecideQuote: (decision: QuoteDecision, comment: string) => Promise<void>;
-  onReload: () => void;
+  /** Tải lại báo giá; `decided` khi người xem vừa tự ghi quyết định và đã được báo kết quả. */
+  onReload: (decided?: boolean) => void;
   /** Sang tab Phương án kinh doanh và cuộn tới. */
   onOpenBusinessPlan?: () => void;
 }) {
@@ -163,8 +164,8 @@ export function QuoteApprovalPanels({
           facts={facts}
           approveLabel="Duyệt báo giá"
           rejectLabel="Từ chối duyệt"
-          onDecided={onReload}
-          onStale={onReload}
+          onDecided={() => onReload(true)}
+          onStale={() => onReload()}
           // Mở được chỉ vì đến lượt duyệt (ngoài phạm vi): không dẫn sang phân hệ Quy trình mà họ có thể không vào được.
           hideProcedureLink={detail.approverOnly}
         />
@@ -213,7 +214,7 @@ export function QuoteApprovalPanels({
       try {
         await businessPlanAction(detail.id, version.versionNo, action, { version: plan.version, reason: comment || undefined });
         toast.success(action === 'approve' ? 'Đã duyệt phương án kinh doanh.' : 'Đã từ chối phương án kinh doanh.');
-        onReload();
+        onReload(true);
       } catch (cause) {
         // Có người sửa trước, hoặc PAKD đang duyệt qua Quy trình: tải lại báo giá để thấy bản mới, nút Duyệt trên Quy trình.
         if (isPlanConflict(cause) || isPlanInProcedure(cause)) onReload();

@@ -1811,7 +1811,7 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
   });
 
-  it('người duyệt ngoài phạm vi: chỉ xem; duyệt xong hết quyền đọc thì báo đã duyệt và quay về danh sách', async () => {
+  it('người duyệt ngoài phạm vi: chỉ xem; duyệt xong hết quyền đọc thì chỉ báo đã duyệt và quay về danh sách', async () => {
     const back = jest.fn();
     mockApi.getProcedureDecisionOptions.mockResolvedValue({ canApprove: true, canReject: true, stepId: 's1', roleStage: 'A', blocker: null });
     mockApi.decideProcedure.mockResolvedValue({ status: 'completed', currentStepId: null, currentRoleStage: null });
@@ -1831,10 +1831,49 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
 
     fireEvent.click(await within(panel).findByRole('button', { name: /Duyệt báo giá/ }));
     await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
-    expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
-    expect(mockToast.success).toHaveBeenCalledWith(QUOTE_APPROVER_LEFT_TEXT);
+    // Chỉ một thông báo: câu thứ hai sẽ che mất kết quả duyệt.
+    expect(mockToast.success.mock.calls).toEqual([['Đã duyệt báo giá.']]);
     expect(mockToast.error).not.toHaveBeenCalled();
     expect(screen.queryByText('Không tìm thấy báo giá.')).toBeNull();
+  });
+
+  it.each([
+    ['còn bước sau', 'approve', /Duyệt báo giá/, 'running', 'Đã duyệt; hồ sơ chờ bước duyệt tiếp theo.'],
+    ['từ chối', 'reject', /Từ chối duyệt/, 'rejected', 'Đã từ chối duyệt báo giá.'],
+  ])('người duyệt ngoài phạm vi, %s: về danh sách và giữ nguyên câu kết quả', async (_label, action, name, status, message) => {
+    const back = jest.fn();
+    mockApi.getProcedureDecisionOptions.mockResolvedValue({ canApprove: true, canReject: true, stepId: 's1', roleStage: 'A', blocker: null });
+    mockApi.decideProcedure.mockResolvedValue({ status, currentStepId: null, currentRoleStage: null });
+    const detail = fixtureDetail(fixtureVersion({ status: 'PENDING' }), {
+      readOnly: true,
+      approverOnly: true,
+      awaitingMyApproval: procedureTarget,
+    });
+    mockApi.getQuote.mockResolvedValueOnce(detail).mockRejectedValue({ statusCode: 404, message: 'Không tìm thấy báo giá.' });
+    render(<QuoteEditor quoteId="q1" onBack={back} onOpenCustomer={jest.fn()} onOpenOpportunity={jest.fn()} />);
+    const panel = await approvalPanel();
+    const button = await within(panel).findByRole('button', { name });
+    if (action === 'reject') fireEvent.change(within(panel).getByRole('textbox'), { target: { value: 'Giá thấp.' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    expect(mockToast.success.mock.calls).toEqual([[message]]);
+  });
+
+  it('người duyệt ngoài phạm vi: hồ sơ đã xử lý nơi khác thì báo không còn chờ duyệt và quay về danh sách', async () => {
+    const back = jest.fn();
+    mockApi.getProcedureDecisionOptions.mockResolvedValue({ canApprove: true, canReject: true, stepId: 's1', roleStage: 'A', blocker: null });
+    mockApi.decideProcedure.mockRejectedValue({ statusCode: 409, message: 'Hồ sơ đã chuyển bước.' });
+    const detail = fixtureDetail(fixtureVersion({ status: 'PENDING' }), {
+      readOnly: true,
+      approverOnly: true,
+      awaitingMyApproval: procedureTarget,
+    });
+    mockApi.getQuote.mockResolvedValueOnce(detail).mockRejectedValue({ statusCode: 404, message: 'Không tìm thấy báo giá.' });
+    render(<QuoteEditor quoteId="q1" onBack={back} onOpenCustomer={jest.fn()} onOpenOpportunity={jest.fn()} />);
+    const panel = await approvalPanel();
+    fireEvent.click(await within(panel).findByRole('button', { name: /Duyệt báo giá/ }));
+    await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    expect(mockToast.success.mock.calls).toEqual([[QUOTE_APPROVER_LEFT_TEXT]]);
   });
 
   it('PAKD trình riêng chờ mình duyệt: khối duyệt PAKD có nút mở khối PAKD', async () => {
@@ -2507,7 +2546,7 @@ describe('Người đang đến lượt duyệt ngoài phạm vi dữ liệu', (
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt báo giá/ }));
     await waitFor(() => expect(onBack).toHaveBeenCalled());
     expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
-    expect(mockToast.success).toHaveBeenCalledWith('Báo giá không còn chờ bạn duyệt, đã quay về danh sách.');
+    expect(mockToast.success).not.toHaveBeenCalledWith(QUOTE_APPROVER_LEFT_TEXT);
     expect(screen.queryByText('Không tìm thấy báo giá.')).toBeNull();
   });
 });

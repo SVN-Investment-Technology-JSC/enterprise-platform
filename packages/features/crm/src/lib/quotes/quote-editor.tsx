@@ -256,9 +256,10 @@ export function QuoteEditor({
 
   /**
    * Tải lại sau khi duyệt hoặc khi hồ sơ đã đổi. Người chỉ xem được vì đang đến lượt duyệt mà máy chủ trả 404 là đã hết
-   * lượt: quay về danh sách thay vì giữ màn cũ hay báo không tìm thấy.
+   * lượt: quay về danh sách thay vì giữ màn cũ hay báo không tìm thấy. Vừa tự ghi quyết định (`decided`) thì đã có
+   * thông báo kết quả, không báo thêm câu nữa đè lên.
    */
-  function reloadAfterDecision(): void {
+  function reloadAfterDecision(decided = false): void {
     if (!detail?.approverOnly) {
       void load(viewing);
       return;
@@ -268,7 +269,7 @@ export function QuoteEditor({
         toast.error(errorMessage(cause, 'Không tải được báo giá.'));
         return;
       }
-      toast.success(QUOTE_APPROVER_LEFT_TEXT);
+      if (!decided) toast.success(QUOTE_APPROVER_LEFT_TEXT);
       (onBackToTasks ?? onBack)();
     });
   }
