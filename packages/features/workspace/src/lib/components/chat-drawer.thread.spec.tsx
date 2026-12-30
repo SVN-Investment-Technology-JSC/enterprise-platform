@@ -69,6 +69,11 @@ jest.mock('@enterprise-platform/feature-module-shell', () => ({ useAssistantEmbe
 
 const members = [{ userId: ME, role: 'member' }, { userId: AN, role: 'member' }] as unknown as ProjectMember[];
 
+// Thân khung trao đổi tải tách (`lazy`): nạp sẵn một lần để lần render đầu không phải chờ biên dịch module trong CI đang bận (từng quá 1 giây mặc định).
+beforeAll(async () => {
+  await import('./chat-drawer-thread');
+}, 60_000);
+
 beforeEach(() => {
   mockCalls.length = 0;
 });
@@ -76,7 +81,7 @@ beforeEach(() => {
 it('bong bóng, thanh nút rê chuột, menu tin và ô soạn là bộ chung; gửi tin vào đúng kênh công việc', async () => {
   const onChanged = jest.fn();
   render(<ChatDrawer open inline entityType="work_item" entityId="w1" title="CV-1 · Khảo sát" members={members} canWrite currentUserId={ME} projectId="p1" onClose={jest.fn()} onChanged={onChanged} />);
-  const bubble = (await screen.findByText('Đã khảo sát chưa?')).closest('[data-message-id]') as HTMLElement;
+  const bubble = (await screen.findByText('Đã khảo sát chưa?', undefined, { timeout: 10_000 })).closest('[data-message-id]') as HTMLElement;
   expect(mockCalls.some((call) => call.url === '/api/workspace/v1/chat/work_item/w1')).toBe(true);
   expect(within(bubble).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(
     expect.arrayContaining(['Thả tim', 'Thả cảm xúc', 'Trả lời', 'Chuyển tiếp', 'Thêm']),
@@ -98,14 +103,14 @@ it('bong bóng, thanh nút rê chuột, menu tin và ô soạn là bộ chung; g
     }),
   );
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-});
+}, 30_000);
 
 it('chỉ xem: không có ô soạn, hiện câu của nơi gọi', async () => {
   render(
     <ChatDrawer open inline entityType="project" entityId="p1" title="DA-1 · Alpha" members={members} canWrite={false} readOnlyNote="Dự án đã lưu trữ." currentUserId={ME} projectId="p1" onClose={jest.fn()} onChanged={jest.fn()} />,
   );
-  expect(await screen.findByText('Đã khảo sát chưa?')).toBeTruthy();
+  expect(await screen.findByText('Đã khảo sát chưa?', undefined, { timeout: 10_000 })).toBeTruthy();
   expect(mockCalls.some((call) => call.url === '/api/workspace/v1/chat/project/p1')).toBe(true);
   expect(screen.getByText('Dự án đã lưu trữ.')).toBeTruthy();
   expect(screen.queryByRole('textbox')).toBeNull();
-});
+}, 30_000);
