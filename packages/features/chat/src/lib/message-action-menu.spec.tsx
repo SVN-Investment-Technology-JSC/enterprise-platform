@@ -236,15 +236,27 @@ describe('menu tin dùng chung: mở, bàn phím, nhấn giữ, hộp xác nhậ
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
   });
 
-  it('nút "Thêm" mở menu; bấm ra ngoài hoặc cuộn thì đóng', () => {
+  it('nút "Thêm" mở menu; bấm ra ngoài, lăn chuột hay vuốt thì đóng; dải tin tự cuộn thì KHÔNG đóng', () => {
     render(<Harness messages={[message()]} options={allHandlers()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
     expect(menuBox()).toBeTruthy();
     fireEvent.mouseDown(document.querySelector('[class*="scrim"]') as Element);
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    // Dải tin tự bám cuối (viền tin đang mở menu, ảnh tải xong) sinh `scroll`: menu vẫn mở.
     fireEvent.scroll(window);
+    expect(menuBox()).toBeTruthy();
+    fireEvent.wheel(document.body);
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    fireEvent.touchMove(document.body);
+    expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
+  });
+
+  it('menu vẽ ra thẳng <body> (không bị hộp có transform cắt)', () => {
+    render(<Harness messages={[message()]} options={allHandlers()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    expect(menuBox().parentElement).toBe(document.body);
   });
 
   it('menu nằm gọn trong khung nhìn ở màn hẹp (320px)', () => {

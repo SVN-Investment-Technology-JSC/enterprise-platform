@@ -14,6 +14,66 @@
       "kind": "shared"
     },
     {
+      "id": "audit.category.admin",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.auth",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.create",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.download",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.export",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.other",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.security",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.update",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.category.view",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.filter.category",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.filter.date",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.filter.outcome",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.filter.user",
+      "kind": "shared"
+    },
+    {
+      "id": "audit.search",
+      "kind": "shared"
+    },
+    {
       "id": "auth.field.identifier",
       "kind": "shared"
     },
@@ -554,6 +614,10 @@
       "kind": "shared"
     },
     {
+      "id": "chat.list.my-groups",
+      "kind": "shared"
+    },
+    {
       "id": "chat.list.search",
       "kind": "shared"
     },
@@ -675,6 +739,14 @@
     },
     {
       "id": "chat.reminder.pick-time",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.search.files",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.search.messages",
       "kind": "shared"
     },
     {

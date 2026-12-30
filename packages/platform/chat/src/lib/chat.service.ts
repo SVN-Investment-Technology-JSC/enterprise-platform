@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 import {
   CHAT_COMPANY_TITLE,
   CHAT_EDIT_WINDOW_MINUTES,
+  CHAT_FILE_SEARCH_SCAN,
+  CHAT_GLOBAL_SEARCH_MIN_LENGTH,
+  CHAT_GLOBAL_SEARCH_PAGE_MAX,
+  CHAT_GLOBAL_SEARCH_PAGE_SIZE,
+  type ChatGlobalFileSearchPage,
+  type ChatGlobalMessageSearchPage,
+  type ChatMyGroupsResponse,
   CHAT_GROUP_AVATAR_MAX_BYTES,
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
@@ -753,6 +760,38 @@ export class ChatService {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     return store.searchMessages(pool, id, query, before, CHAT_SEARCH_PAGE_SIZE, access.member?.clearedAt ?? null, await this.viewerOf(pool, principal));
+  }
+
+  /**
+   * Tìm tin chữ trên mọi cuộc mình đang tham gia (ô tìm của danh sách chat, như Zalo): không phân biệt hoa thường và dấu. Câu tìm ngắn hơn
+   * `CHAT_GLOBAL_SEARCH_MIN_LENGTH` trả trang rỗng.
+   */
+  async searchAllMessages(
+    principal: TenantUserPrincipal,
+    options: { readonly q?: unknown; readonly before?: unknown; readonly limit?: unknown } = {},
+  ): Promise<ChatGlobalMessageSearchPage> {
+    const query = globalSearchQuery(options.q);
+    if (query === null) return { hits: [], hasMore: false, nextBefore: null };
+    const before = typeof options.before === 'string' && options.before ? uuid(options.before, 'Mốc phân trang') : null;
+    const pool = await this.databases.pool(principal.tenantId);
+    const page = await store.searchAllMessages(pool, await this.viewerOf(pool, principal), query, before, globalSearchLimit(options.limit));
+    const last = page.hits[page.hits.length - 1];
+    return { hits: page.hits, hasMore: page.hasMore, nextBefore: page.hasMore && last ? last.message.id : null };
+  }
+
+  /** Tìm tệp đã gửi theo tên trên mọi cuộc mình đang tham gia (không phân biệt hoa thường và dấu), mới → cũ. */
+  async searchAllFiles(principal: TenantUserPrincipal, options: { readonly q?: unknown; readonly limit?: unknown } = {}): Promise<ChatGlobalFileSearchPage> {
+    const query = globalSearchQuery(options.q);
+    if (query === null) return { hits: [], hasMore: false };
+    const pool = await this.databases.pool(principal.tenantId);
+    return store.searchAllFiles(pool, await this.viewerOf(pool, principal), query, globalSearchLimit(options.limit), CHAT_FILE_SEARCH_SCAN);
+  }
+
+  /** "Nhóm của tôi (N)": mọi nhóm mình đang tham gia, kể cả nhóm đã "Ẩn trò chuyện". */
+  async myGroups(principal: TenantUserPrincipal): Promise<ChatMyGroupsResponse> {
+    const pool = await this.databases.pool(principal.tenantId);
+    const result = await store.listMyGroups(pool, principal.userId, { hides: await this.actionsReady(pool, principal.tenantId) });
+    return { groups: result.groups.map((view) => withManage(principal, view)), hiddenIds: result.hiddenIds };
   }
 
   /** Ghim một tin (chữ, chưa thu hồi) ở đầu cuộc, tối đa `CHAT_MAX_PINS` tin; ghim lại tin đã ghim là không đổi gì. */
@@ -2055,4 +2094,20 @@ function parsePrefs(input: UpdateChatConversationRequest | undefined, now: Date)
     muted = true;
   }
   return { touched: [muted, pinned, markedUnread, hidden].some((value) => value !== undefined), muted, mutedUntil, pinned, markedUnread, hidden };
+}
+
+/** Câu tìm của ô tìm chung (đã trim); null khi ngắn hơn `CHAT_GLOBAL_SEARCH_MIN_LENGTH`. Quá dài hoặc có NUL thì báo lỗi 400. */
+function globalSearchQuery(value: unknown): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const query = typeof raw === 'string' ? raw.trim() : '';
+  if (Array.from(query).length < CHAT_GLOBAL_SEARCH_MIN_LENGTH) return null;
+  if (query.length > CHAT_SEARCH_MAX_LENGTH) throw new BadRequestException(`Từ khoá tìm kiếm tối đa ${CHAT_SEARCH_MAX_LENGTH} ký tự.`);
+  // Postgres không nhận byte NUL trong chuỗi, nên chặn ở đây thay vì để thành lỗi 500.
+  if (query.includes('\u0000')) throw new BadRequestException('Từ khoá tìm kiếm chứa ký tự không hợp lệ.');
+  return query;
+}
+
+function globalSearchLimit(value: unknown): number {
+  const raw = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isFinite(raw) && raw >= 1 ? Math.min(Math.floor(raw), CHAT_GLOBAL_SEARCH_PAGE_MAX) : CHAT_GLOBAL_SEARCH_PAGE_SIZE;
 }

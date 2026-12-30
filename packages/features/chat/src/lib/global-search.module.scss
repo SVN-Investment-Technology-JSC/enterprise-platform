@@ -1,0 +1,259 @@
+/*
+ * Ô tìm của danh sách chat (như Zalo): tab Tất cả · Liên hệ · Tin nhắn · File, dòng kết quả tin/tệp, hộp "Nhóm của tôi".
+ * Màu theo giao diện của ứng dụng (`--ep-*`, `--ept-*`), cùng kiểu menu tin nhắn.
+ */
+$surface: var(--ep-surface, var(--ept-surface, #ffffff));
+$text: var(--ep-text, var(--ept-text, #18181b));
+$muted: var(--ept-neutral-500, #64748b);
+$border: var(--ept-neutral-200, #e2e8f0);
+$hover: var(--ept-neutral-100, #f1f5f9);
+$accent: var(--ept-info-600, #2563eb);
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px 6px;
+  border-bottom: 1px solid $border;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: $muted;
+  cursor: pointer;
+  font: 500 13px/1.3 inherit;
+  white-space: nowrap;
+
+  &[aria-selected='true'] {
+    border-bottom-color: $accent;
+    color: $accent;
+    font-weight: 600;
+  }
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+
+  & + & {
+    border-top: 1px solid $border;
+  }
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 4px;
+  color: $text;
+  font: 600 13px/1.3 inherit;
+}
+
+.sectionIcon {
+  width: 15px;
+  height: 15px;
+  color: $muted;
+}
+
+.row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: $text;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover,
+  &:focus-visible {
+    background: $hover;
+    outline: none;
+  }
+}
+
+.rowText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rowTop {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rowTitle {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  font: 600 13.5px/1.35 inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowTime {
+  flex: 0 0 auto;
+  color: $muted;
+  font-size: 12px;
+}
+
+.rowSub {
+  display: -webkit-box;
+  overflow: hidden;
+  color: $muted;
+  font-size: 12.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  padding: 0;
+  background: transparent;
+  color: $accent;
+  font-weight: 600;
+}
+
+.fileIcon {
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 8px;
+  background: $hover;
+  color: $accent;
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.inlineIcon {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+}
+
+.tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: $hover;
+  color: $muted;
+  font-size: 11px;
+}
+
+.muted {
+  margin: 0;
+  padding: 10px 14px;
+  color: $muted;
+  font-size: 13px;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: $accent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.more {
+  margin: 4px 14px 6px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: $hover;
+  color: $text;
+  cursor: pointer;
+  font: 600 13px/1.3 inherit;
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.moreInline {
+  align-self: flex-start;
+  margin: 0 14px 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: $accent;
+  cursor: pointer;
+  font: 500 12.5px/1.3 inherit;
+}
+
+.dialogBody {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groupList {
+  overflow-y: auto;
+  max-height: min(60dvh, 520px);
+  margin: 0 -14px;
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: $surface;
+
+  svg {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 auto;
+    color: $muted;
+  }
+
+  input {
+    min-width: 0;
+    flex: 1;
+    height: 34px;
+    border: 0;
+    background: transparent;
+    color: $text;
+    font: 400 13.5px/1.3 inherit;
+    outline: none;
+  }
+}
+
+.dialogFoot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.footButton {
+  padding: 7px 14px;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: $surface;
+  color: $text;
+  cursor: pointer;
+  font: 500 13px/1.3 inherit;
+}

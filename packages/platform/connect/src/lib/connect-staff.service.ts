@@ -56,7 +56,8 @@ import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
 import { afterMembersAdded } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
-import { blindSearchCondition } from '@enterprise-platform/platform-chat/message-crypto';
+import { blindSearchCondition, foldSearchText } from '@enterprise-platform/platform-chat/message-crypto';
+import { foldSql } from './connect-fold-sql.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 
@@ -330,15 +331,17 @@ export class ConnectStaffService {
       where.push(`EXISTS (SELECT 1 FROM connect_schema.conversation_labels cl WHERE cl.conversation_id = c.id AND cl.label_id = ${param(query.label)})`);
     }
     if (typeof query.q === 'string' && query.q.trim()) {
-      const like = param(`%${escapeLike(query.q.trim())}%`);
-      // Tin cuối đã mã hoá: khớp theo HMAC các tiền tố từ (`preview_tokens`); bản rõ cũ vẫn ILIKE như trước.
+      // Không phân biệt dấu (như Zalo): tên khách, tên nhóm, chủ đề so theo bản bỏ dấu; tin cuối đã mã hoá khớp theo HMAC tiền tố từ (biến thể bỏ dấu).
+      const like = param(`%${escapeLike(foldSearchText(query.q.trim()))}%`);
       const preview = blindSearchCondition({
-        cipher: await store.messageCipher(db), field: store.CONNECT_FIELDS.preview, query: query.q.trim(), accentSensitive: true,
-        tokensColumn: 'c.preview_tokens', bodyColumn: `coalesce(c.last_message_preview, '')`, plainPredicate: `coalesce(c.last_message_preview, '') ILIKE ${like}`,
+        cipher: await store.messageCipher(db), field: store.CONNECT_FIELDS.preview, query: query.q.trim(), accentSensitive: false,
+        tokensColumn: 'c.preview_tokens', bodyColumn: `coalesce(c.last_message_preview, '')`, plainPredicate: `${foldSql(`coalesce(c.last_message_preview, '')`)} LIKE ${like}`,
         nextParam: values.length + 1,
       });
       values.push(...preview.params);
-      where.push(`(coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(c.title, '') ILIKE ${like} OR coalesce(ip.subject, '') ILIKE ${like} OR ${preview.sql})`);
+      where.push(
+        `(${foldSql(`coalesce(ca.display_name, '')`)} LIKE ${like} OR ${foldSql(`coalesce(c.title, '')`)} LIKE ${like} OR ${foldSql(`coalesce(ip.subject, '')`)} LIKE ${like} OR ${preview.sql})`,
+      );
     }
     const before = typeof query.before === 'string' ? new Date(query.before) : null;
     if (before && !Number.isNaN(before.getTime())) where.push(`coalesce(c.last_message_at, c.created_at) < ${param(before)}`);

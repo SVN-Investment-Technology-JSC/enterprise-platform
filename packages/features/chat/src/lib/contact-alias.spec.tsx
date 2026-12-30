@@ -16,8 +16,16 @@ const mockSetAlias = jest.fn();
 let mockConversations: ChatConversationView[] = [];
 let mockWorkItems: WorkInboxItem[] = [];
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
-jest.mock('./chat-api', () => ({ chatApi: { addMembers: jest.fn(), group: jest.fn() } }));
+jest.mock('@enterprise-platform/shared-ui', () => ({ AppIcon: () => null, toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
+jest.mock('./chat-api', () => ({
+  chatApi: {
+    addMembers: jest.fn(),
+    group: jest.fn(),
+    searchAllMessages: jest.fn(() => new Promise(() => undefined)),
+    searchAllFiles: jest.fn(() => new Promise(() => undefined)),
+    myGroups: jest.fn(() => new Promise(() => undefined)),
+  },
+}));
 // Tab "Dự án & Công việc" lấy dòng qua hộp thư phân trang của máy chủ: giả máy chủ có tìm không dấu theo tên gợi nhớ.
 jest.mock('./work-chat-api', () => ({
   workChatApi: {

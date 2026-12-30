@@ -582,10 +582,55 @@ export interface ChatPinList {
 export const CHAT_SEARCH_PAGE_SIZE = 20;
 export const CHAT_SEARCH_MAX_LENGTH = 100;
 
-/** Kết quả tìm tin trong một cuộc: `GET conversations/:id/messages/search?q=&before=`; trang kế bằng `before` = id tin cuối danh sách. */
+/** Kết quả tìm tin trong một cuộc: `GET conversations/:id/messages/search?q=&before=`; trang kế bằng `before` = id tin cuối danh sách. Không phân biệt dấu. */
 export interface ChatMessageSearchPage {
   readonly messages: readonly ChatMessageView[];
   readonly hasMore: boolean;
+}
+
+/*
+ * Tìm kiếm như Zalo (chat nội bộ, mọi hội thoại mình đang tham gia). Không phân biệt hoa thường và DẤU ("thong bao" ra "Thông báo"), chứa chuỗi con.
+ *  - `GET {CHAT_API_ROOT}/search/messages?q=&before=&limit=` → `ChatGlobalMessageSearchPage`: tin chữ, mới → cũ; bỏ tin thu hồi, tin hệ thống, tin trước
+ *    mốc "Xoá lịch sử" của mình, tin mình đã "Xoá chỉ ở phía tôi". Trang kế: `before` = `nextBefore`.
+ *  - `GET {CHAT_API_ROOT}/search/files?q=&limit=` → `ChatGlobalFileSearchPage`: tệp đã gửi, theo tên tệp, mới → cũ (quét tối đa `CHAT_FILE_SEARCH_SCAN` tệp gần nhất).
+ *  - `GET {CHAT_API_ROOT}/groups` → `ChatMyGroupsResponse`: mọi nhóm mình đang tham gia ("Nhóm của tôi (N)"), kể cả nhóm đã "Ẩn trò chuyện".
+ * Câu tìm ngắn hơn `CHAT_GLOBAL_SEARCH_MIN_LENGTH` (sau trim) trả trang rỗng.
+ */
+export const CHAT_GLOBAL_SEARCH_MIN_LENGTH = 2;
+export const CHAT_GLOBAL_SEARCH_PAGE_SIZE = 20;
+export const CHAT_GLOBAL_SEARCH_PAGE_MAX = 50;
+export const CHAT_FILE_SEARCH_SCAN = 3000;
+
+export interface ChatGlobalMessageHit {
+  readonly conversationId: string;
+  readonly message: ChatMessageView;
+}
+
+export interface ChatGlobalMessageSearchPage {
+  readonly hits: readonly ChatGlobalMessageHit[];
+  readonly hasMore: boolean;
+  /** Id tin cuối trang (gửi lại làm `before`); null khi hết. */
+  readonly nextBefore: string | null;
+}
+
+export interface ChatGlobalFileHit {
+  readonly conversationId: string;
+  readonly messageId: string;
+  readonly senderId: string;
+  readonly createdAt: string;
+  readonly attachment: ChatAttachmentView;
+}
+
+export interface ChatGlobalFileSearchPage {
+  readonly hits: readonly ChatGlobalFileHit[];
+  readonly hasMore: boolean;
+}
+
+export interface ChatMyGroupsResponse {
+  /** Nhóm (và cuộc chung toàn công ty) mình đang là thành viên, sắp theo tên. */
+  readonly groups: readonly ChatConversationView[];
+  /** Id các nhóm đang "Ẩn trò chuyện" (không nằm trong danh sách chat cho tới khi có tin mới). */
+  readonly hiddenIds: readonly string[];
 }
 
 /** Số cuộc tối đa chuyển tiếp một tin cùng lúc. */

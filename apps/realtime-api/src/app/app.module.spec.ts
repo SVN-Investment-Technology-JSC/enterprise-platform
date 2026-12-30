@@ -11,6 +11,7 @@ import { RealtimeDeliveryConsumer } from './realtime-delivery';
 import { RealtimeLiveKitWebhookController } from './realtime-livekit-webhook.controller';
 import { RealtimeGateway, RealtimeOriginPolicy } from './realtime.gateway';
 import {
+  REALTIME_LIFECYCLE_POOL,
   REALTIME_PLATFORM_POOL,
   REALTIME_REDIS_CLIENT,
   REALTIME_TENANT_POOLS,
@@ -26,6 +27,11 @@ describe('AppModule realtime wiring', () => {
     const pools = module.get<PostgresPoolRegistry>(REALTIME_TENANT_POOLS);
     const redis = module.get<RedisClientType>(REALTIME_REDIS_CLIENT);
 
+    // Khoá vòng đời công ty của realtime-delivery dùng pool RIÊNG (không phải pool nền tảng mà thao tác bên trong khoá còn tra DB qua): dùng chung thì
+    // nhiều sự kiện cùng lúc giữ hết kết nối và chờ nhau mãi (realtime-api treo, sự cố local 30/12).
+    const lifecycle = module.get<Pool>(REALTIME_LIFECYCLE_POOL);
+    expect(lifecycle).not.toBe(platform);
+    expect(lifecycle.options.max).toBeGreaterThanOrEqual(2);
     expect(module.get(RealtimeGateway)).toBeInstanceOf(RealtimeGateway);
     expect(module.get(RealtimeDeliveryConsumer)).toBeInstanceOf(RealtimeDeliveryConsumer);
     expect(redis.isOpen).toBe(false);
@@ -46,6 +52,7 @@ describe('AppModule realtime wiring', () => {
     await module.close();
     await pools.closeAll();
     await platform.end();
+    await lifecycle.end();
   });
 
   it('không có tham số @Optional() kiểu `Lớp | null` mà thiếu @Inject (TypeScript ghi kiểu đó thành Object, Nest tiêm undefined)', () => {

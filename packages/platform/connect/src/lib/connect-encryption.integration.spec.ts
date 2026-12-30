@@ -95,11 +95,12 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
     const pinned = await sv.chat.pin(sv.tenantId, sv.viewer, fromCustomer.id, true);
     expect(pinned.pins[0]?.message.body).toBe('Cho mình xin báo giá máy bơm 2 pha');
 
-    // Tìm trong một cuộc: như ILIKE cũ (phân biệt dấu).
+    // Tìm trong một cuộc: không phân biệt hoa thường và dấu.
     const inConversation = async (q: string) => (await h.customers.chat.search(A().id, viewer, conv, { q })).messages.map((m) => m.id);
     expect(await inConversation('báo giá')).toEqual([reply.id, fromCustomer.id]);
     expect(await inConversation('MÁY BƠM 2')).toEqual([fromCustomer.id]);
-    expect(await inConversation('bao gia')).toEqual([]);
+    // Tìm trong cuộc không phân biệt dấu (như Zalo, góp ý 31/12; cùng kiểu với chat nội bộ).
+    expect(await inConversation('bao gia')).toEqual([reply.id, fromCustomer.id]);
     // Tìm trên mọi cuộc: bỏ dấu ("bao gia" ra "báo giá").
     const everywhere = await actions.search(A().id, viewer, [conv], { q: 'bao gia may bom' });
     expect(everywhere.hits.map((hit) => hit.message.body)).toEqual(['Cho mình xin báo giá máy bơm 2 pha']);

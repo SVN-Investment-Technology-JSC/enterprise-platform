@@ -2,6 +2,7 @@
 
 import { CHAT_EDIT_WINDOW_MINUTES, CHAT_REACTIONS, CHAT_REACTION_LABELS, type ChatAttachmentView, type ChatMessageView, type ChatReaction } from '@enterprise-platform/contracts-chat';
 import { AlarmClock, Copy, CornerUpLeft, Download, Forward, ImageUp, Mail, Pencil, Pin, PinOff, Star, StarOff, Trash2, Undo2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { copyMessageBody } from './clipboard';
 import { DeleteConversationDialog } from './conversation-dialogs';
@@ -222,7 +223,7 @@ export function messageMenuModel<M extends ChatMessageView>(
 
 /**
  * Hộp menu của một tin: nền theo giao diện ứng dụng, biểu tượng bên trái mỗi mục, mục đỏ cuối. Nằm gọn trong khung nhìn (lệch trái/lên khi tràn mép), mở là
- * đặt con trỏ vào mục đầu; ↑/↓ (Home/End) đi giữa các mục; Esc, bấm ra ngoài, cuộn hay đổi cỡ cửa sổ thì đóng.
+ * đặt con trỏ vào mục đầu; ↑/↓ (Home/End) đi giữa các mục; Esc, bấm ra ngoài, lăn chuột / vuốt ngoài menu hay đổi cỡ cửa sổ thì đóng (dải tin tự cuộn thì không).
  */
 export function MessageActionMenu({ anchor, model, onClose }: { anchor: MessageMenuAnchor; model: MessageMenuModel; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -246,17 +247,21 @@ export function MessageActionMenu({ anchor, model, onClose }: { anchor: MessageM
       event.stopPropagation();
       close.current();
     };
-    const onScroll = (event: Event) => {
+    // Đóng khi NGƯỜI DÙNG cuộn (lăn chuột, vuốt) ngoài menu. Không nghe sự kiện `scroll`: dải tin tự bám cuối (viền vàng của tin đang mở menu, ảnh tải
+    // xong, tin mới) cũng sinh `scroll` và làm menu vừa mở đã tắt (gặp ở khung trao đổi của chi tiết công việc).
+    const onUserScroll = (event: Event) => {
       if (box.current && event.target instanceof Node && box.current.contains(event.target)) return;
       close.current();
     };
     const onResize = () => close.current();
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('wheel', onUserScroll, { capture: true, passive: true });
+    window.addEventListener('touchmove', onUserScroll, { capture: true, passive: true });
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('wheel', onUserScroll, true);
+      window.removeEventListener('touchmove', onUserScroll, true);
       window.removeEventListener('resize', onResize);
       // Đóng menu mà con trỏ còn trong menu (Esc, chọn mục): trả con trỏ về chỗ cũ (nút "⋯", ô đang chọn) để dùng tiếp bằng bàn phím.
       const active = document.activeElement;
@@ -277,7 +282,10 @@ export function MessageActionMenu({ anchor, model, onClose }: { anchor: MessageM
     work();
   };
   const { reactions } = model;
-  return (
+  // Vẽ ra thẳng <body>: khung chat nằm trong hộp có `transform` (chi tiết công việc, ngăn kéo trao đổi) thì `position: fixed` bị neo theo hộp
+  // và menu bị cắt ở mép hộp; ra <body> thì menu luôn canh theo cửa sổ (lật lên khi sát mép dưới).
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <>
       <div className={styles.scrim} aria-hidden="true" onMouseDown={onClose} onTouchStart={onClose} onContextMenu={(event) => event.preventDefault()} />
       <div ref={box} className={styles.menu} role="menu" aria-label="Thao tác với tin nhắn" style={{ left: position.left, top: position.top }} onKeyDown={onKeyDown}>
@@ -323,7 +331,8 @@ export function MessageActionMenu({ anchor, model, onClose }: { anchor: MessageM
         ))}
         {model.footnote ? <p className={styles.footnote}>{model.footnote}.</p> : null}
       </div>
-    </>
+    </>,
+    document.body,
   );
 }
 

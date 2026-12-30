@@ -1,8 +1,8 @@
 'use client';
 
 import { CHAT_COMPANY_GROUP_LABEL, CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, isChatCompanyWide, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, CheckCheck, MoreHorizontal, Pin, UsersRound } from 'lucide-react';
-import { toast } from '@enterprise-platform/shared-ui';
+import { AtSign, BellOff, Bookmark, CheckCheck, MoreHorizontal, Pin, Settings, UsersRound } from 'lucide-react';
+import { AppIcon, toast } from '@enterprise-platform/shared-ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ChatListSegment } from './chat-list-segment';
 import { mergeChatRows, type ChatListActions, type ChatListItem, type ChatListViewer } from './chat-list-source';
@@ -21,6 +21,7 @@ import type { MenuItemSpec } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { requestMessageJump } from './message-jump';
 import { ChatSavedMessagesDialog } from './saved-messages';
+import { ChatGlobalSearchResults, ChatMyGroupsDialog, ChatSearchSectionHead, ChatSearchTabs, isGlobalSearchQuery, type ChatSearchTab } from './global-search';
 import { ChatSearchBox } from './chat-search-box';
 import { rankByName } from './name-rank';
 import { AliasDialog } from './alias-dialog';
@@ -87,6 +88,9 @@ export const NARROW_SIDEBAR = 340;
  * Có nguồn ngoài (`external`) kèm `segments`: đầu cột có tab con "Nội bộ | Khách hàng"; mỗi tab chỉ hiện hội thoại của nó, ô tìm DÙNG CHUNG (chữ đang gõ
  * giữ nguyên khi đổi tab) nhưng chỉ lọc tab đang chọn. Có `external` mà không có `segments`: hội thoại ngoài chen chung danh sách (cách cũ).
  */
+/** Tab Tất cả của ô tìm: số liên hệ hiện trước khi bấm "Xem tất cả liên hệ". */
+const ALL_TAB_CONTACTS = 5;
+
 export function ConversationList({
   people,
   nameOf,
@@ -134,6 +138,11 @@ export function ConversationList({
   const drafts = useDraftTexts(me.userId, 'chat');
   const presence = usePresence();
   const [query, setQuery] = useState('');
+  // Ô tìm như Zalo: gõ từ 2 ký tự thì có tab Tất cả · Liên hệ · Tin nhắn · File (tin và tệp tìm trên máy chủ, không phân biệt dấu).
+  const [searchTab, setSearchTab] = useState<ChatSearchTab>('all');
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  /** Số nhóm mình đang tham gia (kể cả nhóm ẩn): tải khi mở menu ⋯ lần đầu, hiện ở mục "Nhóm của tôi (N)". */
+  const [myGroupCount, setMyGroupCount] = useState<number | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
   const [leaving, setLeaving] = useState<ChatConversationView | null>(null);
@@ -162,6 +171,21 @@ export function ConversationList({
     return () => observer.disconnect();
   }, []);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!toolsMenu || myGroupCount !== null) return;
+    let live = true;
+    chatApi.myGroups().then(
+      (result) => live && setMyGroupCount(result.groups.length),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [toolsMenu, myGroupCount]);
+  // Xoá câu tìm (hoặc ngắn lại dưới 2 ký tự): về tab Tất cả cho lần tìm sau.
+  useEffect(() => {
+    if (!isGlobalSearchQuery(query)) setSearchTab('all');
+  }, [query]);
   const [savedOpen, setSavedOpen] = useState(false);
 
   // Chat 1-1 hiện tên gợi nhớ của mình nếu có; nhóm và cuộc chung luôn là tên nhóm.
@@ -186,6 +210,7 @@ export function ConversationList({
   // Tab con: chỉ khi có nguồn ngoài. Tab Khách hàng: chỉ hội thoại khách; tab Nội bộ: không còn khách chen vào.
   const segment: ChatListSegment | null = external && segments ? segments.active : null;
   const customersOnly = segment === 'customers';
+  const searching = !customersOnly && isGlobalSearchQuery(query);
   // Hội thoại ngoài (khách): khớp tên khi tìm, xếp theo thời gian (không có tab con thì xếp chung với hội thoại nội bộ; đang tìm thì nối sau kết quả nội bộ).
   const externalNeedle = fold(query.trim());
   const rows = mergeChatRows(
@@ -334,14 +359,49 @@ export function ConversationList({
     : { disabled: unreadConversations === 0, run: () => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll()) };
   // Mục chung của menu ⋯: Đánh dấu đã đọc tất cả (khi cột hẹp) và Cài đặt chat (trang chat riêng). Tab Khách hàng gộp vào ⋯ của nguồn nếu nguồn nhận.
   const commonMenuItems: MenuItemSpec[] = [];
-  if (readAllAction && narrow) commonMenuItems.push({ id: 'read-all', label: 'Đánh dấu đã đọc tất cả', disabled: readAllAction.disabled, onSelect: readAllAction.run });
-  if (onOpenSettings) commonMenuItems.push({ id: 'settings', label: 'Cài đặt chat', onSelect: onOpenSettings });
+  if (readAllAction && narrow)
+    commonMenuItems.push({
+      id: 'read-all',
+      label: 'Đánh dấu đã đọc tất cả',
+      icon: <AppIcon slot="chat.list.mark-all-read" fallback={CheckCheck} size={16} />,
+      disabled: readAllAction.disabled,
+      onSelect: readAllAction.run,
+    });
+  if (onOpenSettings) commonMenuItems.push({ id: 'settings', label: 'Cài đặt chat', icon: <AppIcon slot="chat.list.settings" fallback={Settings} size={16} />, onSelect: onOpenSettings });
   const sourceTakesMenu = segment !== 'internal' && Boolean(external?.renderToolbar);
   const sourceMenuItems = sourceTakesMenu ? commonMenuItems : [];
   // Tab Nội bộ: "Tin nhắn đã lưu" của chat nội bộ đứng đầu menu ⋯ (tab Khách hàng có mục cùng tên của nguồn).
   const ownMenuItems: MenuItemSpec[] = sourceTakesMenu
     ? []
-    : [...(customersOnly ? [] : [{ id: 'saved-messages', label: 'Tin nhắn đã lưu', onSelect: () => setSavedOpen(true) }]), ...commonMenuItems];
+    : [
+        ...(customersOnly
+          ? []
+          : [
+              { id: 'saved-messages', label: 'Tin nhắn đã lưu', icon: <Bookmark aria-hidden="true" size={16} />, onSelect: () => setSavedOpen(true) },
+              // "Nhóm của tôi (N)": mọi nhóm mình đang tham gia, kể cả nhóm đã ẩn.
+              {
+                id: 'my-groups',
+                label: myGroupCount !== null ? `Nhóm của tôi (${myGroupCount})` : 'Nhóm của tôi',
+                icon: <AppIcon slot="chat.list.my-groups" fallback={UsersRound} size={16} />,
+                onSelect: () => setGroupsOpen(true),
+              },
+            ]),
+        ...commonMenuItems,
+      ];
+
+  // Tab của ô tìm: Tất cả = vài liên hệ đầu + phần Tin nhắn + phần File; Tin nhắn / File = chỉ phần đó; Liên hệ = danh sách như cũ.
+  const contactCount = rows.length + others.length;
+  const contactsLimited = searching && searchTab === 'all';
+  const hideContacts = searching && (searchTab === 'messages' || searchTab === 'files');
+  const listedRows = hideContacts ? [] : contactsLimited ? rows.slice(0, ALL_TAB_CONTACTS) : rows;
+  const listedOthers = hideContacts ? [] : contactsLimited ? others.slice(0, Math.max(0, ALL_TAB_CONTACTS - listedRows.length)) : others;
+  const searchSource = { conversations, titleOf, nameOf, me: me.userId };
+  /** Bấm một tin / tệp tìm được: mở đúng cuộc (tab Nội bộ) và cuộn tới tin. */
+  const openFound = (conversationId: string, messageId: string) => {
+    segments?.onChange('internal');
+    setActiveId(conversationId);
+    requestMessageJump(conversationId, messageId);
+  };
 
   const peerOf = (conversation: ChatConversationView) =>
     people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
@@ -395,11 +455,13 @@ export function ConversationList({
         ) : null}
         {toolsMenu ? <ConversationMenu x={toolsMenu.x} y={toolsMenu.y} label="Thêm thao tác" items={ownMenuItems} onClose={() => setToolsMenu(null)} /> : null}
       </div>
+      {searching ? <ChatSearchTabs value={searchTab} onChange={setSearchTab} /> : null}
       {customersOnly && external?.filter ? external.filter : null}
       <div className={styles.list} role="list">
         {!loaded && !customersOnly ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {loaded && error && conversations.length === 0 && !customersOnly ? <p className={styles.emptyList}>{error}</p> : null}
-        {rows.map((row) => {
+        {contactsLimited && contactCount > 0 ? <ChatSearchSectionHead>Liên hệ ({contactCount})</ChatSearchSectionHead> : null}
+        {listedRows.map((row) => {
           if (row.type === 'external') {
             const item = row.item;
             const activeExternal = item.id === external?.activeId;
@@ -543,8 +605,8 @@ export function ConversationList({
           );
         })}
 
-        {others.length > 0 ? <div className={styles.listSection}>Mọi người</div> : null}
-        {others.map((person) => {
+        {listedOthers.length > 0 && !contactsLimited ? <div className={styles.listSection}>Mọi người</div> : null}
+        {listedOthers.map((person) => {
           const online = presence.online.has(person.id.toLowerCase());
           const alias = aliases.get(person.id.toLowerCase());
           const shown = directDisplayName(alias, person.fullName);
@@ -573,11 +635,22 @@ export function ConversationList({
             </ConversationRow>
           );
         })}
+        {contactsLimited && contactCount > ALL_TAB_CONTACTS ? (
+          <ChatSearchSectionHead onMore={() => setSearchTab('contacts')} moreLabel="Xem tất cả liên hệ">
+            {null}
+          </ChatSearchSectionHead>
+        ) : null}
+        {searching && (searchTab === 'all' || searchTab === 'messages') ? (
+          <ChatGlobalSearchResults kind="messages" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('messages')} onOpen={openFound} source={searchSource} />
+        ) : null}
+        {searching && (searchTab === 'all' || searchTab === 'files') ? (
+          <ChatGlobalSearchResults kind="files" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('files')} onOpen={openFound} source={searchSource} />
+        ) : null}
         {customersOnly ? (
           rows.length === 0 ? (
             <p className={styles.emptyList}>{externalNeedle ? 'Không tìm thấy' : 'Chưa có khách'}</p>
           ) : null
-        ) : loaded && rows.length === 0 && others.length === 0 ? (
+        ) : loaded && rows.length === 0 && others.length === 0 && (!searching || searchTab === 'contacts') ? (
           <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p>
         ) : null}
       </div>
@@ -588,6 +661,18 @@ export function ConversationList({
           description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện 1-1. Tên thật và tên trong nhóm không thay đổi."
           onSave={(alias) => saveAlias(renaming.userId, alias)}
           onClose={() => setRenaming(null)}
+        />
+      ) : null}
+      {groupsOpen ? (
+        <ChatMyGroupsDialog
+          onOpen={(group) => {
+            setGroupsOpen(false);
+            segments?.onChange('internal');
+            // Nhóm đang ẩn không có trong danh sách: thêm vào để mở được (vẫn giữ trạng thái ẩn tới khi có tin mới).
+            upsert(group);
+            setActiveId(group.id);
+          }}
+          onClose={() => setGroupsOpen(false)}
         />
       ) : null}
       {savedOpen ? (

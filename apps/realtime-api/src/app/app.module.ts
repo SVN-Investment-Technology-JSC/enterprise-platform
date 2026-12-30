@@ -47,6 +47,7 @@ import {
 } from './realtime-runtime';
 import {
   REALTIME_AUTH_CLIENT,
+  REALTIME_LIFECYCLE_POOL,
   REALTIME_PLATFORM_POOL,
   REALTIME_REDIS_CLIENT,
   REALTIME_REQUEST_CONTEXTS,
@@ -126,6 +127,16 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
           process.env.PLATFORM_DATABASE_URL ??
             'postgresql://platform:platform@localhost:55432/platform',
           { max: 6, application_name: 'enterprise-platform:realtime-api' },
+        ),
+    },
+    {
+      // Khoá vòng đời công ty của realtime-delivery: pool riêng để thao tác bên trong khoá luôn mượn được kết nối của REALTIME_PLATFORM_POOL.
+      provide: REALTIME_LIFECYCLE_POOL,
+      useFactory: () =>
+        createPostgresPool(
+          process.env.PLATFORM_DATABASE_URL ??
+            'postgresql://platform:platform@localhost:55432/platform',
+          { max: Number(process.env.REALTIME_LIFECYCLE_POOL_SIZE ?? 8), application_name: 'enterprise-platform:realtime-api:lifecycle' },
         ),
     },
     {
@@ -381,10 +392,10 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     },
     {
       provide: RealtimeDeliveryHandler,
-      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery, REALTIME_STORE_REGISTRY, RealtimePresence],
+      inject: [RealtimeGateway, REALTIME_LIFECYCLE_POOL, RealtimeAssistantDelivery, REALTIME_STORE_REGISTRY, RealtimePresence],
       useFactory: (
         gateway: RealtimeGateway,
-        platform: ReturnType<typeof createPostgresPool>,
+        lifecycle: ReturnType<typeof createPostgresPool>,
         assistant: RealtimeAssistantDelivery,
         stores: PostgresRealtimeStoreRegistry,
         presence: RealtimePresence,
@@ -394,7 +405,9 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
         return new RealtimeDeliveryHandler(
           gateway,
           async (tenantId, operation) => {
-            const outcome = await withActiveTenant(platform, tenantId, operation, { mode: 'shared' });
+            // Khoá lấy kết nối từ pool RIÊNG: thao tác bên trong (ConnectStaffAudience, ẩn trạng thái hoạt động) tra DB qua pool nền tảng,
+            // nên nhiều sự kiện cùng lúc không thể giữ hết kết nối rồi chờ nhau (treo realtime-api).
+            const outcome = await withActiveTenant(lifecycle, tenantId, operation, { mode: 'shared' });
             if (!outcome.executed && outcome.reason === 'busy') {
               throw new Error('Tenant lifecycle is busy; delivery must retry.');
             }

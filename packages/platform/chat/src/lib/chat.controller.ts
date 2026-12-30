@@ -338,6 +338,24 @@ export class ChatController {
     return this.chat.searchMessages(await this.access.principal(request), id, { q: Array.isArray(q) ? q[0] : q, before });
   }
 
+  /** Ô tìm của danh sách chat (như Zalo): tin chữ trên mọi cuộc mình tham gia, không phân biệt dấu; trang kế `before` = `nextBefore`. */
+  @Get('search/messages')
+  async searchAllMessages(@Req() request: Request, @Query('q') q?: string | string[], @Query('before') before?: string, @Query('limit') limit?: string) {
+    return this.chat.searchAllMessages(await this.access.principal(request), { q, before, limit });
+  }
+
+  /** Ô tìm của danh sách chat, phần "File": tệp đã gửi theo tên, không phân biệt dấu. */
+  @Get('search/files')
+  async searchAllFiles(@Req() request: Request, @Query('q') q?: string | string[], @Query('limit') limit?: string) {
+    return this.chat.searchAllFiles(await this.access.principal(request), { q, limit });
+  }
+
+  /** "Nhóm của tôi (N)": mọi nhóm mình đang tham gia, kể cả nhóm đã ẩn. */
+  @Get('groups')
+  async myGroups(@Req() request: Request) {
+    return this.chat.myGroups(await this.access.principal(request));
+  }
+
   @Post('conversations/:id/messages')
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);

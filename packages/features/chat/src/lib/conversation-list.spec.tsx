@@ -18,8 +18,17 @@ const mockMarkAll = jest.fn();
 const mockUpsert = jest.fn();
 let mockConversations: ChatConversationView[] = [];
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
-jest.mock('./chat-api', () => ({ chatApi: { addMembers: jest.fn(), group: jest.fn() } }));
+jest.mock('@enterprise-platform/shared-ui', () => ({ AppIcon: () => null, toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
+// Ô tìm như Zalo gọi tìm tin / tệp trên máy chủ (để treo, các test ở đây chỉ xem phần Liên hệ); "Nhóm của tôi" tải số nhóm khi mở menu ⋯.
+jest.mock('./chat-api', () => ({
+  chatApi: {
+    addMembers: jest.fn(),
+    group: jest.fn(),
+    searchAllMessages: jest.fn(() => new Promise(() => undefined)),
+    searchAllFiles: jest.fn(() => new Promise(() => undefined)),
+    myGroups: jest.fn(() => new Promise(() => undefined)),
+  },
+}));
 jest.mock('./chat-context', () => ({
   useChat: () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001' },
@@ -686,7 +695,7 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.queryByRole('button', { name: 'Cài đặt chat' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Cài đặt chat']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi', 'Cài đặt chat']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cài đặt chat' }));
     expect(onOpenSettings).toHaveBeenCalled();
   });
@@ -696,15 +705,15 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     const view = render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Đánh dấu đã đọc tất cả']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi', 'Đánh dấu đã đọc tất cả']);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
     width = 420;
     act(() => observed?.());
     view.rerender(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
-    // Menu ⋯ chỉ còn "Tin nhắn đã lưu".
+    // Menu ⋯ chỉ còn "Tin nhắn đã lưu" và "Nhóm của tôi".
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Tin nhắn đã lưu']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi']);
   });
 
   it('nguồn ngoài tự vẽ ảnh dòng (ảnh nhóm khách thật); trả null thì dùng ảnh mặc định', () => {
@@ -731,5 +740,38 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.getByTestId('source-tools').textContent).toBe('Đánh dấu đã đọc tất cả|Cài đặt chat');
     expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo nhóm chat' })).toBeNull();
+  });
+});
+
+describe('ConversationList: ô tìm như Zalo (Tất cả · Liên hệ · Tin nhắn · File) và "Nhóm của tôi"', () => {
+  const api = chatApi as jest.Mocked<typeof chatApi>;
+  beforeEach(() => jest.clearAllMocks());
+
+  it('gõ từ 2 ký tự: hiện 4 tab; tab Tin nhắn ẩn phần Liên hệ và gọi tìm tin trên máy chủ (không dấu); xoá chữ thì về như cũ', async () => {
+    api.searchAllMessages.mockResolvedValue({ hits: [], hasMore: false, nextBefore: null });
+    api.searchAllFiles.mockResolvedValue({ hits: [], hasMore: false });
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    const box = screen.getByLabelText('Tìm người hoặc nhóm');
+    fireEvent.change(box, { target: { value: 'a' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+    fireEvent.change(box, { target: { value: 'thong bao' } });
+    expect(within(screen.getByRole('tablist', { name: 'Kết quả tìm kiếm' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tất cả', 'Liên hệ', 'Tin nhắn', 'File']);
+    await waitFor(() => expect(api.searchAllMessages).toHaveBeenCalledWith('thong bao', { before: null, limit: 20 }));
+    await waitFor(() => expect(api.searchAllFiles).toHaveBeenCalledWith('thong bao', { limit: 30 }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Tin nhắn' }));
+    await waitFor(() => expect(screen.getByText('Không tìm thấy tin nhắn phù hợp.')).toBeTruthy());
+    expect(screen.queryByText('Không tìm thấy người hoặc nhóm phù hợp.')).toBeNull();
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+  });
+
+  it('menu ⋯ "Nhóm của tôi (N)": số nhóm tải khi mở menu; bấm mở hộp danh sách nhóm', async () => {
+    api.myGroups.mockResolvedValue({ groups: [{ ...mockConversations.find((c) => c.kind === 'group'), title: 'Phòng Kỹ thuật' } as ChatConversationView], hiddenIds: [] });
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /Nhóm của tôi \(1\)/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('menuitem', { name: /Nhóm của tôi/ }));
+    await waitFor(() => expect(screen.getByText('Nhóm của tôi (1)')).toBeTruthy());
+    expect(screen.getByText('Phòng Kỹ thuật')).toBeTruthy();
   });
 });

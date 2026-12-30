@@ -76,3 +76,20 @@ Mục riêng của nhân viên với khách (chuyển phụ trách, chia sẻ, t
 ## 6. Tin nhắn đã lưu
 
 Mỗi người xem lại tin đã lưu của mình: web ở menu ⋯ đầu danh sách chat (**Tin nhắn đã lưu**), app ở menu tương ứng. Bấm một tin: mở đúng hội thoại, cuộn tới tin.
+
+## 7. Tìm kiếm (như Zalo)
+
+Ô tìm đầu danh sách chat nội bộ. Gõ 1 ký tự: lọc người/nhóm tại máy như cũ. Gõ từ 2 ký tự: hiện tab **Tất cả · Liên hệ · Tin nhắn · File**.
+
+- Không phân biệt hoa thường **và dấu** ("thong bao" ra "Thông báo", đ → d), chứa chuỗi con; tên tệp coi `_`, `-`, `.` như khoảng trắng ("Thong_Bao_Ford.docx" ra
+  "thong bao"). Chữ khớp được tô màu trong kết quả.
+- **Liên hệ**: người trong danh bạ và nhóm (lọc tại máy). **Tin nhắn**: mọi cuộc mình đang tham gia (`GET chat/search/messages`), bỏ tin thu hồi, tin trước mốc
+  "Xoá lịch sử", tin "Xoá chỉ ở phía tôi"; mỗi dòng: hội thoại, "Người gửi: đoạn trích", giờ. **File**: tệp đã gửi theo tên (`GET chat/search/files`).
+- **Tất cả**: mỗi phần vài dòng đầu, tiêu đề có số ("Tin nhắn (20+)"), nút "Xem tất cả …" sang tab tương ứng.
+- Bấm một tin hoặc tệp: mở đúng hội thoại, cuộn tới tin.
+- Tìm trong MỘT hội thoại (nội bộ và khách) và ô tìm hộp thư khách cũng không phân biệt dấu.
+
+## 8. Nhóm của tôi
+
+Menu ⋯ đầu danh sách chat nội bộ: **Nhóm của tôi (N)** — mọi nhóm mình đang tham gia (kể cả cuộc chung công ty và nhóm đã "Ẩn trò chuyện", có nhãn "Đã ẩn"),
+ô tìm không dấu, số thành viên; bấm để mở. Máy chủ: `GET chat/groups`.
