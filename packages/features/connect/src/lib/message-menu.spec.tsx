@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { ConnectMessageMenu } from './message-menu';
 
 jest.mock('./connect-realtime', () => ({
   CUSTOMER_TYPING_TTL_MS: 5_000,
@@ -79,6 +80,35 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     // Esc đóng menu.
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
+  });
+
+  it('tin có album: mở menu trên một ảnh thì "Trả lời ảnh này", "Tải xuống" đúng ảnh đó và "Tải xuống tất cả (n tệp)"; tin một tệp chỉ "Tải xuống"', async () => {
+    const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+    const b = backend([
+      msg({ id: 'm1', body: 'Ảnh công trình', attachments: [photo('a1'), photo('a2')] }),
+      msg({ id: 'm2', body: 'Báo giá', attachments: [{ id: 'f1', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false }] }),
+    ]);
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);
+      await screen.findByText('Ảnh công trình');
+      const second = bubbleOf('Ảnh công trình').querySelector('[data-attachment-id="a2"]') as HTMLElement;
+      fireEvent.contextMenu(second, { clientX: 10, clientY: 10 });
+      expect(menuLabels()).toEqual(['Trả lời ảnh này', 'Lưu tin nhắn', 'Ghim', 'Đánh dấu chưa đọc', 'Sao chép', 'Tải xuống', 'Tải xuống tất cả (2 tệp)', 'Xoá với tôi']);
+      fireEvent.click(screen.getByRole('menuitem', { name: /^Tải xuống$/ }));
+      await waitFor(() => expect(b.attachmentUrl).toHaveBeenCalledWith('a2'));
+      expect(b.attachmentUrl).not.toHaveBeenCalledWith('a1');
+      // Mở trên chữ của tin (không trỏ vào ảnh nào): "Trả lời" cả tin, chỉ còn "Tải xuống tất cả".
+      fireEvent.contextMenu(screen.getByText('Ảnh công trình'), { clientX: 10, clientY: 10 });
+      expect(menuLabels()).toContain('Trả lời');
+      expect(menuLabels()).not.toContain('Tải xuống');
+      fireEvent.click(screen.getByRole('menuitem', { name: /Tải xuống tất cả/ }));
+      await waitFor(() => expect(b.attachmentUrl).toHaveBeenCalledWith('a1'));
+      fireEvent.contextMenu(screen.getByText('Báo giá'), { clientX: 10, clientY: 10 });
+      expect(menuLabels().filter((label) => label.startsWith('Tải xuống'))).toEqual(['Tải xuống']);
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('tin của người khác: không có Thu hồi/Sửa; ⭐ Lưu tin nhắn gọi API rồi tải lại, tin đã lưu hiện "Bỏ lưu tin nhắn"', async () => {
@@ -159,5 +189,29 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('Menu tin: Đặt làm ảnh nhóm', () => {
+  const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+  const base = (message: unknown, extra: Record<string, unknown> = {}) => ({
+    message: message as never, mine: false, pinned: false, myReaction: null, canReact: true, canReply: true, canPin: true, canForward: false, editable: false, recallable: false, recallWindowMinutes: 15, ...extra,
+  });
+  const handlers = (onSetGroupAvatar = jest.fn()) => ({
+    onReact: jest.fn(), onReply: jest.fn(), onSave: jest.fn(), onPin: jest.fn(), onForward: jest.fn(), onMarkUnread: jest.fn(), onCopy: jest.fn(), onEdit: jest.fn(), onHide: jest.fn(), onRecall: jest.fn(), onClose: jest.fn(), onSetGroupAvatar,
+  });
+
+  it('mở trên một ảnh của album (hoặc tin một ảnh): có mục, bấm đặt đúng ảnh đó; tin chữ hoặc không được phép thì không có', () => {
+    const set = jest.fn();
+    const album = msg({ id: 'm1', body: '', attachments: [photo('a1'), photo('a2')] });
+    const view = render(<ConnectMessageMenu anchor={{ x: 10, y: 10, attachmentId: 'a2' }} items={base(album, { canSetGroupAvatar: true })} handlers={handlers(set)} />);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Đặt làm ảnh nhóm/ }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: 'a2' }));
+    view.unmount();
+    const textOnly = render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm2', body: 'Chào' }), { canSetGroupAvatar: true })} handlers={handlers()} />);
+    expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
+    textOnly.unmount();
+    render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm3', body: '', attachments: [photo('a3')] }))} handlers={handlers()} />);
+    expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
   });
 });

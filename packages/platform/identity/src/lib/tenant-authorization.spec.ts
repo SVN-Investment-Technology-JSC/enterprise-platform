@@ -79,6 +79,37 @@ describe('Tenant authorization cache', () => {
     const next = await service.resolve('tenant-a', 'user');
     expect(allows(next, 'procedure-engine', 'module.access')).toBe(false);
   });
+  it('shares one fence and one permission computation between concurrent calls of the same user', async () => {
+    const results = await Promise.all([
+      service.resolve('tenant-a', 'user'),
+      service.resolve('tenant-a', 'user'),
+      service.resolve('tenant-a', 'user'),
+    ]);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(results[1]).toEqual(results[0]);
+    results[0].permissions.push('mutated');
+    expect(results[2].permissions).not.toContain('mutated');
+    // Đã xong lượt chung: lời gọi kế tiếp lại hỏi rào (đổi quyền có hiệu lực ngay).
+    revision = '2';
+    actions = [];
+    const next = await service.resolve('tenant-a', 'user');
+    expect(next.permissions).toEqual([]);
+    expect(next.authorizationRevision).toBe('2');
+  });
+  it('does not share fences across tenants or users', async () => {
+    await Promise.all([service.resolve('tenant-a', 'user'), service.resolve('tenant-b', 'user')]);
+    expect(query.mock.calls.filter(([sql]) => String(sql).includes('s.revision'))).toHaveLength(2);
+  });
+  it('reads the tenant revision with one shared query for concurrent callers', async () => {
+    const revisionQuery = jest.fn(async () => ({ rows: [{ revision: '7' }] }));
+    const svc = new TenantAuthorizationService(
+      async (_tenant, operation) => operation({ query: revisionQuery } as unknown as ReturnType<typeof createPostgresPool>),
+    );
+    expect(await Promise.all([svc.currentRevision('t'), svc.currentRevision('t')])).toEqual(['7', '7']);
+    expect(revisionQuery).toHaveBeenCalledTimes(1);
+    await svc.currentRevision('t');
+    expect(revisionQuery).toHaveBeenCalledTimes(2);
+  });
   it('returns the user profile from the same fence query, on hit and miss', async () => {
     const miss = await service.resolveWithUser('tenant-a', 'user');
     expect(miss.user).toEqual({ id: 'user', email: 'u@x.vn', fullName: 'User', systemRole: 'tenant-user' });

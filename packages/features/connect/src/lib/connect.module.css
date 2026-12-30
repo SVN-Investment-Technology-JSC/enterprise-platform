@@ -127,3 +127,7 @@
 .filterTab:focus-visible { outline: 2px solid var(--ept-accent-strong, #d9ab00); outline-offset: -2px; border-radius: 6px; }
 .filterLabel { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .filterCount { flex-shrink: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 9999px; background: var(--ept-danger-500, #dc2626); color: #ffffff; font-size: 10.5px; font-style: normal; font-weight: 700; line-height: 16px; text-align: center; }
+
+/* Trợ lý tóm tắt tin chưa đọc (như chat nội bộ): một dòng gọn trên dải tin, rỗng thì ẩn. */
+.unreadSummary { display: flex; padding: 4px 10px; border-bottom: 1px solid var(--c-line, rgba(0, 0, 0, 0.08)); }
+.unreadSummary:empty { display: none; }

@@ -175,3 +175,27 @@ export function dayTripAllowance(
     };
   });
 }
+
+/**
+ * Công tác phí của ngày nghỉ tuần / ngày lễ không có ca mà có đơn công tác đã duyệt: không có ca để quy tỷ lệ nên ngày đó tính
+ * TRỌN MỘT ngày công tác phí (cùng quy tắc với ô CT của bảng chấm công, không phải CT/2). Nhiều đơn cùng ngày (về sáng, đi chiều)
+ * chia đều một ngày, không trả hai lần.
+ */
+export function restDayTripAllowance(
+  rates: readonly Pick<TripAllowanceRate, 'tripType' | 'dailyAmount' | 'effectiveFrom' | 'effectiveTo'>[],
+  date: string,
+  trips: readonly { requestId: string; tripType: string }[],
+): DayTripAllowance[] {
+  if (trips.length === 0) return [];
+  const ratio = Math.round((1 / trips.length) * 10000) / 10000;
+  return trips.map((t) => {
+    const rate = rateFor(rates, t.tripType, date);
+    return {
+      requestId: t.requestId,
+      tripType: t.tripType,
+      ratio,
+      rate,
+      amount: rate == null ? 0 : Math.round(rate * ratio),
+    };
+  });
+}

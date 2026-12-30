@@ -123,6 +123,7 @@ import {
   shouldRecordPoint,
 } from './chat-location.js';
 import type { ChatDb, ConversationRecord, MembershipRecord, SharedCursor } from './chat.store.js';
+import { messageCipher } from '../message-crypto.js';
 
 const toHttp = (error: OfficePreviewError) => new HttpException(error.message, error.httpStatus);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -273,6 +274,16 @@ function sharedCursor(value: unknown): SharedCursor {
 
 function storageSafe(name: string): string {
   return name.normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'file';
+}
+
+/**
+ * Đoạn cuối của khoá object trong kho. Khi tenant mã hoá tin nhắn, tên tệp gốc đã mã hoá trong DB nên khoá chỉ giữ phần mở rộng
+ * (`file.pdf`): khoá nằm trong cột `storage_key` (bản rõ) và trong kho, không được lộ tên tệp.
+ */
+function storageName(name: string, encrypting: boolean): string {
+  if (!encrypting) return storageSafe(name);
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1];
+  return ext ? `file.${ext.toLowerCase()}` : 'file';
 }
 
 /**
@@ -510,9 +521,14 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
-  /** Rời nhóm; trưởng nhóm rời thì người vào nhóm sớm nhất còn lại làm trưởng nhóm. */
-  async leave(principal: TenantUserPrincipal, conversationId: string): Promise<void> {
+  /**
+   * Rời nhóm; trưởng nhóm rời thì phó nhóm (hoặc người vào nhóm sớm nhất) còn lại làm trưởng nhóm.
+   * `silent` = "Rời nhóm trong im lặng" (như Zalo): tin "đã rời nhóm" chỉ trưởng/phó nhóm (sau khi kế nhiệm) thấy, thành viên khác không
+   * thấy tin nào và nhóm không nhảy lên đầu danh sách của ai; danh sách thành viên vẫn cập nhật như thường.
+   */
+  async leave(principal: TenantUserPrincipal, conversationId: string, options: { readonly silent?: unknown } = {}): Promise<void> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const silent = options.silent === true;
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ rời được nhóm.');
@@ -523,7 +539,21 @@ export class ChatService {
         // Phó nhóm (vào nhóm sớm nhất) kế nhiệm trước; không có phó nhóm thì người vào nhóm sớm nhất.
         await store.setMemberRole(db, id, (rest.find((m) => m.role === 'deputy') ?? rest[0]).userId, 'owner');
       }
-      await this.systemMessage(db, principal, id, { type: 'member.left' });
+      if (silent) {
+        const leaders = (await store.activeMembers(db, id)).filter((m) => m.role === 'owner' || m.role === 'deputy');
+        // Không còn ai quản lý nhóm (rời người cuối) thì không cần tin.
+        if (leaders.length > 0) {
+          await this.systemMessage(
+            db,
+            principal,
+            id,
+            { type: 'member.left', silent: true, audience: leaders.map((m) => m.userId.toLowerCase()) } as ChatSystemEvent,
+            { touchConversation: false },
+          );
+        }
+      } else {
+        await this.systemMessage(db, principal, id, { type: 'member.left' });
+      }
       await this.signal(db, principal, id, null, 'members.changed', 'members', before.map((m) => m.userId));
     });
   }
@@ -666,7 +696,7 @@ export class ChatService {
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
     const [page, members, views, pins] = await Promise.all([
-      store.listMessages(pool, id, before, limit, clearedAt),
+      store.listMessages(pool, id, before, limit, clearedAt, principal.userId),
       store.memberWatermarks(pool, id, access.conversation.kind, { viewerId: principal.userId, hideReceipts: await this.settingsReady(pool, principal.tenantId) }),
       store.listConversations(pool, principal.userId, id),
       // Tin ghim chỉ cần ở trang mới nhất (trang cũ hơn chỉ là cuộn lại quá khứ).
@@ -789,7 +819,7 @@ export class ChatService {
       if (!(await this.storageFeatures(pool, principal.tenantId)).contentHash) {
         // Tenant chưa chạy migration 0086 (`storage_key` còn UNIQUE): sao chép object như trước.
         if (!this.storage.copyObject) throw new ServiceUnavailableException('Chưa chuyển tiếp được tệp đính kèm trên hệ thống này.');
-        const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageSafe(original.fileName)}`;
+        const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageName(original.fileName, (await messageCipher(pool)).encrypting)}`;
         await this.storage.copyObject({ from: original.storageKey, to: storageKey });
         await store.insertAttachment(pool, {
           id: newId,
@@ -1043,6 +1073,8 @@ export class ChatService {
           hasImage: Number(attachments.rows[0]?.images ?? 0) > 0,
           mentionedUserIds: mentionedNow,
           recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, mentionedNow),
+          // Người tắt thông báo: không báo nhưng vẫn tăng số trên biểu tượng app (gói im lặng chỉ đổi số).
+          silentUserIds: await store.mutedRecipients(db, access.conversation, principal.userId, mentionedNow),
         },
         this.newId,
       );
@@ -1180,7 +1212,8 @@ export class ChatService {
       throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB.`);
     }
     const attachmentId = this.newId();
-    const storageKey = `tenants/${principal.tenantId}/core/chat/${conversationId}/${attachmentId}/${storageSafe(fileName)}`;
+    const encrypting = (await messageCipher(await this.databases.pool(principal.tenantId))).encrypting;
+    const storageKey = `tenants/${principal.tenantId}/core/chat/${conversationId}/${attachmentId}/${storageName(fileName, encrypting)}`;
     const stale = await this.databases.transaction(principal.tenantId, async (db) => {
       await this.requireAccess(db, principal, conversationId);
       await store.insertAttachment(db, {
@@ -1624,8 +1657,15 @@ export class ChatService {
     };
   }
 
-  private async systemMessage(db: ChatDb, principal: TenantUserPrincipal, conversationId: string, event: ChatSystemEvent): Promise<void> {
+  private async systemMessage(
+    db: ChatDb,
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    event: ChatSystemEvent,
+    options: { readonly touchConversation?: boolean } = {},
+  ): Promise<void> {
     const created = await store.insertMessage(db, {
+      ...(options.touchConversation === false ? { touchConversation: false } : {}),
       conversationId,
       senderId: principal.userId,
       kind: 'system',

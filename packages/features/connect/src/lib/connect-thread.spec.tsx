@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread, currentAgent, dayLabel, mentionablePeople, typingText } from './connect-thread';
+import { resetConnectPresenceForTest } from './connect-presence';
 
 /** `typing('cus-2')`: khách cus-2 gõ; `typing({ actorType: 'staff', ... })`: `data` của bao thư `connect.typing` (`ConnectTypingSignal`) như máy chủ gửi. */
 const mockRealtime: { signal: () => void; typing: (signal: string | Record<string, unknown>) => void } = { signal: () => undefined, typing: () => undefined };
@@ -109,6 +110,29 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     expect(screen.getAllByText('Công ty A').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Gọi video' }));
     expect(onCall).toHaveBeenCalledWith('video', 'Nhân viên An');
+  });
+
+  it('đầu khung: nhân viên ĐANG HIỆN trực tuyến thì "Đang trực tuyến · <doanh nghiệp>" + chấm xanh; chỉ nhân viên khác trực tuyến thì không hiện', async () => {
+    const original = globalThis.fetch;
+    let items: unknown[] = [{ conversationId: 'c1', participantType: 'staff', participantId: 'staff-1', online: true, lastSeenAt: null }];
+    const fetchMock = jest.fn(async (url: string) => ({ ok: true, status: 200, json: async () => ({ items: url.includes('/chat/presence') ? items : [] }) }));
+    globalThis.fetch = fetchMock as never;
+    try {
+      const first = view(backend());
+      expect(await screen.findByText('Đang trực tuyến · Công ty A')).toBeTruthy();
+      expect(document.querySelector('[data-presence="online"]')).not.toBeNull();
+      expect(fetchMock.mock.calls.some(([url]) => url.startsWith('/api/connect/v1/chat/presence?conversationIds=c1'))).toBe(true);
+      first.unmount();
+      act(() => resetConnectPresenceForTest());
+      items = [{ conversationId: 'c1', participantType: 'staff', participantId: 'staff-9', online: true, lastSeenAt: null }];
+      view(backend());
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes('/chat/presence')).length).toBe(2));
+      expect(screen.queryByText(/Đang trực tuyến/)).toBeNull();
+      expect(document.querySelector('[data-presence]')).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+      act(() => resetConnectPresenceForTest());
+    }
   });
 
   it('gửi tin từ ô soạn đi đúng backend khách; thả cảm xúc nhanh gọi react', async () => {
@@ -373,6 +397,78 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
   });
 });
 
+describe('ConnectThread: "Xem tin nhắn gốc" (khung xem tệp, màn xem ảnh, cột thông tin)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('bấm tệp: xem ngay trong trang (không mở tab mới); "Xem tin nhắn gốc" đóng khung và nháy đúng tin', async () => {
+    const b = backend();
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở bao-gia.pdf' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bao-gia.pdf' });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xem tin nhắn gốc' }));
+    expect(screen.queryByRole('dialog', { name: 'Xem trước bao-gia.pdf' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m4"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+    open.mockRestore();
+  });
+
+  it('màn xem ảnh: nút "Xem tin nhắn gốc" tới tin của ảnh; cột thông tin: chuột phải trên ảnh đã chia sẻ', async () => {
+    const photo = { id: 'p1', fileName: 'anh.jpg', contentType: 'image/jpeg', sizeBytes: 10, isImage: true };
+    const b = backend([msg({ id: 'm1', body: 'Ảnh', attachments: [photo] }), msg({ id: 'm2', senderId: 'cus-1', senderType: 'customer', senderName: 'Anh Nam', body: 'Ok' })]);
+    b.shared.mockImplementation((async (_id: string, kind: string) => ({
+      items: kind === 'media' ? [{ kind: 'media', key: 'm1:0', messageId: 'm1', senderId: 'staff-1', createdAt: '2026-12-16T09:00:00Z', attachment: photo, url: null, isVideo: false }] : [],
+      hasMore: false,
+      nextBefore: null,
+    })) as never);
+    // Ảnh trong tin chỉ xin URL khi cuộn tới: ở ca này mọi ô coi như đang hiện.
+    const original = (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver;
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+      observe = () => this.callback([{ isIntersecting: true }]);
+      disconnect = jest.fn();
+    };
+    view(b);
+    const thumb = (await screen.findAllByRole('button', { name: 'Xem ảnh anh.jpg' }))[0];
+    await waitFor(() => expect(thumb.querySelector('img')).not.toBeNull());
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = original;
+    fireEvent.click(thumb);
+    const lightbox = await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    fireEvent.click(within(lightbox).getByRole('button', { name: 'Xem tin nhắn gốc' }));
+    expect(screen.queryByRole('dialog', { name: 'Xem ảnh' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m1"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+    row.className = row.className.replace(/\S*rowFlash\S*/g, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin hội thoại' });
+    const cell = await within(panel).findByRole('button', { name: 'Xem ảnh anh.jpg' });
+    fireEvent.contextMenu(cell, { clientX: 20, clientY: 20 });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+  });
+
+  it('Kho lưu trữ: chuột phải trên tệp → "Xem tin nhắn gốc" đóng Kho lưu trữ rồi tới tin', async () => {
+    const b = backend();
+    const report = { kind: 'file', key: 'm4:0', messageId: 'm4', senderId: 'staff-1', createdAt: '2026-12-16T09:00:00Z', attachment: { id: 'a2', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false }, url: null, isVideo: false };
+    b.shared.mockImplementation((async (_id: string, kind: string) => ({ items: kind === 'file' ? [report] : [], hasMore: false, nextBefore: null })) as never);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thông tin hội thoại' }));
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin hội thoại' });
+    await within(panel).findByText('bao-gia.pdf');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Xem tất cả' }));
+    const library = await screen.findByRole('dialog', { name: 'Kho lưu trữ' });
+    fireEvent.contextMenu(await within(library).findByText('bao-gia.pdf'), { clientX: 20, clientY: 20 });
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    expect(screen.queryByRole('dialog', { name: 'Kho lưu trữ' })).toBeNull();
+    const row = document.querySelector('[data-message-id="m4"]') as HTMLElement;
+    await waitFor(() => expect(row.className).toMatch(/rowFlash/));
+  });
+});
+
 describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo bề rộng thanh đầu)', () => {
   let spy: jest.SpyInstance | undefined;
   const frameWidth = (width: number) => {
@@ -418,5 +514,119 @@ describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo 
     expect(await screen.findByRole('button', { name: 'Gọi video' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Thông tin hội thoại' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+  });
+});
+
+describe('ConnectThread: tin mới nhất luôn hiện như chat nội bộ (cổng khách, khung phía khách trong ERP)', () => {
+  const sized = (element: HTMLElement, size: { scrollHeight: number; clientHeight: number }) => {
+    let top = 0;
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    return { top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+  };
+
+  it('gửi tin khi đang đọc tin cũ: kéo xuống cuối, báo nơi nhúng (đẩy cuộc lên đầu danh sách) với dòng phụ "Bạn: …"', async () => {
+    const b = backend();
+    const onSent = jest.fn();
+    view(b, { onSent });
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(0);
+    b.page.mockResolvedValue({ ...(await b.page.mock.results[0].value), messages: [...(await b.page.mock.results[0].value).messages, msg({ id: 'm6', senderId: 'cus-1', senderType: 'customer', body: 'Xin chào', createdAt: '2026-12-16T09:06:00Z' })] } as never);
+    size.scrollHeight = 1100;
+    const input = screen.getByRole('textbox', { name: 'Nhập tin nhắn' });
+    fireEvent.change(input, { target: { value: 'Xin chào' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('Bạn: Xin chào'));
+    await waitFor(() => expect(box.top()).toBe(1100));
+  });
+
+  it('cuộc đã đủ một trang (30 tin): tin mới đẩy tin cũ nhất ra khỏi trang (số tin không đổi) vẫn kéo xuống cuối; đang đọc tin cũ thì hiện "Tin mới"', async () => {
+    // Lỗi trên bản cũ: chỉ cuộn khi SỐ tin đổi; trang tin cố định 30 tin nên cuộc dài có tin mới mà số tin vẫn là 30, khung đứng yên.
+    const full = Array.from({ length: 30 }, (_, i) => msg({ id: `t${i + 1}`, body: `Tin ${i + 1}`, createdAt: `2026-12-16T09:${String(i).padStart(2, '0')}:00Z` }));
+    const b = backend(full);
+    view(b);
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 3000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(2600);
+    const page = await b.page.mock.results[0].value;
+    b.page.mockResolvedValue({ ...page, messages: [...full.slice(1), msg({ id: 't31', body: 'Tin mới của nhân viên', createdAt: '2026-12-16T09:40:00Z' })] } as never);
+    size.scrollHeight = 3080;
+    await act(async () => mockRealtime.signal());
+    await waitFor(() => expect(box.top()).toBe(3080));
+    expect(screen.queryByRole('button', { name: 'Tin mới' })).toBeNull();
+    // Đang cuộn lên đọc tin cũ: tin tiếp theo không kéo xuống, hiện nút "Tin mới"; bấm thì xuống cuối.
+    box.scrollTo(500);
+    b.page.mockResolvedValue({ ...page, messages: [...full.slice(2), msg({ id: 't31', body: 'Tin mới của nhân viên', createdAt: '2026-12-16T09:40:00Z' }), msg({ id: 't32', body: 'Thêm một tin', createdAt: '2026-12-16T09:41:00Z' })] } as never);
+    size.scrollHeight = 3160;
+    await act(async () => mockRealtime.signal());
+    expect(await screen.findByRole('button', { name: 'Tin mới' })).toBeTruthy();
+    expect(box.top()).toBe(500);
+    fireEvent.click(screen.getByRole('button', { name: 'Tin mới' }));
+    expect(box.top()).toBe(3160);
+  });
+
+  it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối; đang đọc tin cũ thì đứng yên', async () => {
+    const b = backend();
+    view(b);
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    const img = document.createElement('img');
+    list.appendChild(img);
+    size.scrollHeight = 1300;
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    box.scrollTo(100);
+    size.scrollHeight = 1600;
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+});
+
+describe('ConnectThread: chia sẻ vị trí trực tiếp (như chat nội bộ)', () => {
+  const geo = {
+    getCurrentPosition: jest.fn((ok: (p: { coords: { latitude: number; longitude: number; accuracy: number } }) => void) => ok({ coords: { latitude: 21.03, longitude: 105.85, accuracy: 9 } })),
+    watchPosition: jest.fn(() => 3),
+    clearWatch: jest.fn(),
+  };
+  beforeAll(() => Object.defineProperty(window.navigator, 'geolocation', { value: geo, configurable: true }));
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('bấm chia sẻ, chọn trực tiếp 15 phút: gửi kèm liveMinutes qua backend của khung, máy này bắt đầu theo dõi vị trí; thẻ có Dừng chia sẻ', async () => {
+    const b = backend([msg({ id: 'm5', senderId: 'cus-1', senderType: 'customer', body: 'Chào' })]);
+    const liveUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+    b.send.mockResolvedValue({ message: msg({ id: 'm-live', senderId: 'cus-1', senderType: 'customer', body: 'Vị trí trực tiếp', location: { lat: 21.03, lng: 105.85, accuracy: 9, label: null, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), liveUntil, endedAt: null, live: true, distanceMeters: 0 } }) } as never);
+    const location = { key: 'test:thread', update: jest.fn().mockResolvedValue({ live: true }), stop: jest.fn().mockResolvedValue({}), trail: jest.fn().mockResolvedValue({ points: [], location: null }) };
+    Object.assign(b, { location });
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Chia sẻ vị trí' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Chia sẻ vị trí' });
+    const live = within(dialog).getByRole('radio', { name: /Chia sẻ trực tiếp/ });
+    expect((live as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(live);
+    fireEvent.click(within(dialog).getByRole('radio', { name: '15 phút' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Bắt đầu chia sẻ' }));
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: '', location: expect.objectContaining({ lat: 21.03, lng: 105.85, liveMinutes: 15 }) })));
+    await waitFor(() => expect(geo.watchPosition).toHaveBeenCalled());
+    expect(localStorage.getItem('ep-chat-live-locations:test:thread')).toContain('m-live');
+  });
+
+  it('backend không có API vị trí: ô "Chia sẻ trực tiếp" bị khoá, chỉ gửi vị trí tĩnh', async () => {
+    const b = backend([msg({ id: 'm5', senderId: 'cus-1', senderType: 'customer', body: 'Chào' })]);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Chia sẻ vị trí' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Chia sẻ vị trí' });
+    expect((within(dialog).getByRole('radio', { name: /Chia sẻ trực tiếp/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { comparePinned, type MenuItemSpec } from './conversation-prefs';
 
 /**
@@ -42,6 +42,10 @@ export interface ChatListItem {
   readonly dissolved?: boolean;
   /** 1-1: được thêm người này vào nhóm (menu "Thêm vào nhóm", cần `actions.AddToGroup`). */
   readonly canAddToGroup?: boolean;
+  /** Phiên bản ảnh nhóm (nhóm có ảnh thật); đổi thì nguồn vẽ lại ảnh ở dòng (`ChatListSource.renderAvatar`). */
+  readonly avatarVersion?: number | null;
+  /** 1-1: khoá màu ảnh chữ ở dòng (vd. mã khách) để dòng cùng màu với đầu khung chat và bong bóng của người đó; vắng thì theo mã dòng. */
+  readonly avatarSeed?: string | null;
 }
 
 /** Tuỳ chọn riêng của người xem với một mục ngoài: như `UpdateChatConversationRequest` của chat nội bộ, cộng tên gợi nhớ (null là xoá). */
@@ -89,8 +93,29 @@ export interface ChatListViewer {
   readonly name: string;
 }
 
+/**
+ * Nguồn tự xin báo MỘT tin cho mục không làm tăng số của `onItems` (vd. ERP Connect: tin khách ở "Chờ nhận" người giữ Hộp thư chung được báo, cuộc gọi nhỡ của
+ * khách): máy chủ đã chọn đúng người được báo. Khung chat báo như tin chat nội bộ (toast/thông báo Windows, âm báo, nháy tiêu đề), trừ khi đang nhìn đúng mục đó.
+ */
+export interface ChatListAlert {
+  readonly item: ChatListItem;
+  /** Khoá chống báo trùng giữa các tab (vd. mã tin). */
+  readonly id: string;
+  /** Vắng: "<tên mục> · <nhãn>". */
+  readonly title?: string;
+  /** Vắng: dòng phụ của mục. */
+  readonly body?: string;
+}
+
 export interface ChatListSource {
   readonly key: string;
+  /**
+   * Mã `id` có phải một mục của nguồn không (máy chủ kiểm quyền), dùng khi khung chat được bảo mở một mã không có ở danh sách nội bộ lẫn danh sách của nguồn
+   * (trợ lý máy tính mở `?conversation=<id>` của hội thoại khách ở "Chờ nhận"...). Vắng: chỉ mở được mục đang có trong danh sách.
+   */
+  readonly claims?: (id: string) => Promise<boolean>;
+  /** Ảnh ở dòng của nguồn (vd. ảnh nhóm khách thật); trả `null` thì dùng ảnh mặc định (biểu tượng nhóm / chữ viết tắt). */
+  readonly renderAvatar?: (item: ChatListItem, size: number) => ReactNode;
   /**
    * Thành phần vô hình do ChatProvider dựng SUỐT khi nguồn đã đăng ký (kể cả lúc khung chat đóng): tải các mục, tự làm mới (realtime + dự phòng) và báo qua
    * `onItems`. Số chưa đọc của các mục (trừ mục đã tắt thông báo) cộng vào chấm đỏ của biểu tượng chat; số chưa đọc của một mục tăng thì trang báo tin mới như chat
@@ -105,6 +130,8 @@ export interface ChatListSource {
      * Ví dụ ERP Connect: bộ lọc "Chờ nhận" / "Tất cả" / "Đã xong" hiện hội thoại không phải của mình nhưng không cộng vào chấm đỏ.
      */
     readonly onView?: (items: readonly ChatListItem[] | null) => void;
+    /** Báo một tin không làm tăng số của `onItems` ({@link ChatListAlert}). */
+    readonly onNotice?: (notice: ChatListAlert) => void;
   }>;
   /** Bộ lọc gọn đầu tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong); nguồn tự giữ lựa chọn và báo danh sách qua `Loader.onView`. */
   readonly Filter?: ComponentType<{ readonly me: ChatListViewer; readonly onChanged: () => void }>;

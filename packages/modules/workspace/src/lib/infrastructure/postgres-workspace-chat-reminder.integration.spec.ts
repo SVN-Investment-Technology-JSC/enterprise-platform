@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { createPostgresPool, resetSchemaProbeCache } from '@enterprise-platform/adapter-database';
 import { WORKSPACE_CHAT_REMINDER_DUE_EVENT, type WorkspaceChatReminderDuePayload } from '@enterprise-platform/contracts-workspace';
 import { ProjectService } from '../application/project.service.js';
 import { WorkItemService } from '../application/work-item.service.js';
@@ -261,12 +261,15 @@ integration('Workspace: nhắc hẹn trong trao đổi công việc và trao đ�
 
   it('tenant chưa chạy migration 0047: danh sách rỗng, tạo báo 503 tiếng Việt, worker bỏ qua', async () => {
     await pool.query(`ALTER TABLE workspace_schema.chat_reminders RENAME TO chat_reminders_off`);
+    // Kiểm tra schema được nhớ theo DB trong tiến trình: giả "chưa migrate" thì xoá phần đã nhớ, trả bảng xong xoá lại.
+    resetSchemaProbeCache();
     try {
       expect((await service().list(as(member), 'work_item', workItemId)).reminders).toEqual([]);
       await expect(service().create(as(member), 'work_item', workItemId, { title: 'x', remindAt: at(1) })).rejects.toMatchObject({ statusCode: 503 });
       expect(await workspaceChatReminderReady(pool)).toBe(false);
     } finally {
       await pool.query(`ALTER TABLE workspace_schema.chat_reminders_off RENAME TO chat_reminders`);
+      resetSchemaProbeCache();
     }
   });
 });

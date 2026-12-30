@@ -82,13 +82,26 @@ export async function membersOfUnits(
   unitIds: readonly string[],
 ): Promise<{ employeeIds: string[]; userIds: string[] }> {
   if (!unitIds.length) return { employeeIds: [], userIds: [] };
+  // Tách điều kiện "khớp theo employee_id HOẶC theo user_id" thành các nhánh UNION: một phép JOIN có OR buộc Postgres
+  // quét lồng bảng nhân sự cho từng phân công (số phép so sánh = phân công × nhân sự). Kết quả giống hệt bản cũ
+  // (cặp nhân sự–tài khoản đã khử trùng; phân công không khớp nhân sự nào vẫn cho tài khoản của nó).
   const { rows } = await db.query<{ employee_id: string | null; user_id: string | null }>(
-    `SELECT DISTINCT e.id::text AS employee_id, COALESCE(e.user_id, a.user_id)::text AS user_id
-     FROM core_schema.organization_node_assignments a
-     JOIN core_schema.organization_nodes pos ON pos.id = a.node_id AND pos.category = 'position' AND pos.deleted_at IS NULL
-     LEFT JOIN core_schema.employees e
-       ON e.deleted_at IS NULL AND (e.id = a.employee_id OR (a.user_id IS NOT NULL AND e.user_id = a.user_id))
-     WHERE pos.parent_id = ANY($1::uuid[]) AND ${ACTIVE_ASSIGNMENT}`,
+    `WITH a AS (
+       SELECT a.employee_id, a.user_id
+       FROM core_schema.organization_node_assignments a
+       JOIN core_schema.organization_nodes pos ON pos.id = a.node_id AND pos.category = 'position' AND pos.deleted_at IS NULL
+       WHERE pos.parent_id = ANY($1::uuid[]) AND ${ACTIVE_ASSIGNMENT}
+     )
+     SELECT e.id::text AS employee_id, COALESCE(e.user_id, a.user_id)::text AS user_id
+       FROM a JOIN core_schema.employees e ON e.deleted_at IS NULL AND e.id = a.employee_id
+     UNION
+     SELECT e.id::text, COALESCE(e.user_id, a.user_id)::text
+       FROM a JOIN core_schema.employees e ON e.deleted_at IS NULL AND a.user_id IS NOT NULL AND e.user_id = a.user_id
+     UNION
+     SELECT NULL, a.user_id::text
+       FROM a
+      WHERE NOT EXISTS (SELECT 1 FROM core_schema.employees e WHERE e.deleted_at IS NULL AND e.id = a.employee_id)
+        AND NOT EXISTS (SELECT 1 FROM core_schema.employees e WHERE e.deleted_at IS NULL AND a.user_id IS NOT NULL AND e.user_id = a.user_id)`,
     [unitIds],
   );
   const employeeIds = new Set<string>();
@@ -113,14 +126,23 @@ export async function resolveDataScope(
 
 /**
  * Bộ nhớ đệm ngắn cho `resolveDataScope` theo (tenant, người, loại dữ liệu). Màn danh sách gọi nhiều API cùng lúc nên
- * dùng chung một lần tính; thay đổi phạm vi hay sơ đồ tổ chức có hiệu lực sau tối đa `ttlMs`.
+ * dùng chung một lần tính (cả khi đang chạy).
+ *
+ * - Truyền `revision` (số hiệu quyền `authorization_state.revision` của lượt kiểm quyền vừa xong, có sẵn trên principal là
+ *   `authorizationRevision`): đổi phạm vi cấp, vai trò hay người dùng làm revision đổi nên kết quả cũ bị bỏ NGAY.
+ * - Sơ đồ tổ chức (đơn vị, chức danh, phân công, liên kết nhân sự) không làm tăng revision: thay đổi ở đó có hiệu lực sau tối
+ *   đa `ttlMs` (mặc định 15 giây).
  */
 export class DataScopeResolver {
-  private readonly cache = new Map<string, { at: number; value: Promise<ResolvedDataScope | null> }>();
+  private readonly cache = new Map<
+    string,
+    { at: number; revision: string | undefined; value: Promise<ResolvedDataScope | null> }
+  >();
 
   constructor(
     private readonly ttlMs = 15_000,
     private readonly now: () => number = Date.now,
+    private readonly maxEntries = 2000,
   ) {}
 
   resolve(
@@ -128,15 +150,20 @@ export class DataScopeResolver {
     db: DataScopeQueryable,
     userId: string,
     area: DataScopeArea,
+    revision?: string,
   ): Promise<ResolvedDataScope | null> {
     const key = `${tenantId}:${userId}:${area}`;
     const cached = this.cache.get(key);
-    if (cached && this.now() - cached.at < this.ttlMs) return cached.value;
+    if (cached && this.now() - cached.at < this.ttlMs && (revision === undefined || cached.revision === revision))
+      return cached.value;
     const value = resolveDataScope(db, userId, area);
-    if (this.cache.size > 2000) this.cache.clear();
-    this.cache.set(key, { at: this.now(), value });
-    // Lỗi không được giữ lại: lần sau tính lại.
-    value.catch(() => this.cache.delete(key));
+    if (this.cache.size >= this.maxEntries && !this.cache.has(key)) this.cache.delete(this.cache.keys().next().value as string);
+    const entry = { at: this.now(), revision, value };
+    this.cache.set(key, entry);
+    // Lỗi không được giữ lại: lần sau tính lại (chỉ xoá đúng bản ghi này, không xoá bản mới hơn).
+    value.catch(() => {
+      if (this.cache.get(key) === entry) this.cache.delete(key);
+    });
     return value;
   }
 

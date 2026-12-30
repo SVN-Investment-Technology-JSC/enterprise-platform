@@ -305,17 +305,17 @@ export class ConnectWork {
       if (message.kind !== 'text') throw new BadRequestException('Chỉ biến được tin nhắn chữ hoặc tệp.');
     } else {
       // Nút "Tạo ticket từ chat": tin gần nhất của khách làm tin gốc.
-      message = (await db.query<store.MessageRow>(
+      message = await store.openMessageRow(db, (await db.query<store.MessageRow>(
         `SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE conversation_id = $1 AND sender_type = 'customer' AND kind = 'text' AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1`,
         [conversation.id],
-      )).rows[0] ?? null;
+      )).rows[0]);
     }
     type FileRow = { id: string; file_name: string; content_type: string; size_bytes: string; storage_key: string; is_image: boolean };
     const fileRows: FileRow[] = message
-      ? (await db.query<FileRow>(
+      ? await store.openAttachmentRows(db, (await db.query<FileRow>(
           `SELECT id, file_name, content_type, size_bytes::text, storage_key, is_image FROM connect_schema.attachments WHERE message_id = $1 AND completed ORDER BY created_at`,
           [message.id],
-        )).rows
+        )).rows)
       : [];
     const customerIds = conversation.kind === 'direct' && conversation.customer_id
       ? [conversation.customer_id]
@@ -804,14 +804,13 @@ export class ConnectWork {
       return `$${values.length}`;
     };
     const me = push(p.userId);
-    const viewer = this.staff.viewerOf(p);
     const ctx = await this.chat.scope.context(p.tenantId, this.staff.scopeActor(p));
     const scope = this.chat.scope.predicate(ctx, 'ca', values);
     const member = (conversation: string) => `EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = ${conversation} AND mp.participant_type = 'staff' AND mp.participant_id = ${me}::uuid AND mp.left_at IS NULL)`;
     return [
       `l.kind = ANY(${push(kinds)}::text[])`,
       `(l.created_by = ${me}::uuid
-        OR (c.kind = 'group' AND (${viewer.groupAdmin ? 'true' : member('c.id')}))
+        OR (c.kind = 'group' AND ${member('c.id')})
         OR (c.kind = 'direct' AND c.peer_staff_id = ${me}::uuid)
         OR (c.kind = 'direct' AND c.peer_staff_id IS NULL AND ${scope})
         OR (l.ticket_conversation_id IS NOT NULL AND ${member('l.ticket_conversation_id')}))`,

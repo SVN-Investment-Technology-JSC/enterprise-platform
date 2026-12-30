@@ -13,6 +13,7 @@ import { StaffCallSettingsSection } from './meetings/staff-call-settings';
 import ui from './ui.module.css';
 import { WorkSettingsSection } from './work/work-settings';
 import { InviteGroupSettingsBox } from './group-w3-sections';
+import { ErpLinksSection } from './erp-links-admin';
 
 export { Hint } from './ui-parts';
 
@@ -468,6 +469,8 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
           <div className={ui.box}>
             <InviteGroupSettingsBox />
           </div>
+          <div className={ui.divider} />
+          <ErpLinksSection />
         </>
       ) : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}

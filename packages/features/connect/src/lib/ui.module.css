@@ -22,7 +22,8 @@
   --me: #3e74e2; --them: #212b39; --shade: rgba(0, 0, 0, 0.35); color-scheme: dark;
 }
 .root *, .root *::before, .root *::after { box-sizing: border-box; }
-.root button { font: inherit; }
+/* Độ ưu tiên thấp (:where): nút trong khung dùng font của khung, nhưng nút của chat nội bộ có cỡ chữ riêng (vd. thẻ vị trí) vẫn giữ cỡ của nó. */
+:where(.root) button { font: inherit; }
 /* Viền nét cho nút/liên kết khi đi bằng bàn phím; ô nhập chữ (ô soạn tin...) tự có cách báo đang gõ, không kẻ thêm khung xanh. */
 .root :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--brand); outline-offset: 2px; }
 
@@ -99,6 +100,12 @@ button.tag { cursor: pointer; }
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); min-width: 0; min-height: 56px; background: var(--paper); }
 .who { flex: 1; min-width: 0; display: grid; }
+/* Ảnh + tên ở đầu khung là một nút mở cột thông tin (như chat nội bộ). */
+.identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 2px 6px 2px 2px; margin: -2px 0; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.identity[data-static] { cursor: default; }
+.identity:not([data-static]):hover, .identity[aria-expanded='true'] { background: var(--brand-soft); }
+.identity:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.topbar[data-tight] .identity { gap: 8px; padding-right: 2px; }
 .who b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back { display: none; }
@@ -125,6 +132,9 @@ aside.info { display: flex; flex-direction: column; width: auto; min-width: 0; m
 /* Cột thông tin khách dạng NGĂN TRƯỢT đè lên khung chat (khung chat khách trong danh sách Tin nhắn: khung nổi ~360px, trang chat của trợ lý), ở mọi bề rộng. */
 aside.info.slideInfo { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: min(340px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
 .slideScrim { position: absolute; inset: 0; z-index: 19; border: 0; padding: 0; background: rgba(18, 28, 43, 0.28); cursor: default; }
+/* Khung chat khách + cột thông tin: khung rộng (≥ 760px, như chat nội bộ) thì cột nằm CẠNH khung chat; hẹp hơn thì là ngăn trượt ở trên. */
+.threadRow { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
+aside.info.sideInfo { position: relative; flex: none; width: 300px; box-shadow: none; z-index: auto; }
 @container (max-width: 419px) {
   .hideTiny { display: none; }
   aside.info.slideInfo { width: 100%; }

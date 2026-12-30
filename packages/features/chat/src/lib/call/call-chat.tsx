@@ -2,7 +2,7 @@
 
 import { downloadFromUrl, useDocumentDrop, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideoCamera, Paperclip, Smile } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent } from 'react';
 import { formatBytes, namePastedFile } from '../chat-model';
 import { EmojiPicker, EMOJI_TOGGLE_ATTR } from '../emoji-picker';
 import styles from './call.module.scss';
@@ -26,12 +26,14 @@ const isArchive = (type: string, name: string) => /zip|rar|7z/i.test(type) || ['
 export function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; controller: CallController }) {
   const [text, setText] = useState('');
   const [emoji, setEmoji] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' });
+  // Tin mới: đặt thẳng `scrollTop` của dải tin. `scrollIntoView` kéo cả các khung cha cuộn theo (trang ERP, cửa sổ chat nhúng của trợ lý) làm lệch trang.
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (element) element.scrollTop = element.scrollHeight;
   }, [snapshot.chat.length]);
 
   const resolveTicket = useCallback(
@@ -107,7 +109,7 @@ export function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; co
     <aside className={`${styles.side} ${drop.over ? styles.sideDrop : ''}`} aria-label="Chat trong cuộc gọi" {...drop.handlers}>
       <h3>Chat trong cuộc gọi</h3>
       {drop.over ? <div className={styles.dropHint}>Thả để gửi tệp</div> : null}
-      <div className={styles.chatList}>
+      <div ref={list} className={styles.chatList}>
         {snapshot.chat.length === 0 ? (
           <p style={{ color: '#94a3b8', textAlign: 'center' }}>Chưa có tin nhắn. Tin và tệp trong cuộc gọi chỉ hiện với người đang ở trong cuộc, và mất khi cuộc gọi kết thúc.</p>
         ) : null}
@@ -136,7 +138,6 @@ export function ChatPanel({ snapshot, controller }: { snapshot: CallSnapshot; co
             </div>
           );
         })}
-        <div ref={end} />
       </div>
       <div className={styles.chatCompose}>
         {emoji ? <EmojiPicker className={styles.emojiPop} onPick={insertEmoji} onClose={() => setEmoji(false)} /> : null}

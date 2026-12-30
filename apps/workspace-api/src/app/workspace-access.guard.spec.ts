@@ -158,6 +158,22 @@ describe('workspace module capabilities', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 
+  it('tuỳ chọn riêng (PUT /me/settings/:key): người chỉ đọc lưu được của mình, vẫn cần CSRF; đường khác vẫn chặn', async () => {
+    const own = setup(['workspace.read'], '/me/settings/project-tabs', 'PUT');
+    await expect(own.guard.canActivate(own.context)).resolves.toBe(true);
+    expect(own.request.workspaceActor).toMatchObject({ userId: 'user', canWriteTasks: false });
+    const read = setup(['workspace.read'], '/me/settings/project-tabs', 'GET');
+    await expect(read.guard.canActivate(read.context)).resolves.toBe(true);
+    const noCsrf = setup(['workspace.read'], '/me/settings/project-tabs', 'PUT');
+    noCsrf.request.headers = { authorization: 'Bearer token' } as typeof noCsrf.request.headers;
+    await expect(noCsrf.guard.canActivate(noCsrf.context)).rejects.toMatchObject({ status: 403 });
+    // Chỉ đúng PUT một khoá; xoá hay đường lồng sâu hơn vẫn đòi quyền ghi.
+    const remove = setup(['workspace.read'], '/me/settings/project-tabs', 'DELETE');
+    await expect(remove.guard.canActivate(remove.context)).rejects.toMatchObject({ status: 403 });
+    const nested = setup(['workspace.read'], '/me/settings/project-tabs/x', 'PUT');
+    await expect(nested.guard.canActivate(nested.context)).rejects.toMatchObject({ status: 403 });
+  });
+
   it('BE-54: tạo dự án từ hợp đồng cần CSRF và quyền ghi công việc', async () => {
     const ok = setup(['workspace.task.write', 'workspace.project.create'], '/project-proposals');
     await expect(ok.guard.canActivate(ok.context)).resolves.toBe(true);

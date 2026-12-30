@@ -161,6 +161,67 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     await groups.updateSettings(A().id, manager.userId, { customerCreateGroups: true });
   });
 
+  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Thêm người" báo người phụ trách, không có thì Hộp thư chung; nhân viên ngoài danh bạ vẫn ẩn', async () => {
+    const owner = await sales('Phụ Trách Im Lặng');
+    const listed = await sales('Kế Toán Công Nợ');
+    const hidden = await sales('Nhân Viên Ẩn');
+    // Chỉ có trong danh bạ, không cùng nhóm nào với khách: tắt danh bạ thì lại ẩn.
+    const dirOnly = await sales('Thủ Kho Danh Bạ');
+    const c1 = await hung(owner);
+    const manager = A().staff.manager;
+    // Người phụ trách chưa nhắn câu nào: trước đây khách không thấy; giờ hiện theo cài đặt (mặc định bật).
+    let options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.staff).toEqual([]);
+    expect(options.owner).toMatchObject({ id: owner.userId, displayName: 'Phụ Trách Im Lặng' });
+    expect(options.canAskOwner).toBe(true);
+    expect(options.directory).toEqual([]);
+    await groups.updateSettings(A().id, manager.userId, { customerDirectory: { unitIds: [], userIds: [listed.userId, dirOnly.userId] } });
+    options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.directory?.map((p) => p.id).sort()).toEqual([listed.userId, dirOnly.userId].sort());
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm', staffIds: [hidden.userId] }), 400);
+    const group = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Công nợ quý 4', staffIds: [listed.userId], askOwner: true });
+    const info = await h.customers.chat.groups.info(A().id, c1.viewer, group.id);
+    expect(info.members.map((m) => m.userId).sort()).toEqual([c1.id, owner.userId, listed.userId].sort());
+    const notices = (await outbox('connect.staff.notice')).filter((n) => n.conversationId === group.id);
+    expect(notices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'group_created', recipientUserIds: [listed.userId] }),
+      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [owner.userId], title: 'Khách nhờ thêm người', deepLink: `/connect/${group.id}` }),
+    ]));
+    // Công ty tắt "hiện người phụ trách": người phụ trách ẩn; "Thêm người" vẫn có, yêu cầu tới Hộp thư chung (người đầu tiên bấm "Nhận" vào nhóm).
+    await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: false, customerDirectory: { unitIds: [], userIds: [] } });
+    options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.owner).toBeNull();
+    expect(options).toMatchObject({ canAskOwner: true, askVia: 'inbox' });
+    const asked = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 3', askOwner: true });
+    const askedInfo = await h.customers.chat.groups.info(A().id, c1.viewer, asked.id);
+    // Người phụ trách bị ẩn không bị thêm vào nhóm.
+    expect(askedInfo.members.map((m) => m.userId)).toEqual([c1.id]);
+    expect((await outbox('connect.staff.notice')).filter((n) => n.conversationId === asked.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [], recipientPermissions: ['connect.inbox.shared'], deepLink: `/connect/${asked.id}` }),
+    ]));
+    // Nhân viên không có Hộp thư chung: nhóm như không tồn tại (404), không "Nhận" được.
+    await rejects(h.staff.conversation(owner, asked.id), 404);
+    await rejects(h.staff.takeAddPeopleRequest(owner, asked.id), 403);
+    // Người có Hộp thư chung: 403 kèm mã để giao diện hiện "Nhận"; nhận xong là thành viên; người sau thì yêu cầu đã hết.
+    const inbox = await A().newStaff('Trực Hộp Thư', [], ['connect.inbox.view', 'connect.inbox.shared']);
+    const inbox2 = await A().newStaff('Trực Hộp Thư 2', [], ['connect.inbox.view', 'connect.inbox.shared']);
+    const denied = await h.staff.conversation(inbox, asked.id).then(() => null, (e: { getStatus?: () => number; getResponse?: () => unknown }) => e);
+    expect(denied?.getStatus?.()).toBe(403);
+    expect(denied?.getResponse?.()).toMatchObject({ code: 'group_add_request' });
+    const taken = await h.staff.takeAddPeopleRequest(inbox, asked.id);
+    expect(taken.id).toBe(asked.id);
+    expect((await h.customers.chat.groups.info(A().id, c1.viewer, asked.id)).members.map((m) => m.userId).sort()).toEqual([c1.id, inbox.userId].sort());
+    expect((await h.staff.conversation(inbox, asked.id)).id).toBe(asked.id);
+    await rejects(h.staff.takeAddPeopleRequest(inbox2, asked.id), 404);
+    await rejects(h.staff.conversation(inbox2, asked.id), 404);
+    // Nhận lại lần nữa (đã là thành viên): không lỗi.
+    expect((await h.staff.takeAddPeopleRequest(inbox, asked.id)).id).toBe(asked.id);
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 4', staffIds: [dirOnly.userId] }), 400);
+    // Người đã cùng nhóm với khách là "đang trao đổi cùng": vẫn chọn được dù đã bỏ khỏi danh bạ.
+    expect(options.staff.map((p) => p.id)).toContain(listed.userId);
+    await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: true });
+  });
+
   it('link nhóm có truy vết, cây người mời, chờ duyệt có người mời, gỡ cả nhánh, báo cáo spam, xem trước lời mời', async () => {
     const owner = await sales('Sales Phúc');
     const c1 = await hung(owner);
@@ -202,7 +263,7 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const report = await groups.reportMember(A().id, c1.viewer, group.id, nam.id, { reason: 'Gửi quảng cáo' });
     expect(report.inviterChain.map((c) => c.name)).toEqual(['Vũ Mai', 'Trần Lan', 'Nguyễn Hùng']);
     expect((await groups.reportMember(A().id, c1.viewer, group.id, nam.id, {})).reportId).toBe(report.reportId);
-    expect((await outbox('connect.staff.notice')).find((p) => p.kind === 'member_report' && p.conversationId === group.id)).toMatchObject({ recipientPermissions: ['connect.group.manage'] });
+    expect((await outbox('connect.staff.notice')).find((p) => p.kind === 'member_report' && p.conversationId === group.id)).toMatchObject({ recipientUserIds: [owner.userId], recipientPermissions: [] });
     expect((await groups.memberReports(A().id, o.viewer, group.id).catch((e: { getStatus(): number }) => e.getStatus()))).toBe(403);
 
     await rejects(groups.removeMember(A().id, c1.viewer, group.id, { memberType: 'staff', memberId: owner.userId }), 403);

@@ -17,6 +17,8 @@ pub enum UiCommand {
     DetachTool(Tab),
     /// Nút "Tùy chọn nhận thông báo": mở trang `chat::NOTICE_PREFS_PAGE` trong cửa sổ riêng (không nhận đường dẫn từ trang).
     OpenNoticePrefs,
+    /// Mục "Lịch sử hoạt động" ở Cài đặt: mở trang `chat::ACTIVITY_PAGE` trong cửa sổ riêng (không nhận đường dẫn từ trang).
+    OpenActivity,
     /// Mở thông báo theo id (Rust tra đường dẫn đã lưu).
     Open(String),
     MarkRead(String),
@@ -131,6 +133,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "ready" => UiCommand::Ready,
         "detachTool" => UiCommand::DetachTool(Tab::parse(value.get("tab")?.as_str()?).filter(|tab| tab.is_tool())?),
         "noticePrefs" => UiCommand::OpenNoticePrefs,
+        "activity" => UiCommand::OpenActivity,
         "open" => UiCommand::Open(id()?),
         "markRead" => UiCommand::MarkRead(id()?),
         "markAll" => UiCommand::MarkAll(category()?),
@@ -271,6 +274,7 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"calendar"}"#), Some(UiCommand::DetachTool(Tab::Calendar)));
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"requests"}"#), Some(UiCommand::DetachTool(Tab::Requests)));
         assert_eq!(parse_ui_command(r#"{"cmd":"noticePrefs"}"#), Some(UiCommand::OpenNoticePrefs));
+        assert_eq!(parse_ui_command(r#"{"cmd":"activity","path":"https://evil.test"}"#), Some(UiCommand::OpenActivity));
         // Trang không chọn được đường dẫn: mọi trường thêm vào đều bị bỏ qua.
         assert_eq!(parse_ui_command(r#"{"cmd":"noticePrefs","path":"https://evil.test"}"#), Some(UiCommand::OpenNoticePrefs));
         assert_eq!(parse_ui_command(r#"{"cmd":"detachTool","tab":"work"}"#), None, "chỉ Tài liệu, Họp, Lịch, Đơn từ tách được");

@@ -19,6 +19,36 @@
       "import": "./src/lib/call/call-room.ts",
       "default": "./src/lib/call/call-room.ts"
     },
+    "./call-join": {
+      "types": "./src/lib/call/call-join.ts",
+      "import": "./src/lib/call/call-join.ts",
+      "default": "./src/lib/call/call-join.ts"
+    },
+    "./call-peer-audio": {
+      "types": "./src/lib/call/call-peer-audio.ts",
+      "import": "./src/lib/call/call-peer-audio.ts",
+      "default": "./src/lib/call/call-peer-audio.ts"
+    },
+    "./call-telemetry": {
+      "types": "./src/lib/call/call-telemetry.ts",
+      "import": "./src/lib/call/call-telemetry.ts",
+      "default": "./src/lib/call/call-telemetry.ts"
+    },
+    "./call-media": {
+      "types": "./src/lib/call/call-media.ts",
+      "import": "./src/lib/call/call-media.ts",
+      "default": "./src/lib/call/call-media.ts"
+    },
+    "./call-device-menu": {
+      "types": "./src/lib/call/call-device-menu.tsx",
+      "import": "./src/lib/call/call-device-menu.tsx",
+      "default": "./src/lib/call/call-device-menu.tsx"
+    },
+    "./stick-to-bottom": {
+      "types": "./src/lib/stick-to-bottom.ts",
+      "import": "./src/lib/stick-to-bottom.ts",
+      "default": "./src/lib/stick-to-bottom.ts"
+    },
     "./user-avatar": {
       "types": "./src/lib/user-avatar.tsx",
       "import": "./src/lib/user-avatar.tsx",

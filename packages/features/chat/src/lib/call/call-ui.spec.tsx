@@ -438,6 +438,34 @@ describe('CallWindow', () => {
     expect(ui.getByText('Đang đổ chuông')).toBeTruthy();
   });
 
+  it('cuộc 1-1, người kia đã vào phòng mà chưa có tiếng thật: "Đang chờ tiếng…" (không đếm giờ, kể cả khi máy chủ đã có mốc); có tiếng thì đồng hồ từ lúc nghe', () => {
+    const pair: CallState = { ...call, mode: 'pair', participants: [{ userId: 'me', status: 'joined' }, { userId: 'peer', status: 'joined' }] };
+    const people = [view('me'), view('peer')];
+    const ui = render(<CallWindow snapshot={snapshot({ call: pair, participants: people, talkStartedAt: Date.now() - 30_000, peerAudio: { status: 'waiting' } })} controller={controller()} />);
+    expect(ui.getByText('Đang chờ tiếng')).toBeTruthy();
+    expect(ui.queryByText('00:30')).toBeNull();
+    expect(ui.queryByText(/Chưa nghe được tiếng/)).toBeNull();
+    ui.rerender(<CallWindow snapshot={snapshot({ call: pair, participants: people, talkStartedAt: Date.now() - 30_000, peerAudio: { status: 'heard', since: Date.now() - 5_000 } })} controller={controller()} />);
+    expect(ui.queryByText('Đang chờ tiếng')).toBeNull();
+    expect(ui.getByText('00:05')).toBeTruthy();
+  });
+
+  it('cuộc 1-1, người kia vào phòng quá 10 giây chưa có micro: "Chưa nghe được tiếng của <tên>" kèm đồng hồ; thu nhỏ vẫn đếm', () => {
+    const pair: CallState = { ...call, mode: 'pair', media: 'video', participants: [{ userId: 'me', status: 'joined' }, { userId: 'peer', status: 'joined' }] };
+    const snap = snapshot({ call: pair, participants: [view('me'), view('peer')], talkStartedAt: null, peerAudio: { status: 'no_mic', since: Date.now() - 2_000, peerId: 'peer' } });
+    const ui = render(<CallWindow snapshot={snap} controller={controller()} />);
+    expect(ui.getByText('00:02')).toBeTruthy();
+    expect(ui.getByText('Chưa nghe được tiếng của Bình')).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: 'Thu nhỏ cuộc gọi' }));
+    expect(ui.getByText('00:02')).toBeTruthy();
+  });
+
+  it('họp / gọi nhóm (peerAudio null): giữ cách cũ, đếm theo talkStartedAt, không có "Đang chờ tiếng…"', () => {
+    const ui = render(<CallWindow snapshot={snapshot({ participants: [view('me'), view('peer'), view('third')], talkStartedAt: Date.now() - 65_000, peerAudio: null })} controller={controller()} />);
+    expect(ui.getByText('01:05')).toBeTruthy();
+    expect(ui.queryByText('Đang chờ tiếng')).toBeNull();
+  });
+
   it('mất kết nối: hiện cảnh báo đang nối lại; thu nhỏ thành thanh nhỏ vẫn tắt mic/rời được', () => {
     const c = controller();
     render(<CallWindow snapshot={snapshot({ connection: 'reconnecting' })} controller={c} />);

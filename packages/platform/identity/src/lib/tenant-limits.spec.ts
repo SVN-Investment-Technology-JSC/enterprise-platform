@@ -173,11 +173,12 @@ describe('resolveEffectiveFeatures', () => {
     const features = resolveEffectiveFeatures({ now: NOW });
     expect(features.length).toBeGreaterThan(0);
     // Tính năng phải bật tường minh (defaultEnabled: false: ERP Connect, Google Drive cá nhân) mặc định TẮT; mọi tính năng còn lại bật sẵn.
-    const explicitOnly = ['feature.connect', 'feature.google_drive', 'feature.amis_accounting'];
+    const explicitOnly = ['feature.connect', 'feature.google_drive', 'feature.amis_accounting', 'feature.push_hide_preview'];
     expect(features.filter((item) => !explicitOnly.includes(item.featureKey)).every((item) => item.enabled && item.source === 'default')).toBe(true);
     expect(features.find((item) => item.featureKey === 'feature.connect')).toMatchObject({ enabled: false, source: 'default' });
     expect(features.find((item) => item.featureKey === 'feature.google_drive')).toMatchObject({ enabled: false, source: 'default' });
     expect(features.find((item) => item.featureKey === 'feature.amis_accounting')).toMatchObject({ enabled: false, source: 'default' });
+    expect(features.find((item) => item.featureKey === 'feature.push_hide_preview')).toMatchObject({ enabled: false, source: 'default' });
   });
 
   it('Google Drive cá nhân: gói "không giới hạn mặc định" không tự bật; bật rõ ở gói, ghi đè theo tenant hoặc mặc định hệ thống thì bật', () => {

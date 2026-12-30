@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
@@ -166,19 +167,19 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
  * giao dịch đang mở dù có bọc CASE.
  */
 async function loadLastResortRow(db: Queryable, tenantId: string): Promise<{ rows: Record<string, unknown>[] }> {
-  const found = await db.query(
+  const found = await schemaReady(
+    db,
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'hrm_schema' AND table_name = 'approval_policy_settings'
         AND column_name = 'last_resort_position_id'`,
   );
-  if ((found.rows?.length ?? 0) === 0) return { rows: [] };
+  if (!found) return { rows: [] };
   return db.query('SELECT last_resort_position_id::text AS position_id FROM hrm_schema.approval_policy_settings WHERE tenant_id = $1', [tenantId]);
 }
 
 /** Khoảng QLTT đang hiệu lực (Core 0028); tenant chưa có bảng thì rỗng. Kiểm bảng bằng truy vấn riêng như cột dự phòng cuối. */
 async function loadActingManagerRows(db: Queryable): Promise<{ rows: Record<string, unknown>[] }> {
-  const ready = await db.query(`SELECT to_regclass('core_schema.acting_managers') IS NOT NULL AS ready`);
-  if (ready.rows?.[0]?.ready !== true) return { rows: [] };
+  if (!(await schemaReady(db, `SELECT to_regclass('core_schema.acting_managers') IS NOT NULL AS ready`))) return { rows: [] };
   return db.query(
     `SELECT a.user_id::text AS user_id, a.manager_user_id::text AS manager_user_id,
             to_char(a.from_date, 'YYYY-MM-DD') AS from_date, to_char(a.to_date, 'YYYY-MM-DD') AS to_date
@@ -190,16 +191,18 @@ async function loadActingManagerRows(db: Queryable): Promise<{ rows: Record<stri
 
 /** Đọc Core và HRM; dòng không đúng hình dạng bị bỏ qua để lỗi dữ liệu không làm hỏng luồng duyệt. */
 export async function loadOrgFacts(db: Queryable, tenantId: string): Promise<OrgFacts> {
-  const tableCheck = await db.query(
+  // Các kiểm tra schema nhớ trong tiến trình theo DB (schemaReady): luồng duyệt gọi hàm này ở hầu hết request.
+  const tableCheck = await schemaReady(
+    db,
     `SELECT to_regclass('core_schema.organization_nodes') IS NOT NULL AND to_regclass('core_schema.organization_node_assignments') IS NOT NULL AS ready`,
   );
-  if (tableCheck.rows[0]?.ready !== true) return { positions: [], holders: [], employees: [] };
+  if (!tableCheck) return { positions: [], holders: [], employees: [] };
 
-  const column = await db.query(
+  const hasReportsTo = await schemaReady(
+    db,
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'core_schema' AND table_name = 'organization_nodes' AND column_name = 'reports_to_position_id'`,
   );
-  const hasReportsTo = (column.rows?.length ?? 0) > 0;
   const reportsTo = hasReportsTo ? 'n.reports_to_position_id' : 'NULL::uuid';
   const override = hasReportsTo ? 'a.reports_to_position_override_id' : 'NULL::uuid';
   const [positions, holders, employees, lastResort, acting] = await Promise.all([

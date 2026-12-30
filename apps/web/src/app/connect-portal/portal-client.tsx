@@ -94,7 +94,7 @@ function useOrderSearch() {
 }
 
 /** Cầu nối Next router cho gói giao diện khách (gói không phụ thuộc Next). */
-export function PortalClient(props: { view: PortalView; tenantCode?: string; invitationCode?: string; pairingCode?: string; conversationId?: string; orderId?: string; erpLoginUrl?: string }) {
+export function PortalClient(props: { view: PortalView; tenantCode?: string; invitationCode?: string; pairingCode?: string; conversationId?: string; orderId?: string; erpLoginUrl?: string; erpOrigin?: string }) {
   const router = useRouter();
   useOrderSearch();
   const navigate = (path: string) => router.push(path as never);

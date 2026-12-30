@@ -25,6 +25,7 @@ import {
   Sparkles,
   Users,
   type LucideIcon,
+  ScrollText,
 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -39,6 +40,7 @@ export type PlatformView =
   | 'support-contact'
   | 'mobile-app-version'
   | 'announcements'
+  | 'audit'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
@@ -72,6 +74,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
   { id: 'mobile-app-version', label: 'Phiên bản ứng dụng di động', href: '/platform/mobile-app-version', group: 'Tổng quan & Quản trị', icon: Smartphone },
   { id: 'announcements', label: 'Thông báo hệ thống', href: '/platform/announcements', group: 'Tổng quan & Quản trị', icon: Megaphone, keywords: 'bao tri nghi le tet phat thong bao toan he thong' },
+  { id: 'audit', label: 'Nhật ký hoạt động', href: '/platform/audit', group: 'Tổng quan & Quản trị', icon: ScrollText, keywords: 'audit log nhat ky dang nhap thao tac luu vet bao mat' },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },

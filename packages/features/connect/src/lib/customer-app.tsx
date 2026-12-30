@@ -1,6 +1,6 @@
 'use client';
 
-import { isPersonalSpaceCode, termsAcceptanceRequired, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_PARTNER_ACCEPT_PATH, isPersonalSpaceCode, partnerAcceptHash, termsAcceptanceRequired, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatConversationItem,
   ChatListNotice,
@@ -64,6 +64,11 @@ interface Props {
    * xong thì tự về đúng doanh nghiệp ở cổng khách. Vắng thì ẩn nút "Đăng nhập".
    */
   readonly erpLoginUrl?: string;
+  /**
+   * Địa chỉ ERP (vd. `https://erp.svndts.com`): trang mời có nút "Vào bằng tài khoản ERP" (nhân viên ERP của công ty khác vào bằng chính tài khoản ERP, mở
+   * `<ERP>/connect/nhan-loi-moi#...`). Vắng thì ẩn nút.
+   */
+  readonly erpOrigin?: string;
   /** Nút gọi trong đầu khung chat của khách (phần gọi thật làm ở nơi khác); thiếu thì dùng hàm đã đăng ký, không có thì ẩn nút. */
   readonly onCall?: ConnectCallHandler;
   /** Nội dung các phần khác cắm vào vỏ cổng (Đơn hàng, Cá nhân, Đồng nghiệp, Bạn bè, mục menu ＋, Tạo tài khoản): `customer-portal-context.tsx`. */
@@ -113,7 +118,7 @@ export function openAppHref(device: 'android' | 'ios' | 'desktop', href: string,
   return null;
 }
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, orderId, navigate, replace, erpLoginUrl, onCall, slots }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, orderId, navigate, replace, erpLoginUrl, erpOrigin, onCall, slots }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
@@ -126,7 +131,7 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, conversati
     if (view === 'invite' && invitationCode) return <PersonalInviteLanding invitationCode={invitationCode} navigate={navigate} />;
     return <PersonalPortalPage conversationId={conversationId} navigate={navigate} />;
   }
-  if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
+  if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} erpOrigin={erpOrigin} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
   if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} initialOrderId={orderId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
   return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
@@ -245,16 +250,29 @@ function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erp
  * Trình duyệt ĐÃ đăng nhập tài khoản: áp lời mời và vào thẳng chat, không hỏi gì. Chưa đăng nhập: xác nhận số → nhập/đặt mật khẩu (`InviteAccountFlow`) → vào chat.
  * Không còn đường vào chat không mật khẩu.
  */
-function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void }) {
+/**
+ * Link "Vào bằng tài khoản ERP" của trang mời: trang ERP nhận lời mời với `#<mã-dn>/<moi|chung|nhom>/<mã>[/qr]` (phần `#` không gửi lên máy chủ nào). Loại link và lối vào
+ * (`?v=qr`) lấy từ đường dẫn đang mở; vắng ERP thì null.
+ */
+export function erpAcceptHref(erpOrigin: string | undefined, tenantCode: string, invitationCode: string, location: { pathname: string; search: string }): string | null {
+  if (!erpOrigin) return null;
+  const kind = /^\/[^/]+\/(moi|chung|nhom)\//.exec(location.pathname)?.[1] as 'moi' | 'chung' | 'nhom' | undefined;
+  const via = new URLSearchParams(location.search).get('v') === 'qr' ? 'qr' : 'link';
+  return `${erpOrigin.replace(/\/+$/, '')}${CONNECT_PARTNER_ACCEPT_PATH}${partnerAcceptHash(tenantCode, kind ?? 'moi', invitationCode, via)}`;
+}
+
+function Invite({ tenantCode, invitationCode, navigate, erpOrigin }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void; erpOrigin?: string }) {
   const [info, setInfo] = useState<Awaited<ReturnType<typeof customerApi.portal>>>();
   const [error, setError] = useState<string>();
   const [browser, setBrowser] = useState(false);
   const [href, setHref] = useState('');
   const [device, setDevice] = useState<'android' | 'ios' | 'desktop'>('desktop');
+  const [erpHref, setErpHref] = useState<string | null>(null);
   useEffect(() => {
     setHref(window.location.href);
     setDevice(deviceKind(navigator.userAgent));
-  }, []);
+    setErpHref(erpAcceptHref(erpOrigin, tenantCode, invitationCode, window.location));
+  }, [erpOrigin, tenantCode, invitationCode]);
   useEffect(() => {
     customerApi
       .portal(tenantCode, invitationCode)
@@ -325,6 +343,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
               {qr ? <img className={ui.deskQr} src={qr} alt="QR mở lời mời trên điện thoại" width={210} height={210} /> : <span className={ui.deskQr} aria-hidden="true" />}
               <span className={ui.brandSub}>Quét để mở trên điện thoại</span>
               <button type="button" className={`${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Chat trên trình duyệt</button>
+              {erpHref ? <a className={`${ui.btn} ${ui.lg}`} href={erpHref} data-erp-accept="">Vào bằng tài khoản ERP</a> : null}
               {app.iosUrl || app.androidUrl ? (
                 <span className={`${ui.small} ${ui.muted}`} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   Tải app:
@@ -340,6 +359,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
                 {store ? <a className={`${ui.btn} ${ui.primary} ${ui.lg}`} href={store} rel="noopener noreferrer"><Download size={17} /> Tải app {app.name}</a> : null}
                 {openApp ? <a className={`${ui.btn} ${ui.lg}`} href={openApp}><Smartphone size={17} /> Đã có app? Mở app</a> : null}
                 <button type="button" className={store || openApp ? ui.link : `${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Tiếp tục trên trình duyệt</button>
+                {erpHref ? <a className={ui.link} href={erpHref} data-erp-accept="">Vào bằng tài khoản ERP</a> : null}
               </div>
             </>
           )}
@@ -477,7 +497,7 @@ function PortalShell(props: ShellProps) {
 }
 
 function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots, portalInfo }: ShellProps & { portalInfo?: ConnectPortalInfo }) {
-  const backend = useMemo(() => createBackend('customer'), []);
+  const backend = useMemo(() => createBackend('customer', undefined, tenantCode ? `connect:${tenantCode}` : undefined), [tenantCode]);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
   const accountLoad = useRef<Promise<ConnectAccountMeResponse | null> | null>(null);
@@ -886,7 +906,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
               <>
                 {topBar}
                 {tools}
-                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
+                {/* `ui.root`: biến màu của Connect (nút "Bật" có nền, nút "Để sau" rõ) — khung chat của khách không nằm trong `.root`. */}
+                <div className={`${ui.root} ${cx.prompt}`} style={{ height: 'auto', background: 'none' }}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
               </>
             }
           >

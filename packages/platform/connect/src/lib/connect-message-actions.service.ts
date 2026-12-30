@@ -29,6 +29,7 @@ import { isUuid, requireUuid } from './connect-messaging.js';
 import type { RateStore } from './connect-rate-limiter.js';
 import { staffCan, type StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
+import { blindSearchCondition, collectSearchMatches } from '@enterprise-platform/platform-chat/message-crypto';
 import {
   countQuickReplies,
   isUniqueViolation,
@@ -66,11 +67,17 @@ export const VN_ACCENTED = VN_LETTERS.map(([chars]) => chars + chars.toUpperCase
 export const VN_PLAIN = VN_LETTERS.map(([chars, plain]) => plain.repeat(chars.length * 2)).join('');
 const foldSql = (expr: string) => `translate(lower(${expr}), '${VN_ACCENTED}', '${VN_PLAIN}')`;
 
-/** Chữ cần tìm: gọn khoảng trắng, bỏ dấu, thoát ký tự đặc biệt của LIKE. Rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH` = không tìm. */
-export function searchPattern(q: unknown): string | null {
+/** Câu tìm đã gọn khoảng trắng (chưa bỏ dấu); null khi rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH`. */
+function searchText(q: unknown): string | null {
   if (typeof q !== 'string') return null;
   const text = q.replace(/\s+/g, ' ').trim().slice(0, SEARCH_MAX_LENGTH);
-  if (text.length < CONNECT_SEARCH_MIN_LENGTH) return null;
+  return text.length < CONNECT_SEARCH_MIN_LENGTH ? null : text;
+}
+
+/** Chữ cần tìm: gọn khoảng trắng, bỏ dấu, thoát ký tự đặc biệt của LIKE. Rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH` = không tìm. */
+export function searchPattern(q: unknown): string | null {
+  const text = searchText(q);
+  if (text === null) return null;
   return `%${foldQuickReplyText(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
@@ -158,7 +165,7 @@ export class ConnectMessageActions {
    */
   private async visibleMessage(tenantId: string, viewer: Viewer, messageId: unknown, db: store.Db): Promise<store.MessageRow & { cleared: number }> {
     const id = requireUuid(messageId, 'Mã tin');
-    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
+    const row = await store.openMessageRow(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0]);
     if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
     await this.chat.access(tenantId, viewer, row.conversation_id, db);
     const cleared = Number((await db.query<{ cleared_seq: string }>(`SELECT cleared_seq::text FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.conversation_id, viewer.type, viewer.id])).rows[0]?.cleared_seq ?? 0);
@@ -347,17 +354,30 @@ export class ConnectMessageActions {
     // Quyền riêng tư (W1): tin quá hạn tự xoá không tìm ra ở cả hai phía; khách bỏ tin cũ hơn mốc "Lưu lịch sử chat" của mình.
     const columns = await this.chat.privacy.columns(tenantId, db);
     const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
-    const rows = (await db.query<store.MessageRow>(
-      `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
-         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
-        WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND m.seq > coalesce(p.cleared_seq, 0)
-          AND ${foldSql('m.body')} LIKE $4 AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(ready, 'm', '$1', '$2')}
-          AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
-        ORDER BY m.seq DESC LIMIT $6`,
-      [viewer.type, viewer.id, conversationIds, pattern, beforeSeq, limit + 1, cutoff],
-    )).rows;
-    const hasMore = rows.length > limit;
-    const page = rows.slice(0, limit);
+    // Tin đã mã hoá: ứng viên theo chỉ mục tìm kiếm mù (biến thể bỏ dấu), giải mã rồi lọc lại như cách cũ (bỏ dấu, chứa chuỗi con).
+    const text = searchText(query.q) as string;
+    const needle = foldQuickReplyText(text);
+    const cipher = await store.messageCipher(db);
+    const condition = blindSearchCondition({
+      cipher, field: store.CONNECT_FIELDS.body, query: text, accentSensitive: false,
+      tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: `${foldSql('m.body')} LIKE $4`, nextParam: 8,
+    });
+    const found = await collectSearchMatches<store.MessageRow>(
+      async (after, size) =>
+        store.openMessageRows(db, (await db.query<store.MessageRow>(
+          `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
+             LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+            WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND m.seq > coalesce(p.cleared_seq, 0)
+              AND ${condition.sql} AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(ready, 'm', '$1', '$2')}
+              AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
+            ORDER BY m.seq DESC LIMIT $6`,
+          [viewer.type, viewer.id, conversationIds, pattern, after ? Number(after.seq) : beforeSeq, size, cutoff, ...condition.params],
+        )).rows),
+      (row) => foldQuickReplyText(row.body).includes(needle),
+      limit,
+    );
+    const hasMore = found.hasMore;
+    const page = found.rows;
     const views = await this.chat.messageViews(tenantId, viewer, page);
     const refs = await this.conversationRefs(tenantId, viewer, page.map((row) => row.conversation_id));
     return {

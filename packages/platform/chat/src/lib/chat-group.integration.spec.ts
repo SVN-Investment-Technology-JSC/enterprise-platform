@@ -5,6 +5,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import { Pool, type PoolClient } from 'pg';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
+import { chatUnreadTotals } from './chat.store.js';
 
 const integration = process.env.CORE_CHAT_TEST_ADMIN_URL ? describe : describe.skip;
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -86,6 +87,30 @@ integration('Quản lý nhóm kiểu Zalo (PostgreSQL)', () => {
     }
   }, 60_000);
 
+  it('số trên biểu tượng app và người tắt thông báo: tổng chưa đọc theo luật chấm đỏ của web; người tắt chỉ nhận gói đổi số (silentUserIds), được nhắc tên thì được báo', async () => {
+    const id = await newGroup();
+    await chat.updateConversation(binh, id, { muted: true });
+    const before = await chatUnreadTotals(pool, [ids.binh, ids.chi]);
+    await chat.send(an, id, { body: 'Tin một' });
+    const first = (await pool.query<{ payload: { payload: { recipientUserIds: string[]; silentUserIds?: string[] } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.message' AND aggregate_id = $1 ORDER BY occurred_at DESC LIMIT 1`, [id])).rows[0].payload.payload;
+    expect(first.recipientUserIds).not.toContain(ids.binh);
+    expect(first.silentUserIds).toEqual([ids.binh]);
+    await chat.send(an, id, { body: 'Tin hai @Binh', mentions: [ids.binh] });
+    const second = (await pool.query<{ payload: { payload: { recipientUserIds: string[]; silentUserIds?: string[] } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.message' AND aggregate_id = $1 ORDER BY occurred_at DESC LIMIT 1`, [id])).rows[0].payload.payload;
+    expect(second.recipientUserIds).toContain(ids.binh);
+    expect(second.silentUserIds ?? []).not.toContain(ids.binh);
+    const after = await chatUnreadTotals(pool, [ids.binh, ids.chi]);
+    // Chi: 2 tin chưa đọc; Bình (đang tắt): chỉ tin nhắc tên mình.
+    expect((after.get(ids.chi) ?? 0) - (before.get(ids.chi) ?? 0)).toBe(2);
+    expect((after.get(ids.binh) ?? 0) - (before.get(ids.binh) ?? 0)).toBe(1);
+    // Khớp với tổng của danh sách (luật `unreadWeight` của web).
+    const list = await chat.conversations(chi);
+    const weight = list.items.reduce((sum, c) => sum + (c.muted ? Math.min(c.unreadMentionCount, c.unreadCount) : c.unreadCount > 0 ? c.unreadCount : c.markedUnread ? 1 : 0), 0);
+    expect(after.get(ids.chi)).toBe(weight);
+  });
+
   it('mặc định thiết lập cho phép hết; chỉ trưởng/phó nhóm đổi được thiết lập', async () => {
     const id = await newGroup();
     expect((await chat.conversation(binh, id)).groupSettings).toEqual({ membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false });
@@ -146,6 +171,27 @@ integration('Quản lý nhóm kiểu Zalo (PostgreSQL)', () => {
     await rejects(chat.groups.dissolve(an, id), 403);
     await chat.groups.dissolve(dung, id);
     await rejects(chat.conversation(binh, id), 404);
+  });
+
+  it('rời nhóm trong im lặng: chỉ trưởng/phó nhóm thấy tin, thành viên khác không thấy và nhóm không nhảy lên đầu', async () => {
+    const id = await newGroup();
+    await chat.groups.setRole(an, id, ids.binh, 'deputy');
+    const leftNotices = async (who: TenantUserPrincipal) =>
+      (await chat.messages(who, id)).messages.filter((m) => m.systemEvent?.type === 'member.left');
+    const chiBefore = (await chat.conversations(chi)).items.find((item) => item.id === id);
+    await chat.leave(dung, id, { silent: true });
+    // Trưởng và phó nhóm thấy "đã rời nhóm trong im lặng"; danh sách người được xem không lộ ra ngoài.
+    expect((await leftNotices(an)).map((m) => m.systemEvent)).toEqual([{ type: 'member.left', silent: true }]);
+    expect(await leftNotices(binh)).toHaveLength(1);
+    // Thành viên thường: không có tin, tin cuối và mốc xếp danh sách không đổi, nhưng danh sách thành viên vẫn cập nhật.
+    expect(await leftNotices(chi)).toHaveLength(0);
+    const chiAfter = (await chat.conversations(chi)).items.find((item) => item.id === id);
+    expect(chiAfter?.lastMessage?.id).toBe(chiBefore?.lastMessage?.id);
+    expect(chiAfter?.lastMessageAt).toBe(chiBefore?.lastMessageAt);
+    expect(chiAfter?.memberIds).not.toContain(ids.dung);
+    // Rời bình thường thì cả nhóm thấy như cũ.
+    await chat.leave(chi, id);
+    expect((await leftNotices(binh)).at(-1)?.systemEvent).toEqual({ type: 'member.left' });
   });
 
   it('liên kết mời: bật, xem trước, vào nhóm; duyệt/từ chối khi bật phê duyệt; tắt liên kết thì hết hiệu lực', async () => {

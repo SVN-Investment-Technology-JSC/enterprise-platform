@@ -117,6 +117,8 @@ export function ConversationList({
     /** Xin nguồn tải lại sau một thao tác. */
     readonly onChanged?: () => void;
     readonly viewer?: ChatListViewer;
+    /** Ảnh ở dòng do nguồn vẽ (ảnh nhóm khách thật); `null` thì ảnh mặc định. */
+    readonly renderAvatar?: (item: ChatListItem, size: number) => ReactNode;
   };
   /** Tab con Nội bộ / Khách hàng (chỉ có nghĩa khi có `external`): tab đang chọn, đổi tab, số chưa đọc của từng tab. */
   segments?: {
@@ -396,11 +398,11 @@ export function ConversationList({
                 buildMenu={() => buildExternalMenu(item)}
               >
                 {/* Nhóm khách: biểu tượng nhóm (như hội thoại nhóm nội bộ); 1-1: ảnh người. */}
-                {item.kind === 'group' ? (
+                {external?.renderAvatar?.(item, 38) ?? (item.kind === 'group' ? (
                   <ConversationAvatar conversation={{ id: item.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={38} />
                 ) : (
                   <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={38} />
-                )}
+                ))}
                 <span className={styles.itemText}>
                   <span className={styles.itemTop}>
                     <span className={styles.itemName} title={fullTitle}>

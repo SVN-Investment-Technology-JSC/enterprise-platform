@@ -8,6 +8,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { Pool, PoolClient } from 'pg';
+import { MESSAGE_FIELDS, messageCipher, sealOutboxEnvelope } from '../message-crypto.js';
 
 /** Phần của `pg.Pool` mà bộ quét cần. */
 export type ChatReminderPool = Pick<Pool, 'query' | 'connect'>;
@@ -74,6 +75,7 @@ export async function sweepChatReminders(
           FOR UPDATE OF r SKIP LOCKED`,
       [now],
     );
+    const cipher = await messageCipher(client);
     for (const row of due.rows) {
       const recipients =
         row.audience === 'ALL' && row.kind !== 'company'
@@ -99,7 +101,7 @@ export async function sweepChatReminders(
         reminderId: row.id,
         conversationId: row.conversation_id,
         messageId: row.message_id,
-        title: row.title,
+        title: cipher.open(MESSAGE_FIELDS.chatReminderTitle, row.title),
         scheduledFor: row.remind_at.toISOString(),
         repeat: row.repeat,
         actorUserId: row.created_by,
@@ -108,14 +110,17 @@ export async function sweepChatReminders(
         recipientUserIds,
         deepLink: chatReminderLink(row.conversation_id, row.message_id),
       };
-      const event = createIntegrationEvent({
-        id: newId(),
-        type: CORE_CHAT_REMINDER_DUE_EVENT,
-        tenantId,
-        source: 'platform-chat',
-        correlationId: row.id,
-        payload,
-      });
+      const event = sealOutboxEnvelope(
+        cipher,
+        createIntegrationEvent({
+          id: newId(),
+          type: CORE_CHAT_REMINDER_DUE_EVENT,
+          tenantId,
+          source: 'platform-chat',
+          correlationId: row.id,
+          payload,
+        }),
+      );
       await client.query(
         `INSERT INTO integration_schema.outbox_events
            (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)

@@ -32,6 +32,8 @@ import { PasswordForgotController } from './password-forgot.controller.js';
 import { PasswordForgotService } from './password-forgot.service.js';
 import { PlatformAnnouncementsController } from './platform-announcements.controller.js';
 import { PlatformAnnouncementsService } from './platform-announcements.service.js';
+import { AuditController } from './audit/audit.controller.js';
+import { AuditService } from './audit/audit.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -54,8 +56,14 @@ function platformPool(name: string, max: number) {
     RecoveryEmailController,
     PasswordForgotController,
     PlatformAnnouncementsController,
+    AuditController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
+    // Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md): ghi vào DB tenant qua pool giữ lâu của TenantCoreAccess; nhật ký nền tảng ở DB platform.
+    provide: AuditService,
+    inject: [TenantCoreAccess],
+    useFactory: (access: TenantCoreAccess) => new AuditService(platformPool('audit-api', 3), (tenantId) => access.pool(tenantId)),
+  }, {
     // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
     provide: TurnstileService,
     useFactory: () => new TurnstileService(),
@@ -157,6 +165,6 @@ function platformPool(name: string, max: number) {
     inject: [TenantUsageService],
     useFactory: (usage: TenantUsageService) => new PlatformAnnouncementsService(platformPool('announcements-api', 2), usage),
   }],
-  exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
+  exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate, AuditService],
 })
 export class PlatformIdentityModule {}

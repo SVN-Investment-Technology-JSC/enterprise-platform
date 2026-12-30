@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import styles from './chat.module.scss';
+import { LeaveSilentOption } from './leave-silent-option';
 import { ConversationAvatar } from './conversation-avatar';
 import { GroupMembers } from './group-members';
 import { MemberPicker } from './member-picker';
@@ -142,6 +143,7 @@ export function GroupInfoDialog({
 }) {
   const [title, setTitle] = useState(conversation.title ?? '');
   const [adding, setAdding] = useState(false);
+  const [leaveSilently, setLeaveSilently] = useState(false);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -275,12 +277,13 @@ export function GroupInfoDialog({
           <Popconfirm
             title="Rời nhóm?"
             description="Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại."
+            extra={<LeaveSilentOption checked={leaveSilently} onChange={setLeaveSilently} />}
             okText="Rời nhóm"
             okType="danger"
             placement="top"
             onConfirm={() =>
               run(async () => {
-                await chatApi.leave(conversation.id);
+                await chatApi.leave(conversation.id, { silent: leaveSilently });
                 onLeft();
               })
             }

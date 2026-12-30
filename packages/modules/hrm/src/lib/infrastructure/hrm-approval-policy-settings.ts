@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { loadAllowSelfApproval } from './hrm-approval-policy.js';
 import { requireText, requireUuid } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
@@ -19,10 +20,8 @@ export async function loadApprovalPolicySettings(
   db: Queryable,
   tenantId: string,
 ): Promise<ApprovalPolicySettings> {
-  const ready = await db.query(
-    `SELECT to_regclass('hrm_schema.approval_policy_settings') IS NOT NULL AS ready`,
-  );
-  if (ready.rows[0]?.ready !== true)
+  const ready = await schemaReady(db, `SELECT to_regclass('hrm_schema.approval_policy_settings') IS NOT NULL AS ready`);
+  if (!ready)
     return {
       allowSelfApproval: false,
       lastResortPositionId: null,
@@ -30,14 +29,12 @@ export async function loadApprovalPolicySettings(
       updatedBy: null,
       updatedAt: null,
     };
-  const hasLastResort =
-    (
-      await db.query(
-        `SELECT 1 FROM information_schema.columns
+  const hasLastResort = await schemaReady(
+    db,
+    `SELECT 1 FROM information_schema.columns
           WHERE table_schema='hrm_schema' AND table_name='approval_policy_settings'
             AND column_name='last_resort_position_id'`,
-      )
-    ).rows.length > 0;
+  );
   const row = (
     await db.query(
       `SELECT s.allow_self_approval, s.updated_by, s.updated_at,

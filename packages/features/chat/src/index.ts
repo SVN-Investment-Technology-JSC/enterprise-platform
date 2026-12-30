@@ -1,6 +1,8 @@
 export * from './lib/chat-launcher';
-export { openChat, OPEN_CHAT_EVENT, type ChatUnreadProps, type OpenChatDetail } from './lib/chat-context';
+export { openChat, OPEN_CHAT_EVENT, useChatUnreadRenderer, type ChatUnreadProps, type OpenChatDetail } from './lib/chat-context';
 export * from './lib/user-avatar';
+// Ảnh của cuộc trò chuyện (nhóm chưa có ảnh: biểu tượng nhóm) để chat với khách vẽ đầu khung, cột thông tin giống chat nội bộ.
+export { ConversationAvatar } from './lib/conversation-avatar';
 export { ensurePeople, setPersonAvatarVersion, usePeople, usePerson } from './lib/people-directory';
 export { usePresence, lastSeenLabel } from './lib/presence';
 export { chatApi, ChatApiError } from './lib/chat-api';
@@ -15,16 +17,29 @@ export {
   mergeChatRows,
   type ChatListActions,
   type ChatListItem,
+  type ChatListAlert,
   type ChatListPrefsPatch,
   type ChatListSource,
   type ChatListViewer,
 } from './lib/chat-list-source';
 export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
+export { LocationBackendProvider, locationRequest, startLiveIfNeeded, useChannelLocationBackend, type LocationApi, type LocationBackend } from './lib/location/location-backend';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
-export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';
+export { dayLabel as chatDayLabel, deliveryStatus, replyPreviewOf, type DeliveryStatus } from './lib/chat-model';
+export { BoardBar, NotesDialog, PollsDialog, type ChatBoardApi } from './lib/group-board';
 export { ConnectCallButtons } from './lib/call/connect-call-buttons';
-export { ImageLightbox } from './lib/attachments';
+export {
+  ImageLightbox,
+  SHOW_ORIGINAL_LABEL,
+  showOriginalMenuItem,
+  showOriginalPreviewAction,
+  useChatFilePreview,
+  type ChatFileSource,
+  type ShowOriginalMessage,
+} from './lib/attachments';
+export { downloadAttachments } from './lib/download-attachments';
+export { useChatInfoNarrow } from './lib/thread-view';
 export {
   ChatInfoChip,
   ChatInfoChips,
@@ -65,6 +80,8 @@ export {
   ChatThreadHeader,
   ChatThreadNotice,
   ChatThreadStatus,
+  ChatTypingDots,
+  chatBackButtonClass,
 } from './lib/chat-kit';
 export { ChatSearchBox } from './lib/chat-search-box';
 export { PinnedBar, type PinnedItem } from './lib/pinned-bar';
@@ -78,3 +95,6 @@ export { AliasDialog } from './lib/alias-dialog';
 export { DeleteConversationDialog } from './lib/conversation-dialogs';
 export { useDraftTexts } from './lib/chat-draft-react';
 export { draftPreviewText, type DraftKind } from './lib/chat-draft';
+export { ChatReminders, type ReminderDraft } from './lib/chat-reminders';
+export type { ReminderAdapter } from './lib/chat-reminders-api';
+export { maskLongNumbers, reminderTitleFromMessage } from './lib/reminder-format';

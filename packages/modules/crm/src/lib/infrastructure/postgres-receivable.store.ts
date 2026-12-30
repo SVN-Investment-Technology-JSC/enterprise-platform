@@ -65,6 +65,7 @@ import { readHistory } from './postgres-contract.store.js';
 import { lockOrder, setStatus } from './postgres-sales-order.store.js';
 import { insertReceivableEntry, RECOGNITION_SETTING_KEY, recognizeTermManually } from './receivable-recognition.js';
 import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso , pagedList, textSort} from './sql-helpers.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Thực thể ghi `audit_log`. */
 export const RECEIPT_AUDIT_ENTITY = 'receipt';
@@ -252,8 +253,7 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
 
   async outstanding(tenantId: string, orderId: string, within?: BalanceQueryRunner): Promise<number | 'unknown'> {
     const runner: BalanceQueryRunner = within ?? (await this.database.pool(tenantId));
-    const ready = await runner.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.receivable_entries') IS NOT NULL AS ready`);
-    if (ready.rows[0]?.ready !== true) return 'unknown';
+    if (!(await schemaReady(runner, `SELECT to_regclass('crm_schema.receivable_entries') IS NOT NULL AS ready`))) return 'unknown';
     const result = await runner.query<{ outstanding: string }>(
       `SELECT COALESCE(sum(amount), 0) AS outstanding FROM crm_schema.receivable_entries WHERE order_id = $1`,
       [orderId],

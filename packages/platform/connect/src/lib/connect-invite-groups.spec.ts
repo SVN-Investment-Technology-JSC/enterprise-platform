@@ -107,6 +107,19 @@ describe('W3 · cấu hình theo công ty (không cứng trong code)', () => {
     expect('lạ' in next).toBe(false);
     expect(normalizeInviteGroupSettings({ customerColleagueInvite: false }, next).colleagueInviteMaxHours).toBe(48);
   });
+
+  it('đợt 3: mặc định hiện người phụ trách, danh bạ rỗng; danh bạ chỉ nhận mã hợp lệ, bỏ trùng, giữ khi vá phần khác', () => {
+    expect(CONNECT_DEFAULT_INVITE_GROUP_SETTINGS).toMatchObject({ customerSeesOwner: true, customerDirectory: { unitIds: [], userIds: [] } });
+    const id = '11111111-1111-4111-8111-111111111111';
+    const next = normalizeInviteGroupSettings({ customerSeesOwner: false, customerDirectory: { unitIds: [id, id.toUpperCase(), 'xấu', 5], userIds: 'không phải mảng' } });
+    expect(next.customerSeesOwner).toBe(false);
+    expect(next.customerDirectory).toEqual({ unitIds: [id], userIds: [] });
+    const patched = normalizeInviteGroupSettings({ customerCreateGroups: false }, next);
+    expect(patched.customerDirectory.unitIds).toEqual([id]);
+    expect(patched.customerSeesOwner).toBe(false);
+    // Cấu hình lưu trước đợt 3 (thiếu khoá) vẫn ra mặc định.
+    expect(normalizeInviteGroupSettings({ customerCreateGroups: true }, { ...CONNECT_DEFAULT_INVITE_GROUP_SETTINGS, customerSeesOwner: undefined, customerDirectory: undefined } as never)).toMatchObject({ customerSeesOwner: true, customerDirectory: { unitIds: [], userIds: [] } });
+  });
 });
 
 describe('W3 · sự kiện: giờ, lặp hàng năm, nhắc', () => {

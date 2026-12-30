@@ -22,12 +22,19 @@ jest.mock('livekit-client', () => ({
   ConnectionState: {},
   DisconnectReason: {},
   RoomEvent: new Proxy({}, { get: (_target, key) => String(key) }),
-  Track: { Source: { Microphone: 'microphone' }, Kind: {} },
+  Track: { Source: { Microphone: 'microphone', Camera: 'camera', ScreenShare: 'screen_share' }, Kind: { Audio: 'audio', Video: 'video' } },
   VideoPresets: { h180: {}, h360: {}, h540: { resolution: {} } },
   createLocalAudioTrack: (...args: unknown[]) => mockRoom.createLocalAudioTrack(...args),
   Room: class {
     remoteParticipants = mockRoom.remoteParticipants;
     localParticipant = {
+      identity: 'me',
+      name: 'Tôi',
+      isLocal: true,
+      isSpeaking: false,
+      isMicrophoneEnabled: true,
+      connectionQuality: 'good',
+      getTrackPublication: () => undefined,
       streamBytes: mockRoom.streamBytes,
       audioTrackPublications: mockRoom.localAudio,
       setMicrophoneEnabled: mockRoom.setMicrophoneEnabled,
@@ -321,5 +328,173 @@ describe('chia sẻ màn hình không làm vọng tiếng', () => {
     expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(true, expect.objectContaining({ audio: true, systemAudio: 'exclude', selfBrowserSurface: 'exclude' }));
     await room.setScreenShare(false);
     expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(false, undefined);
+  });
+});
+
+describe('LiveKitCallRoom: đo mở micro (mic_opening / mic_published / mic_failed)', () => {
+  beforeEach(() => {
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    mockRoom.setMicrophoneEnabled.mockReset();
+  });
+
+  const withMic = () => {
+    const onLocalMic = jest.fn();
+    const room = new LiveKitCallRoom({ ...setup().handlers, onLocalMic });
+    return { room, onLocalMic };
+  };
+
+  it('micro mở sau khi vào phòng: báo opening rồi published kèm thời gian; bật lại sau đó không báo nữa', async () => {
+    mockRoom.setMicrophoneEnabled.mockResolvedValue({});
+    const { room, onLocalMic } = withMic();
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onLocalMic.mock.calls.map(([event]) => event.stage)).toEqual(['opening', 'published']);
+    expect(onLocalMic.mock.calls[1]![0]).toEqual({ stage: 'published', ms: expect.any(Number) });
+    await room.setMic(false);
+    await room.setMic(true);
+    expect(onLocalMic).toHaveBeenCalledTimes(2);
+  });
+
+  it('bị từ chối quyền: opening rồi failed "permission" (không mang nội dung lỗi)', async () => {
+    mockRoom.setMicrophoneEnabled.mockRejectedValue(Object.assign(new Error('Permission denied by system'), { name: 'NotAllowedError' }));
+    const { room, onLocalMic } = withMic();
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'mic-2' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onLocalMic.mock.calls.map(([event]) => event)).toEqual([{ stage: 'opening' }, { stage: 'failed', reason: 'permission' }]);
+  });
+
+  it('mở micro quá 10 giây chưa phát: failed "timeout" (vẫn chờ tiếp); phát được sau đó vẫn báo published', async () => {
+    jest.useFakeTimers();
+    let grant: () => void = () => undefined;
+    mockRoom.setMicrophoneEnabled.mockImplementation(() => new Promise<void>((resolve) => (grant = resolve)));
+    const { room, onLocalMic } = withMic();
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
+    await jest.advanceTimersByTimeAsync(9_999);
+    expect(onLocalMic.mock.calls.map(([event]) => event.stage)).toEqual(['opening']);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(onLocalMic.mock.calls.at(-1)![0]).toEqual({ stage: 'failed', reason: 'timeout' });
+    await jest.advanceTimersByTimeAsync(3_000);
+    grant();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onLocalMic.mock.calls.map(([event]) => event.stage)).toEqual(['opening', 'failed', 'published']);
+    expect(onLocalMic.mock.calls.at(-1)![0].ms).toBeGreaterThanOrEqual(13_000);
+    jest.useRealTimers();
+  });
+
+  it('micro đã nhớ không còn, micro mặc định chạy: opening rồi published (không báo hỏng); micro bị chiếm: failed "busy"', async () => {
+    mockRoom.setMicrophoneEnabled.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'OverconstrainedError' })).mockResolvedValueOnce({});
+    const first = withMic();
+    await first.room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'old-mic' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.onLocalMic.mock.calls.map(([event]) => event.stage)).toEqual(['opening', 'published']);
+
+    mockRoom.setMicrophoneEnabled.mockReset().mockRejectedValue(Object.assign(new Error('Could not start audio source'), { name: 'NotReadableError' }));
+    const second = withMic();
+    await second.room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(second.onLocalMic.mock.calls.map(([event]) => event)).toEqual([{ stage: 'opening' }, { stage: 'failed', reason: 'busy' }]);
+  });
+});
+
+describe('LiveKitCallRoom: tiếng thật của người kia (audioHeard, cuộc 1-1)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    mockRoom.remoteParticipants.clear();
+  });
+
+  /** Người kia trong phòng với luồng micro `track` (đã đăng ký) và số liệu nhận lần lượt theo `packets`. */
+  function peerWith(packets: number[]) {
+    const stats = jest.fn(async () => ({ type: 'audio', timestamp: 0, packetsReceived: packets.length > 1 ? packets.shift() : packets[0] }));
+    const track = { kind: 'audio', sid: 'TR_mic', isMuted: false, attach: () => document.createElement('audio'), detach: () => undefined, getReceiverStats: stats, mediaStreamTrack: { muted: true, readyState: 'live' } };
+    const publication = { kind: 'audio', trackSid: 'TR_mic', track, isMuted: false };
+    const participant = {
+      identity: 'peer',
+      name: 'Bình',
+      isLocal: false,
+      isSpeaking: false,
+      isMicrophoneEnabled: true,
+      connectionQuality: 'good',
+      getTrackPublication: (source: string) => (source === 'microphone' ? publication : undefined),
+    };
+    mockRoom.remoteParticipants.set('peer', participant);
+    return { track, publication, participant, stats };
+  }
+
+  const peerView = (room: InstanceType<LiveKitCallRoomClass>) => room.participants().find((view) => view.identity === 'peer');
+
+  it('đăng ký luồng tiếng chưa đủ: chỉ audioHeard khi số liệu nhận có gói tiếng; báo giao diện đổi', async () => {
+    jest.useFakeTimers();
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    const { room, handlers } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false }, { watchAudio: true });
+    const { track, publication, participant, stats } = peerWith([0, 0, 5]);
+    mockRoom.listeners.get('TrackSubscribed')!(track, publication, participant);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(peerView(room)).toMatchObject({ audioReceived: true, audioHeard: false });
+    handlers.onChange.mockClear();
+    // Hỏi mỗi 300 ms như app mobile.
+    await jest.advanceTimersByTimeAsync(299);
+    expect(stats).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(400);
+    expect(stats).toHaveBeenCalledTimes(3);
+    expect(peerView(room)).toMatchObject({ audioReceived: true, audioHeard: true });
+    expect(handlers.onChange).toHaveBeenCalled();
+    // Có rồi thì thôi hỏi.
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(stats).toHaveBeenCalledTimes(3);
+  });
+
+  it('chưa có gói tiếng thì hỏi mãi (không trần thời gian, như mobile) tới khi có gói hoặc phòng đóng', async () => {
+    jest.useFakeTimers();
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    const { room } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false }, { watchAudio: true });
+    const { track, publication, participant, stats } = peerWith([0]);
+    mockRoom.listeners.get('TrackSubscribed')!(track, publication, participant);
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(stats.mock.calls.length).toBeGreaterThan(290);
+    expect(peerView(room)?.audioHeard).toBe(false);
+    mockRoom.listeners.get('Disconnected')!('CLIENT_INITIATED');
+    const asked = stats.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(stats.mock.calls.length).toBe(asked);
+  });
+
+  it('không đọc được số liệu nhận: coi là đã nghe từ lúc đăng ký nhận (như mobile)', async () => {
+    jest.useFakeTimers();
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    const { room } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false }, { watchAudio: true });
+    const { track, publication, participant, stats } = peerWith([0]);
+    stats.mockRejectedValue(new Error('no stats') as never);
+    mockRoom.listeners.get('TrackSubscribed')!(track, publication, participant);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(peerView(room)?.audioHeard).toBe(true);
+  });
+
+  it('luồng đang tắt tiếng thì không hỏi; bật lại mới đo; họp/nhóm (không watchAudio) thì không đo, không có audioHeard', async () => {
+    jest.useFakeTimers();
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    const { room } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false }, { watchAudio: true });
+    const { track, publication, participant, stats } = peerWith([7]);
+    track.isMuted = true;
+    publication.isMuted = true;
+    mockRoom.listeners.get('TrackSubscribed')!(track, publication, participant);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(stats).not.toHaveBeenCalled();
+    track.isMuted = false;
+    publication.isMuted = false;
+    mockRoom.listeners.get('TrackUnmuted')!(publication, participant);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(peerView(room)?.audioHeard).toBe(true);
+
+    const group = setup();
+    await group.room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false });
+    const other = peerWith([7]);
+    mockRoom.listeners.get('TrackSubscribed')!(other.track, other.publication, other.participant);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(other.stats).not.toHaveBeenCalled();
+    expect(peerView(group.room)).not.toHaveProperty('audioHeard');
   });
 });

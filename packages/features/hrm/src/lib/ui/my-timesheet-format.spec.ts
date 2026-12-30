@@ -229,7 +229,7 @@ describe('monthRequests và myMonthStats', () => {
     expect(stats.units.value).toBe('12.5');
     expect(stats.units.hint).toContain('2 ngày có ca');
     // chưa có cấu hình công chuẩn: lấy số ngày có ca (động)
-    expect(stats.standard).toMatchObject({ value: '2', hint: 'Động theo ngày công của tháng' });
+    expect(stats.standard).toMatchObject({ value: '2', hint: 'Động theo các ngày đã phân ca' });
     expect(stats.late).toMatchObject({ value: '2 ngày', hint: '25 phút', alert: true });
     expect(stats.early.alert).toBe(false);
     expect(stats.ot.value).toBe('1:30');
@@ -437,5 +437,49 @@ describe('ô ngày làm việc từ xa (ON) của lưới và lịch tháng', ()
     expect(monthCellNumber(remote(), TODAY)).toEqual({ text: 'ON', tone: 'remote' });
     const halfLeave = { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 0.5 };
     expect(gridCellView(remote({ status: 'ANNUAL_LEAVE', leave: halfLeave, remoteShare: 0.5 }), TODAY).type).not.toBe('remote');
+  });
+});
+
+describe('công tác vào ngày nghỉ / lễ (TRIP, loại ngày OFF / HOLIDAY): ô hiện CT', () => {
+  const today = '2026-10-31';
+  const offTrip = day({
+    date: '2026-10-04',
+    kind: 'OFF',
+    status: 'TRIP',
+    tripId: 't',
+    shiftCode: null,
+    scheduledMinutes: 0,
+    workedMinutes: 0,
+    paidMinutes: 0,
+    workdayUnits: 0,
+    checkIn: null,
+    checkOut: null,
+  });
+  const holidayTrip = day({ date: '2026-09-02', kind: 'HOLIDAY', status: 'TRIP', tripId: 't', holidayName: 'Quốc khánh', workedMinutes: 0, workdayUnits: 1 });
+
+  it('lịch của tôi, lưới gọn, ô số: CT thay cho OFF / L', () => {
+    expect(myCellText(offTrip, today)).toBe('CT');
+    expect(myCellText(holidayTrip, today)).toBe('CT');
+    expect(gridCellText(offTrip, today)).toBe('CT');
+    expect(gridCellText(holidayTrip, today)).toBe('CT');
+    expect(myCellContent(offTrip, today)).toEqual({ text: 'CT', units: '' });
+    expect(monthCellNumber(offTrip, today)).toEqual({ text: 'CT', tone: 'ok' });
+    // Lễ có lương giữ công lễ.
+    expect(monthCellNumber(holidayTrip, today)).toEqual({ text: '1CT', tone: 'ok' });
+    expect(gridCellClass(offTrip, false)).toContain('indigo');
+  });
+
+  it('nhãn trạng thái nói rõ ngày nghỉ / lễ; ngày công tác thường giữ nguyên', () => {
+    expect(dayStatusPill(offTrip, today).label).toBe('Công tác (ngày nghỉ)');
+    expect(dayStatusPill(holidayTrip, today).label).toBe('Công tác (ngày lễ)');
+    expect(dayStatusPill(day({ status: 'TRIP', tripId: 't' }), today).label).toBe('Công tác');
+    expect(dayTone(offTrip, today)).toBe('trip');
+  });
+
+  it('ngày OFF / lễ không công tác giữ OFF / L', () => {
+    const off = { ...offTrip, status: 'OFF' as const, tripId: null };
+    expect(myCellText(off, today)).toBe('OFF');
+    expect(gridCellText(off, today)).toBe('');
+    expect(monthCellNumber(off, today)).toEqual({ text: 'OFF', tone: 'none' });
   });
 });

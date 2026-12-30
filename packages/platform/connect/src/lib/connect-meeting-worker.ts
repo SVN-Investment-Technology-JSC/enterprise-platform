@@ -11,6 +11,8 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { ConnectMeetingRoomEndedPayload, ConnectMeetingRoomParticipant } from '@enterprise-platform/contracts-realtime';
+import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { previewSet, sealMessageBody } from './connect-crypto.js';
 import { readCallSettings } from './connect-call-settings.js';
 import { writeCrmActivity } from './connect-call-log.js';
 import type { ConnectCallDb, ConnectCallPool } from './connect-call-message.js';
@@ -81,14 +83,16 @@ async function outbox(db: ConnectCallDb, tenantId: string, type: string, convers
 
 /** Ghi một tin hệ thống mang thẻ cuộc họp (người gửi "hệ thống") và cập nhật dòng cuối của hội thoại. */
 async function insertCard(db: ConnectCallDb, conversationId: string, body: string, systemEvent: unknown): Promise<{ id: string; created_at: Date }> {
+  const cipher = await messageCipher(db);
   const row = (
     await db.query<{ id: string; created_at: Date }>(
       `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, system_event)
        VALUES ($1, 'system', NULL, 'Họp online', $2, 'system', $3::jsonb) RETURNING id, created_at`,
-      [conversationId, body, JSON.stringify(systemEvent)],
+      [conversationId, sealMessageBody(cipher, body, 'system').body, JSON.stringify(systemEvent)],
     )
   ).rows[0]!;
-  await db.query(`UPDATE connect_schema.conversations SET last_message_at = $2, last_message_preview = $3, updated_at = now() WHERE id = $1`, [conversationId, row.created_at, body.slice(0, 200)]);
+  const preview = previewSet(cipher, body, 3);
+  await db.query(`UPDATE connect_schema.conversations SET last_message_at = $2, ${preview.sql}, updated_at = now() WHERE id = $1`, [conversationId, row.created_at, ...preview.values]);
   return row;
 }
 

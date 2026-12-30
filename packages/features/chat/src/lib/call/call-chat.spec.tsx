@@ -189,3 +189,19 @@ describe('chat trong cuộc gọi: tin chữ', () => {
     expect(controller.sendFiles).not.toHaveBeenCalled();
   });
 });
+
+describe('chat trong cuộc gọi: tin mới tự cuộn', () => {
+  it('tin mới đặt scrollTop của dải tin (không dùng scrollIntoView kéo cả khung cha, vd. cửa sổ chat nhúng của trợ lý)', () => {
+    const textMessage = (id: string, text: string) => ({ id, from: 'peer', text, at: 'now' });
+    const controller = { sendChat: jest.fn(), sendFiles: jest.fn(), fileUrl: jest.fn() } as unknown as CallController;
+    const snap = (chat: CallSnapshot['chat']) => ({ me: 'me', chat, chatFiles: {}, nameOf }) as unknown as CallSnapshot;
+    const view = render(<ChatPanel snapshot={snap([textMessage('c1', 'Chào')])} controller={controller} />);
+    const list = screen.getByText('Chào').closest('[class*="chatList"]') as HTMLElement;
+    let top = 0;
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => 900 });
+    Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    view.rerender(<ChatPanel snapshot={snap([textMessage('c1', 'Chào'), textMessage('c2', 'Nghe rõ không?')])} controller={controller} />);
+    expect(top).toBe(900);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+});

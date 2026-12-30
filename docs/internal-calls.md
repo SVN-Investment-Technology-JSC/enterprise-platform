@@ -280,7 +280,17 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
 ```
 
 - `stage` ∈ `incoming_shown`, `answer_tapped`, `accept_ok`, `token_ok`, `room_connecting`, `room_connected`, `remote_audio`, `reconnecting`, `reconnected`,
-  `connect_retry`, `connect_failed`, `ended_local`. Tối đa 20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
+  `connect_retry`, `connect_failed`, `ended_local`, và (29/12, chỉ cuộc 1-1) `mic_opening`, `mic_published`, `mic_failed`, `remote_mic`, `audio_heard`. Tối đa
+  20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
+- Mốc micro/tiếng (29/12, sự cố 17031500: người nhận vào phòng 1,8 s nhưng micro tới máy chủ 13 s sau): `mic_opening` bắt đầu mở micro của mình (lần đầu trong
+  cuộc); `mic_published` LiveKit đã xác nhận phát micro, `detail` `ms=<từ mic_opening>`; `mic_failed` mở/phát micro hỏng, `detail`
+  `permission|busy|timeout|other` (không gửi nội dung lỗi gốc; `timeout` = mở quá 10 s chưa phát, phát được sau đó vẫn có `mic_published`); `remote_mic` lần đầu thấy micro của người kia đã phát và mình đã đăng ký nhận, `detail`
+  `ms=<từ lúc người đó vào phòng>`; `audio_heard` lần đầu THỰC SỰ có tiếng người kia (luồng đã đăng ký, không tắt tiếng, `packetsReceived`/`bytesReceived` > 0, hỏi mỗi 300 ms; không
+  đọc được số liệu thì tính từ lúc đăng ký nhận), gửi NGAY.
+  `remote_audio` giữ nguyên nghĩa (máy chủ dùng làm `connectedAt`), `detail` `heard` (nhận được luồng tiếng) hoặc `no_mic` (người kia không phát micro quá 3 s).
+  Mỗi mốc một lần mỗi cuộc. Giao diện cuộc 1-1 chỉ đếm giờ khi có tiếng thật ("Đang chờ tiếng…"; người kia có micro nhưng tự tắt vẫn coi là thông; vào phòng
+  10 s chưa PHÁT micro thì "Chưa nghe được tiếng của <tên>" và đếm giờ; đã phát mà chưa có gói tiếng vẫn "Đang chờ tiếng…"; micro tới muộn thì dòng báo
+  biến mất, đồng hồ chạy tiếp). Cùng luật cho cuộc gọi với khách ERP Connect (cổng khách, cá nhân, cầu nối, trợ lý) và app mobile.
 - Luôn **204** (sai dạng, không thuộc cuộc gọi, quá 30 lần/phút cũng 204: đo đạc không làm phiền cuộc gọi); 401 chưa đăng nhập, 403 `Origin` lạ. Nhận cả thân
   `text/plain` (`sendBeacon`). Chỉ người trong cuộc; cuộc đã kết thúc vẫn nhận (bản ghi giữ 10 phút sau khi kết thúc). Máy chủ cũ (chưa có đường này) trả 404:
   app tắt đo đạc.
@@ -290,7 +300,7 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
   máy chủ (có `sentAt` thì bù lệch giờ máy khách, không thì tin đồng hồ máy khách); `lagMs` = gửi muộn bao lâu.
 - `remote_audio` (nghe được tiếng người khác) mà máy chủ chưa có `connectedAt` thì lấy làm `connectedAt` (cứu khi webhook trễ/mất hoặc chưa cấu hình). MỖI máy
   gửi `remote_audio` của chính nó (kể cả khi đồng hồ đã chạy theo `connectedAt` của máy chủ): có mốc của cả hai bên mới biết tiếng thông hai chiều. Nên gửi
-  `remote_audio`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s; `ended_local` một lần mỗi cuộc.
+  `remote_audio`, `audio_heard`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s; `ended_local` một lần mỗi cuộc.
 - Xem: `docker logs <realtime-api> 2>&1 | grep '"call.client"' | grep <callId>`.
 
 **Máy chủ — rà máy trạng thái (22/12)**: hẹn giờ chuông chỉ ở replica nhận lệnh gọi; replica đó tắt (deploy) thì người gọi kẹt "Đang đổ chuông" mãi. Nay nhịp tim
@@ -629,7 +639,7 @@ Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
 
 ## Thông báo tin nhắn chat: một thông báo mỗi cuộc, và gỡ khi đã đọc ở máy khác
 
-Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án vẫn dùng thẻ theo tin (`ep-chat:<messageId>`).
+Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-chat-c:<conversationId>` (chữ thường, 45 byte): Android `notification.tag`, iOS `apns-collapse-id` (kèm `thread-id`), Web Push `tag`, và `data.tag` trong gói FCM. Nhiều tin cùng một cuộc chỉ để lại MỘT thông báo trên máy (tin sau thay tin trước, nội dung là tin mới nhất). Chat công việc / trao đổi dự án dùng thẻ theo LUỒNG `ep-chat-w:<threadId>` (từ 29/12; trước đó theo tin `ep-chat:<messageId>`); tin bị xoá chỉ thay thông báo khi là tin mới nhất của luồng (`latest` trong `workspace.chat-message.deleted`). Tin khách ERP Connect: `ep-chat-x:connect:<conversationId>`.
 
 - **Thu hồi tin** (`type: 'chat.recalled'`, thông báo thường kèm `data.tag`): chỉ gửi khi tin bị thu hồi là tin MỚI NHẤT của cuộc; đã có tin mới hơn thì không gửi gì (khỏi đè thông báo của tin mới).
 - **Đã đọc ở thiết bị khác** (`core.chat.conversation-read`, ghi cùng giao dịch với `markRead`/`markAllRead`, tối đa 30 cuộc mỗi sự kiện): worker gửi tới CÁC THIẾT BỊ FCM CỦA CHÍNH NGƯỜI ĐỌC gói im lặng, mỗi cuộc một gói, gộp trong 10 giây theo (người, cuộc):
@@ -639,3 +649,13 @@ Thẻ thông báo tin chat nội bộ là thẻ theo CUỘC trò chuyện, `ep-c
   - Android: DATA-ONLY, `priority: high`, `ttl` 10 phút, `collapseKey: chat-read:<id>`. Bộ xử lý nền của app gỡ thông báo theo `tag` (`NotificationManager.cancel(tag, id)` / `cancelByTag`).
   - iOS: `apns-push-type: background`, `apns-priority: 5`, `content-available: 1`, `apns-collapse-id: ep-chat-r:<id>`. App gỡ thông báo đã hiện bằng `UNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers:)` với định danh = `apns-collapse-id` của thông báo tin (`ep-chat-c:<id>`) hoặc theo `thread-id`.
   - Không có thông báo nào để gỡ thì app bỏ qua. Web Push không cần gói này (trang tự đóng thông báo khi mở).
+  - Nhân viên đọc hội thoại KHÁCH (ERP Connect, `connect.conversation.changed` kèm `change: 'read'`, `actorType: 'staff'`): cùng gói `chat.read`, `tag: ep-chat-x:connect:<id>`.
+- **Số trên biểu tượng app** (29/12): gói hiển thị mang tổng chưa đọc thật của người nhận: iOS `aps.badge`, Android `data.badge` (chuỗi số). Nhân viên = chat nội bộ + tin khách
+  trong "Của tôi" (cùng luật chấm đỏ của web: cuộc tắt thông báo chỉ tính tin nhắc tên, đánh dấu chưa đọc tính 1; chưa tính khách chia sẻ theo đơn vị). Khách = tổng chưa đọc của
+  khách ở doanh nghiệp đó. Không tính được thì iOS hiện 1 như trước.
+- **Cuộc đã tắt thông báo** (29/12): người tắt (không được @nhắc) không nhận banner nhưng nhận gói IM LẶNG chỉ đổi số:
+  ```json
+  { "type": "chat.badge", "module": "chat", "badge": "<n>", "conversationId": "<id>", "targetId": "<id>", "tag": "<thẻ của cuộc>" }
+  ```
+  Android data-only ưu tiên cao (app đặt số); iOS `apns-push-type: alert`, `apns-priority: 5`, `aps: { badge: n }` (không âm, không banner). Chat nội bộ: người nhận lấy từ
+  `silentUserIds` của `core.chat.message`; chat khách: `connectStaffPushAudience`.

@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { CONNECT_CONVERSATION_CHANGED_EVENT, CONNECT_MESSAGE_SENT_EVENT, CONNECT_SOURCE, type ConnectMessageSentPayload } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { CallEndReason, CallMedia, CallParticipantStatus, ConnectCallCardMeta, ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
+import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { previewSet, sealMessageBody } from './connect-crypto.js';
 import { recordConnectCallLog } from './connect-call-log.js';
+import { schemaFlags } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` mà worker truyền vào (pool của DB đúng tenant). */
 export interface ConnectCallDb {
@@ -162,11 +165,12 @@ export type ConnectCallRecordResult = 'created' | 'duplicate' | 'skipped';
  * cuộc khách gọi → thông báo hộp thư khách cho đúng những người đã đổ chuông). Hội thoại không còn thì bỏ.
  */
 export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: string, call: ConnectCallEndedPayload): Promise<ConnectCallRecordResult> {
-  const ready = await pool.query<{ relation: string | null; column: boolean }>(
+  const ready = await schemaFlags<{ relation: string | null; column: boolean }>(
+    pool,
     `SELECT to_regclass('connect_schema.messages')::text AS relation,
             EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'call_meta') AS column`,
   );
-  if (!ready.rows[0]?.relation || !ready.rows[0]?.column) return 'skipped';
+  if (!ready.relation || !ready.column) return 'skipped';
   const client = pool.connect ? await pool.connect() : null;
   const db: ConnectCallDb = client ?? pool;
   try {
@@ -185,6 +189,7 @@ export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: 
     }
     const meta = connectCallMetaOf(call);
     const body = connectCallFallbackBody(call);
+    const cipher = await messageCipher(db);
     const senderType = call.callerType;
     // Cuộc nhóm: tên người bấm gọi lấy theo `names` (khách gọi nhóm: `customerName` là tên nhóm).
     const senderName = call.names?.[call.initiatorId.toLowerCase()] ?? (call.callerType === 'customer' ? call.customerName : (call.staffName ?? 'Nhân viên'));
@@ -193,16 +198,17 @@ export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: 
        VALUES ($1, $2, $3, $4, $5, 'call', $6::jsonb)
        ON CONFLICT ((call_meta ->> 'callId')) WHERE kind = 'call' DO NOTHING
        RETURNING id, seq::text, created_at`,
-      [call.conversationId, senderType, call.initiatorId, senderName.slice(0, 80), body, JSON.stringify(meta)],
+      [call.conversationId, senderType, call.initiatorId, senderName.slice(0, 80), sealMessageBody(cipher, body, 'call').body, JSON.stringify(meta)],
     );
     const row = inserted.rows[0];
     if (!row) {
       await db.query('ROLLBACK');
       return 'duplicate';
     }
+    const preview = previewSet(cipher, body, 3);
     await db.query(
-      `UPDATE connect_schema.conversations SET last_message_at = $2, last_message_preview = $3, updated_at = now() WHERE id = $1`,
-      [call.conversationId, row.created_at, body.slice(0, 200)],
+      `UPDATE connect_schema.conversations SET last_message_at = $2, ${preview.sql}, updated_at = now() WHERE id = $1`,
+      [call.conversationId, row.created_at, ...preview.values],
     );
     // Thẻ cuộc gọi không tính "chưa đọc" (như tin hệ thống; số chưa đọc chỉ đếm tin chữ), nên không đụng mốc đã đọc của ai: cuộc nhỡ được báo bằng thông báo riêng.
     // Mọi khách đang ở hội thoại làm mới (nhóm: cả nhóm; 1-1 đã thêm người: khách của hội thoại + khách được thêm).

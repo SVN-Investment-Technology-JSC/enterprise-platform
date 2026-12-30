@@ -107,7 +107,7 @@ function useGroupEvent(side: ConnectSide, conversationId: string, eventId: strin
     api.event(conversationId, eventId).then((value) => { setEvent(value); setError(undefined); }).catch((cause: unknown) => setError(errorText(cause, 'Không tải được sự kiện.')));
   }, [api, conversationId, eventId]);
   useEffect(() => load(), [load]);
-  useConnectRealtime(side, load, 60_000);
+  useConnectRealtime(side, load, 60_000, conversationId);
   const act = (work: Promise<ConnectGroupEventView>) => {
     setBusy(true);
     work.then(setEvent).catch((cause: unknown) => setError(errorText(cause, 'Không lưu được.'))).finally(() => setBusy(false));

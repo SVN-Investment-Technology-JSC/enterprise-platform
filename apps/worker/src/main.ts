@@ -9,6 +9,8 @@ import {
   IdempotentInbox,
   outboxHealth,
   outboxHealthWarning,
+  outboxRetentionDaysFromEnv,
+  purgeDeliveredOutbox,
   RabbitMqConsumer,
   RabbitMqPublisher,
   TransactionalOutboxRelay,
@@ -76,6 +78,7 @@ import {
   WORKSPACE_INTEGRATION_BINDINGS,
   WORKSPACE_INTEGRATION_QUEUE,
   workspaceChatReminderReady,
+  WORKSPACE_MESSAGE_ENCRYPTION_TARGETS,
 } from '@enterprise-platform/module-workspace';
 import {
   createSocialActivityEvents,
@@ -100,6 +103,8 @@ import {
 } from '@enterprise-platform/module-maintenance';
 import {
   ChatPushDispatcher,
+  createPushPrivacy,
+  withHiddenPreview,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_CONVERSATION_READ_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
@@ -112,6 +117,7 @@ import {
   recordCallMessage,
   FcmPushDispatcher,
   apnsVoipSenderFromEnv,
+  chatUnreadTotals,
   firebaseAdminSender,
   resolveVapid,
   webPushSender,
@@ -130,17 +136,39 @@ import {
   ConnectStaffPushDispatcher,
   createZaloCustomerNotifier,
   parseConnectCallEnded,
+  partnerNoticeEvents,
+  partnerPushRecipients,
   recordConnectCallMessage,
+  sendPartnerWebPush,
+  CONNECT_PARTNER_NOTICE_EVENT,
+  connectStaffUnreadTotals,
 } from '@enterprise-platform/platform-connect/push';
 import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIncidentChange } from '@enterprise-platform/platform-connect/worker';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
-import { connectGroupEventsReady, sweepConnectGroupEventReminders } from '@enterprise-platform/platform-connect/events-sweep';
+import {
+  MESSAGE_ENCRYPTION_TARGETS,
+  NOTIFICATION_MESSAGE_ENCRYPTION_TARGETS,
+  messageEncryptionJobFromEnv,
+  runMessageEncryptionJob,
+  type MessageEncryptionTarget,
+} from '@enterprise-platform/platform-chat/message-crypto';
+import { connectGroupEventsReady, connectRemindersReady, sweepConnectGroupEventReminders, sweepConnectReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
 import { isStalePush, pushMaxAgeMs } from './push-age';
+import {
+  archiveAndPurgeAudit,
+  auditReady,
+  detectAuditAnomalies,
+  ensureAuditPartitionsAhead,
+  loadAuditSettings,
+  purgePlatformAuditLogs,
+  verifyAuditDaily,
+} from './audit-jobs';
+import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 
 try {
   process.loadEnvFile?.('.env');
@@ -255,9 +283,26 @@ const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
-const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
+/**
+ * Số trên biểu tượng app của nhân viên: tổng chưa đọc thật của chat nội bộ cộng tin khách (ERP Connect) trong danh sách "Của tôi", cùng luật với chấm đỏ của web.
+ * Phần khách lỗi (tenant chưa bật Connect...) thì chỉ tính nội bộ.
+ */
+async function staffBadgeCounts(db: Pick<Pool, 'query'>, userIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+  const [internal, customers] = await Promise.all([
+    chatUnreadTotals(db as never, userIds),
+    connectStaffUnreadTotals(db as never, userIds).catch(() => new Map<string, number>()),
+  ]);
+  const out = new Map(internal);
+  for (const [userId, count] of customers) out.set(userId, (out.get(userId) ?? 0) + count);
+  return out;
+}
+const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv(), badgeOf: (db, userIds) => staffBadgeCounts(db as never, userIds) });
 // Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
+// "Ẩn nội dung trong thông báo đẩy" theo doanh nghiệp (Super admin, tính năng `feature.push_hide_preview`, mặc định tắt).
+const pushPrivacy = createPushPrivacy(platformPool);
+const pushPayloadOf = async (tenantId: string, payload: unknown): Promise<unknown> =>
+  (await pushPrivacy.hidePreview(tenantId)) ? withHiddenPreview(payload) : payload;
 /** Tin mới của ERP Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
 const CONNECT_MESSAGE_SENT = 'connect.message.sent';
 // Gọi thoại/video giữa khách và nhân viên (ERP Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
@@ -304,7 +349,8 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
   // Tin khách nhắn ở ERP Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT],
+  // Cầu nối tài khoản ERP (`connect.partner.notice`, tenant = công ty của người dùng ERP): tin/thông báo ở hội thoại mình là khách của doanh nghiệp khác → Web Push trình duyệt.
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT, CONNECT_PARTNER_NOTICE_EVENT],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
@@ -456,13 +502,21 @@ void chatPushConsumer
           }
           if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            await chatPush.handleWorkspace(pool, event.type, event.payload);
-            await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
+            const payload = await pushPayloadOf(event.tenantId, event.payload);
+            await chatPush.handleWorkspace(pool, event.type, payload);
+            await fcmPush.handleWorkspaceChat(pool, event.type, payload);
+            return;
+          }
+          if (event.type === CONNECT_PARTNER_NOTICE_EVENT) {
+            if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
+            // Chỉ Web Push (app điện thoại đã nhận FCM của doanh nghiệp kia qua thiết bị đăng ký bằng cầu nối). Cố gắng tốt nhất.
+            const sent = await sendPartnerWebPush(chatPush, pool, event.payload).catch(() => 0);
+            if (sent > 0) console.info(`connect.partner.push tenant=${event.tenantId} webpush=${sent}`);
             return;
           }
           if (event.type === CONNECT_MESSAGE_SENT) {
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-            const outcome = await connectStaffPush.handle(pool, event.payload);
+            const outcome = await connectStaffPush.handle(pool, await pushPayloadOf(event.tenantId, event.payload));
             // Chỉ số: số người nhận và số thiết bị theo kênh, không kèm nội dung.
             if (outcome.recipients > 0) console.info(`connect.staff.push tenant=${event.tenantId} recipients=${outcome.recipients} fcm=${outcome.fcm} webpush=${outcome.webpush}`);
             return;
@@ -478,8 +532,9 @@ void chatPushConsumer
             return;
           }
           if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
-          await chatPush.handle(pool, event.payload);
-          await fcmPush.handleChatMessage(pool, event.payload);
+          const payload = await pushPayloadOf(event.tenantId, event.payload);
+          await chatPush.handle(pool, payload);
+          await fcmPush.handleChatMessage(pool, payload);
         });
       },
       { mode: 'shared' },
@@ -511,13 +566,23 @@ void connectPushConsumer
         await new IdempotentInbox(pool, CONNECT_PUSH_QUEUE).process(event, async () => {
           const ref = { id: event.tenantId, code: tenant.slug, name: tenant.name };
           if (event.type === 'connect.conversation.changed') {
+            // Đã đọc ở một thiết bị: gỡ thông báo trên điện thoại của chính người đọc (khách: gói của app khách; nhân viên: gói `chat.read` như chat nội bộ).
             await connectPush.handleRead(pool, ref, event.payload);
+            await connectStaffPush.handleRead(pool, event.payload);
             return;
           }
           // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).
-          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
+          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: await pushPayloadOf(event.tenantId, event.payload) });
           // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
           console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
+          // Cầu nối tài khoản ERP: khách được báo mà đứng sau là người dùng ERP của công ty khác → báo thêm ở công ty đó (Web Push trình duyệt ERP, trợ lý máy tính).
+          // Mã sự kiện ổn định theo (sự kiện gốc, người nhận): thử lại không báo hai lần. Lỗi phát thì ném để hàng đợi thử lại (kênh của khách đã gửi không gửi lại).
+          if (outcome.notified?.length && outcome.conversationId) {
+            const recipients = await partnerPushRecipients(platformPool, event.tenantId, outcome.notified.map((n) => n.accountId));
+            const partnerEvents = partnerNoticeEvents({ source: { id: event.id, type: event.type, tenantId: event.tenantId }, tenant: ref, conversationId: outcome.conversationId, notified: outcome.notified, recipients });
+            for (const partnerEvent of partnerEvents) await publisher.publish(partnerEvent);
+            if (partnerEvents.length > 0) console.info(`connect.partner.notice tenant=${event.tenantId} recipients=${partnerEvents.length}`);
+          }
         });
       },
       { mode: 'shared' },
@@ -1220,6 +1285,24 @@ async function processConnectMeetingJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[connect] Tenant ${tenantId}: nhắc ${result.reminders} cuộc họp online với khách.`);
 }
 
+const connectReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc hẹn trong CHAT VỚI KHÁCH (ERP Connect, core 0087): cùng nhịp 30 giây với nhắc hẹn chat nội bộ. Nhân viên nhận `connect.staff.notice` (chuông,
+ * đẩy, trợ lý), khách nhận `connect.notice` (hàng đợi `connect.push.v1`). Chống gửi trùng nằm trong `sweepConnectReminders` (khoá dòng, `fired_at` cùng
+ * giao dịch). Tenant chưa chạy migration core 0087 thì bỏ qua.
+ */
+async function processConnectReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  connectReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectRemindersReady(pool))) return;
+  const result = await sweepConnectReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat với khách.`);
+}
+
 const workspaceChatReminderLastRun = new Map<string, number>();
 
 /**
@@ -1267,7 +1350,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processAmisTick, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processAmisTick, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs, processConnectReminderJobs]) {
         try {
           await step(database);
         } catch (error) {
@@ -1433,6 +1516,189 @@ const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
     }, APP_RELEASE_INTERVAL_MS)
   : undefined;
 
+// Mã hoá tin nhắn khi lưu (docs/ma-hoa-tin-nhan.md): job chuyển dữ liệu cũ / xoay khoá / giải mã ngược theo `CHAT_ENCRYPTION_JOB`
+// (encrypt | rotate | decrypt; không đặt = không chạy). Mỗi nhịp mỗi tenant làm một phần (giới hạn thời gian), tuần tự từng tenant dưới khoá
+// SHARED của vòng đời tenant; dừng giữa chừng (đổi biến, khởi động lại) thì lần sau chạy tiếp từ con trỏ đã lưu.
+const MESSAGE_ENCRYPTION_JOB = messageEncryptionJobFromEnv(process.env);
+/** Mọi bảng/cột có nội dung được mã hoá, theo phân hệ (mỗi phân hệ khai báo đích của mình). */
+const MESSAGE_ENCRYPTION_ALL_TARGETS: readonly MessageEncryptionTarget[] = [
+  ...MESSAGE_ENCRYPTION_TARGETS,
+  ...WORKSPACE_MESSAGE_ENCRYPTION_TARGETS,
+  ...NOTIFICATION_MESSAGE_ENCRYPTION_TARGETS,
+];
+const MESSAGE_ENCRYPTION_INTERVAL_MS = Number(process.env.CHAT_ENCRYPTION_JOB_INTERVAL_MS ?? 10_000);
+const messageEncryptionDone = new Set<string>();
+let messageEncryptionRunning = false;
+async function runMessageEncryptionTick(): Promise<void> {
+  if (!MESSAGE_ENCRYPTION_JOB) return;
+  for (const database of await activeTenantDatabases()) {
+    if (messageEncryptionDone.has(database.tenantId)) continue;
+    const outcome = await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, targets: MESSAGE_ENCRYPTION_ALL_TARGETS, budgetMs: 4_000 }),
+      { mode: 'shared' },
+    ).catch((error: unknown) => {
+      console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: job lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
+      return null;
+    });
+    const result = outcome && outcome.executed ? outcome.value : null;
+    if (!result) continue;
+    if (result.createdVersion) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: tạo khoá dữ liệu phiên bản ${result.createdVersion}.`);
+    if (result.rewrapped) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: bọc lại ${result.rewrapped} khoá dữ liệu bằng khoá chủ hiện hành.`);
+    if (result.rowsChanged) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: ${MESSAGE_ENCRYPTION_JOB.mode} ${result.rowsChanged} dòng.`);
+    if (result.state === 'skipped') {
+      console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: bỏ qua (${result.reason ?? ''}).`);
+      messageEncryptionDone.add(database.tenantId);
+    } else if (result.state === 'done') {
+      console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: xong (${MESSAGE_ENCRYPTION_JOB.mode}).`);
+      messageEncryptionDone.add(database.tenantId);
+    }
+  }
+}
+const messageEncryptionTimer = MESSAGE_ENCRYPTION_JOB && MESSAGE_ENCRYPTION_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (messageEncryptionRunning) return;
+      messageEncryptionRunning = true;
+      void runMessageEncryptionTick()
+        .catch((error: unknown) => console.warn('[ma-hoa-tin] Nhịp job lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          messageEncryptionRunning = false;
+        });
+    }, MESSAGE_ENCRYPTION_INTERVAL_MS)
+  : undefined;
+
+// Dọn outbox: xoá sự kiện ĐÃ GIAO quá `OUTBOX_RETENTION_DAYS` ngày (mặc định 7; 0 = tắt), nhịp `OUTBOX_RETENTION_INTERVAL_MS` (mặc định 6 giờ).
+// Sự kiện chưa giao / bị đỗ lỗi không bị xoá. Tuần tự từng tenant dưới khoá SHARED của vòng đời tenant, mỗi tenant tối đa vài giây mỗi nhịp.
+const OUTBOX_RETENTION_DAYS = outboxRetentionDaysFromEnv(process.env);
+const OUTBOX_RETENTION_INTERVAL_MS = Number(process.env.OUTBOX_RETENTION_INTERVAL_MS ?? 6 * 60 * 60 * 1000);
+let outboxRetentionRunning = false;
+async function runOutboxRetentionTick(): Promise<void> {
+  for (const database of await activeTenantDatabases()) {
+    const outcome = await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        const ready = await pool.query<{ ok: boolean }>(`SELECT to_regclass('integration_schema.outbox_events') IS NOT NULL AS ok`);
+        return ready.rows[0]?.ok ? purgeDeliveredOutbox(pool, { olderThanDays: OUTBOX_RETENTION_DAYS, budgetMs: 5_000 }) : 0;
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => {
+      console.warn(`[outbox] Tenant ${database.tenantId}: dọn sự kiện cũ lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
+      return null;
+    });
+    const removed = outcome && outcome.executed ? outcome.value : 0;
+    if (removed) console.info(`[outbox] Tenant ${database.tenantId}: đã xoá ${removed} sự kiện đã giao quá ${OUTBOX_RETENTION_DAYS} ngày.`);
+  }
+}
+const outboxRetentionTimer = OUTBOX_RETENTION_DAYS > 0 && OUTBOX_RETENTION_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (outboxRetentionRunning) return;
+      outboxRetentionRunning = true;
+      void runOutboxRetentionTick()
+        .catch((error: unknown) => console.warn('[outbox] Nhịp dọn lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          outboxRetentionRunning = false;
+        });
+    }, OUTBOX_RETENTION_INTERVAL_MS)
+  : undefined;
+
+// Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md, apps/worker/src/audit-jobs.ts):
+// - nhịp cảnh báo (AUDIT_ALERT_INTERVAL_MS, mặc định 5 phút): đăng nhập sai nhiều lần, thiết bị mới, xuất dữ liệu nhiều;
+// - nhịp bảo trì (AUDIT_MAINTENANCE_INTERVAL_MS, mặc định 6 giờ; chạy lần đầu sau 2 phút): tạo trước phân vùng, lưu trữ/dọn theo thời hạn,
+//   kiểm chuỗi tăng dần (mỗi tenant tối đa 1 lần/20 giờ), dọn nhật ký nền tảng quá hạn. Tắt cả hai: AUDIT_JOBS=off.
+const AUDIT_JOBS_ON = process.env.AUDIT_JOBS?.trim().toLowerCase() !== 'off';
+const AUDIT_ALERT_INTERVAL_MS = Number(process.env.AUDIT_ALERT_INTERVAL_MS ?? 5 * 60_000);
+const AUDIT_MAINTENANCE_INTERVAL_MS = Number(process.env.AUDIT_MAINTENANCE_INTERVAL_MS ?? 6 * 60 * 60_000);
+const auditVerifiedAt = new Map<string, number>();
+let auditArchiveStorage: S3ObjectStorage | null = null;
+let auditAlertRunning = false;
+let auditMaintenanceRunning = false;
+
+async function runAuditAlertTick(): Promise<void> {
+  for (const database of await activeTenantDatabases()) {
+    await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        if (!(await auditReady(pool))) return 0;
+        const raised = await detectAuditAnomalies(pool, database.tenantId, await loadAuditSettings(platformPool, database.tenantId));
+        if (raised) console.info(`[nhat-ky] Tenant ${database.tenantId}: phát ${raised} cảnh báo bảo mật.`);
+        return raised;
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => console.warn(`[nhat-ky] Tenant ${database.tenantId}: nhịp cảnh báo lỗi.`, error instanceof Error ? error.message : error));
+  }
+}
+
+async function runAuditMaintenanceTick(): Promise<void> {
+  if (!auditArchiveStorage) {
+    try {
+      auditArchiveStorage = new S3ObjectStorage(tenantStorageOptions());
+    } catch (error) {
+      console.warn('[nhat-ky] Không dựng được kho tệp lưu trữ; tạm chỉ dọn quá hạn.', error instanceof Error ? error.message : error);
+    }
+  }
+  for (const database of await activeTenantDatabases()) {
+    await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        if (!(await auditReady(pool))) return;
+        const created = await ensureAuditPartitionsAhead(pool);
+        if (created) console.info(`[nhat-ky] Tenant ${database.tenantId}: tạo ${created} phân vùng tháng.`);
+        const settings = await loadAuditSettings(platformPool, database.tenantId);
+        const done = await archiveAndPurgeAudit(pool, database.tenantId, settings, auditArchiveStorage);
+        if (done.archived.length || done.purged.length || done.archivesDeleted.length) {
+          console.info(`[nhat-ky] Tenant ${database.tenantId}: lưu trữ ${done.archived.join(', ') || '-'}; xoá quá hạn ${done.purged.join(', ') || '-'}; xoá bản lưu trữ ${done.archivesDeleted.join(', ') || '-'}.`);
+        }
+        const last = auditVerifiedAt.get(database.tenantId) ?? 0;
+        if (Date.now() - last > 20 * 60 * 60_000) {
+          const check = await verifyAuditDaily(pool, database.tenantId);
+          auditVerifiedAt.set(database.tenantId, Date.now());
+          if (!check.ok) console.error(`[nhat-ky] Tenant ${database.tenantId}: KIỂM CHUỖI PHÁT HIỆN SAI LỆCH — đã báo quản trị doanh nghiệp.`);
+        }
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => console.warn(`[nhat-ky] Tenant ${database.tenantId}: nhịp bảo trì lỗi.`, error instanceof Error ? error.message : error));
+  }
+  try {
+    const defaults = await loadAuditSettings(platformPool, '00000000-0000-0000-0000-000000000000');
+    const removed = await purgePlatformAuditLogs(platformPool, defaults.retentionMonths);
+    if (removed) console.info(`[nhat-ky] Đã xoá ${removed} dòng nhật ký nền tảng quá ${defaults.retentionMonths} tháng.`);
+  } catch (error) {
+    console.warn('[nhat-ky] Dọn nhật ký nền tảng lỗi.', error instanceof Error ? error.message : error);
+  }
+}
+
+function auditTimer(intervalMs: number, run: () => Promise<void>, flag: { get: () => boolean; set: (value: boolean) => void }, name: string) {
+  return AUDIT_JOBS_ON && intervalMs > 0
+    ? setInterval(() => {
+        if (flag.get()) return;
+        flag.set(true);
+        void run()
+          .catch((error: unknown) => console.warn(`[nhat-ky] Nhịp ${name} lỗi.`, error instanceof Error ? error.message : error))
+          .finally(() => flag.set(false));
+      }, intervalMs)
+    : undefined;
+}
+const auditAlertTimer = auditTimer(AUDIT_ALERT_INTERVAL_MS, runAuditAlertTick, { get: () => auditAlertRunning, set: (v) => { auditAlertRunning = v; } }, 'cảnh báo');
+const auditMaintenanceTimer = auditTimer(AUDIT_MAINTENANCE_INTERVAL_MS, runAuditMaintenanceTick, { get: () => auditMaintenanceRunning, set: (v) => { auditMaintenanceRunning = v; } }, 'bảo trì');
+const auditMaintenanceKickoff = AUDIT_JOBS_ON
+  ? setTimeout(() => {
+      if (auditMaintenanceRunning) return;
+      auditMaintenanceRunning = true;
+      void runAuditMaintenanceTick()
+        .catch((error: unknown) => console.warn('[nhat-ky] Nhịp bảo trì đầu lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          auditMaintenanceRunning = false;
+        });
+    }, 2 * 60_000)
+  : undefined;
+
 let relayDatabases: readonly TenantDatabaseReference[] = [];
 
 async function tick() {
@@ -1499,6 +1765,11 @@ async function shutdown() {
   clearInterval(timer);
   if (fastRelayTimer) clearInterval(fastRelayTimer);
   if (appReleaseTimer) clearInterval(appReleaseTimer);
+  if (messageEncryptionTimer) clearInterval(messageEncryptionTimer);
+  if (outboxRetentionTimer) clearInterval(outboxRetentionTimer);
+  if (auditAlertTimer) clearInterval(auditAlertTimer);
+  if (auditMaintenanceTimer) clearInterval(auditMaintenanceTimer);
+  if (auditMaintenanceKickoff) clearTimeout(auditMaintenanceKickoff);
   deletion.close();
   await Promise.all([
     provisioning.close(),

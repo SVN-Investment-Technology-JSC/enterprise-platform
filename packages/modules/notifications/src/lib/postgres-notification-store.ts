@@ -15,10 +15,23 @@ import {
   normalizeNotificationPreference,
   SEARCH_TRANSLATE_FROM,
   SEARCH_TRANSLATE_TO,
+  matchesSearch,
   searchTerms,
 } from '@enterprise-platform/contracts-realtime';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import {
+  MESSAGE_FIELDS,
+  collectSearchMatches,
+  messageCipher,
+  openNotificationEventPayload,
+  sealNotificationEventPayload,
+  type MessageCipher,
+} from '@enterprise-platform/contracts-integration/message-crypto';
 import { PENDING_ACTION_KEYS, pendingRef } from './notification-policy.js';
+
+/** Cột (AAD) tiêu đề/nội dung thông báo; mã hoá khi lưu (docs/ma-hoa-tin-nhan.md). */
+const TITLE = MESSAGE_FIELDS.notificationTitle;
+const BODY = MESSAGE_FIELDS.notificationBody;
 
 const CONSUMER = 'notification-worker';
 const DEFAULT_PAGE_SIZE = 30;
@@ -196,6 +209,8 @@ export class PostgresNotificationStore {
       toastEnabled: normalized.toastEnabled,
     };
 
+    // Khoá dữ liệu nạp trên pool TRƯỚC giao dịch (tiêu đề/nội dung lưu bản mã khi tenant bật mã hoá).
+    const cipher = await messageCipher(this.pool);
     return this.transaction(async (client) => {
       const claimed = await client.query(
         `INSERT INTO notification_schema.inbox_messages (consumer, event_id, user_id)
@@ -237,8 +252,8 @@ export class PostgresNotificationStore {
           [
             aggregate.id,
             event.userId,
-            event.title,
-            event.body,
+            cipher.seal(TITLE, event.title),
+            cipher.seal(BODY, event.body),
             event.deepLink ?? null,
             event.sourceType,
             event.sourceId,
@@ -246,7 +261,7 @@ export class PostgresNotificationStore {
             sequence,
           ],
         );
-        const notification = mapNotification(updated.rows[0]);
+        const notification = mapNotification(updated.rows[0], cipher);
         await this.appendEvent(
           client,
           event.tenantId,
@@ -282,8 +297,8 @@ export class PostgresNotificationStore {
           effectivePolicy.module,
           effectivePolicy.category,
           effectivePolicy.priority,
-          event.title,
-          event.body,
+          cipher.seal(TITLE, event.title),
+          cipher.seal(BODY, event.body),
           event.deepLink ?? null,
           event.sourceType,
           event.sourceId,
@@ -296,7 +311,7 @@ export class PostgresNotificationStore {
       if (!inserted.rows[0]) {
         throw new Error('Notification source already exists under a different event id.');
       }
-      const notification = mapNotification(inserted.rows[0]);
+      const notification = mapNotification(inserted.rows[0], cipher);
       await this.appendEvent(
         client,
         event.tenantId,
@@ -343,6 +358,10 @@ export class PostgresNotificationStore {
           AND (data->>'messageId' = $3
                OR (jsonb_typeof(data->'messageIds') = 'array' AND data->'messageIds' ? $3))`;
     const params = [input.module, input.sourceType, input.messageId];
+    // Chữ trung tính cũng ghi bản mã như mọi nội dung thông báo (đọc ra như nhau).
+    const cipher = await messageCipher(this.pool);
+    const neutralTitle = cipher.seal(TITLE, input.title);
+    const neutralBody = cipher.seal(BODY, input.body);
 
     return this.transaction(async (client) => {
       // Tin bị xoá hẳn: khoá theo tin và ghi dấu TRƯỚC khi tìm thông báo để gỡ; thông báo của tin này đang được ghi song song phải
@@ -426,9 +445,9 @@ export class PostgresNotificationStore {
                       updated_at = now()
                 WHERE id = $1 AND user_id = $2
                 RETURNING *`,
-              [row.id, userId, input.title, input.body, sequence, showing, JSON.stringify(remaining), remaining[remaining.length - 1]],
+              [row.id, userId, neutralTitle, neutralBody, sequence, showing, JSON.stringify(remaining), remaining[remaining.length - 1]],
             );
-            const notification = mapNotification(updated.rows[0]);
+            const notification = mapNotification(updated.rows[0], cipher);
             await this.appendEvent(client, tenantId, userId, sequence, 'notification.updated', notification.id, {
               notification,
               toastEnabled: false,
@@ -450,9 +469,9 @@ export class PostgresNotificationStore {
                       updated_at = now()
                 WHERE id = $1 AND user_id = $2
                 RETURNING *`,
-              [row.id, userId, input.title, input.body, input.messageId, sequence],
+              [row.id, userId, neutralTitle, neutralBody, input.messageId, sequence],
             );
-            const notification = mapNotification(updated.rows[0]);
+            const notification = mapNotification(updated.rows[0], cipher);
             await this.appendEvent(
               client,
               tenantId,
@@ -632,6 +651,7 @@ export class PostgresNotificationStore {
     notificationId: string,
     read: boolean,
   ): Promise<NotificationRecord> {
+    const cipher = await messageCipher(this.pool);
     return this.transaction(async (client) => {
       await this.lockState(client, userId);
       const existing = await client.query<NotificationRow>(
@@ -643,7 +663,7 @@ export class PostgresNotificationStore {
       const row = existing.rows[0];
       if (!row) throw new NotificationNotFoundError();
       const alreadyRead = row.read_at !== null;
-      if (alreadyRead === read) return mapNotification(row);
+      if (alreadyRead === read) return mapNotification(row, cipher);
 
       const sequence = await this.nextSequence(client, userId, read ? -1 : 1);
       const changed = await client.query<NotificationRow>(
@@ -655,7 +675,7 @@ export class PostgresNotificationStore {
           RETURNING *`,
         [notificationId, userId, read, sequence],
       );
-      const notification = mapNotification(changed.rows[0]);
+      const notification = mapNotification(changed.rows[0], cipher);
       await this.appendEvent(
         client,
         tenantId,
@@ -713,9 +733,15 @@ export class PostgresNotificationStore {
       values.push(options.category);
       clauses.push(`category = $${values.length}`);
     }
+    const cipher = await messageCipher(this.pool);
+    const query = options.query?.slice(0, MAX_SEARCH_LENGTH);
+    const terms = searchTerms(query);
+    // Tenant có khoá mã hoá (tiêu đề/nội dung có thể là bản mã): không tìm được trong SQL, nên đọc theo lô, giải mã rồi lọc ở ứng dụng
+    // (cùng cách chuẩn hoá: không dấu, chữ thường, đủ mọi từ), có trần số dòng quét như tìm tin.
+    if (terms.length > 0 && cipher.hasKeys) return this.listDecrypted(cipher, values, clauses, cursor, limit, query as string);
     // Chuỗi từ khoá đã được chuẩn hoá (không dấu, chữ thường); cột được chuyển cùng bảng ký tự
     // bằng translate() nên không cần extension `unaccent` (cần quyền superuser để cài).
-    for (const term of searchTerms(options.query?.slice(0, MAX_SEARCH_LENGTH))) {
+    for (const term of terms) {
       values.push(`%${escapeLike(term)}%`);
       clauses.push(
         `lower(translate(title || ' ' || body, '${SEARCH_TRANSLATE_FROM}', '${SEARCH_TRANSLATE_TO}')) LIKE $${values.length} ESCAPE '\\'`,
@@ -737,11 +763,50 @@ export class PostgresNotificationStore {
     const visible = result.rows.slice(0, limit);
     const last = visible.at(-1);
     return {
-      items: visible.map(mapNotification),
+      items: visible.map((row) => mapNotification(row, cipher)),
       nextCursor:
         hasMore && last
           ? encodeCursor(toIso(last.created_at), last.id)
           : undefined,
+    };
+  }
+
+  /** Tìm trên thông báo có thể đã mã hoá: đọc ứng viên theo lô (mới → cũ), giải mã, lọc bằng `matchesSearch`. */
+  private async listDecrypted(
+    cipher: MessageCipher,
+    baseValues: readonly unknown[],
+    baseClauses: readonly string[],
+    cursor: { createdAt: string; id: string } | undefined,
+    limit: number,
+    query: string,
+  ): Promise<NotificationListResult> {
+    const found = await collectSearchMatches<NotificationRow>(
+      async (after, size) => {
+        const values = [...baseValues];
+        const clauses = [...baseClauses];
+        const from = after ? { createdAt: toIso(after.created_at), id: after.id } : cursor;
+        if (from) {
+          values.push(from.createdAt, from.id);
+          clauses.push(`(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`);
+        }
+        values.push(size);
+        return (
+          await this.pool.query<NotificationRow>(
+            `SELECT * FROM notification_schema.notifications
+              WHERE ${clauses.join(' AND ')}
+              ORDER BY created_at DESC, id DESC
+              LIMIT $${values.length}`,
+            values,
+          )
+        ).rows;
+      },
+      (row) => matchesSearch({ title: cipher.open(TITLE, row.title), body: cipher.open(BODY, row.body) }, query),
+      limit,
+    );
+    const last = found.rows.at(-1);
+    return {
+      items: found.rows.map((row) => mapNotification(row, cipher)),
+      nextCursor: found.hasMore && last ? encodeCursor(toIso(last.created_at), last.id) : undefined,
     };
   }
 
@@ -803,9 +868,10 @@ export class PostgresNotificationStore {
         LIMIT $3`,
       [userId, afterSequence, MAX_SYNC_EVENTS],
     );
+    const cipher = await messageCipher(this.pool);
     return {
       resetRequired: false,
-      events: result.rows.map(mapEvent),
+      events: result.rows.map((row) => mapEvent(row, cipher)),
       summary,
     };
   }
@@ -1064,6 +1130,8 @@ export class PostgresNotificationStore {
     notificationId: string | null,
     payload: unknown,
   ): Promise<void> {
+    // Bản sao tiêu đề/nội dung trong sự kiện đồng bộ cũng là bản mã (relay giao realtime và `sync` giải mã lại).
+    const sealed = sealNotificationEventPayload(await messageCipher(this.pool), payload);
     await client.query(
       `INSERT INTO notification_schema.notification_events
         (id, tenant_id, user_id, sequence, event_name, notification_id, payload)
@@ -1075,7 +1143,7 @@ export class PostgresNotificationStore {
         sequence,
         eventName,
         notificationId,
-        JSON.stringify(payload),
+        JSON.stringify(sealed),
       ],
     );
   }
@@ -1144,15 +1212,15 @@ function validatePolicy(policy: ResolvedNotificationPolicy): void {
   }
 }
 
-function mapNotification(row: NotificationRow | undefined): NotificationRecord {
+function mapNotification(row: NotificationRow | undefined, cipher: MessageCipher): NotificationRecord {
   if (!row) throw new Error('Notification mutation returned no row.');
   return {
     id: row.id,
     module: row.module,
     category: row.category,
     priority: row.priority,
-    title: row.title,
-    body: row.body,
+    title: cipher.open(TITLE, row.title),
+    body: cipher.open(BODY, row.body),
     ...(row.deep_link ? { deepLink: row.deep_link } : {}),
     sourceType: row.source_type,
     sourceId: row.source_id,
@@ -1171,7 +1239,7 @@ function mapSummary(row: UserStateRow): NotificationSummary {
   };
 }
 
-function mapEvent(row: EventRow): RealtimeEventEnvelope {
+function mapEvent(row: EventRow, cipher: MessageCipher): RealtimeEventEnvelope {
   return {
     id: row.id,
     event: row.event_name,
@@ -1180,7 +1248,7 @@ function mapEvent(row: EventRow): RealtimeEventEnvelope {
     userId: row.user_id,
     sequence: Number(row.sequence),
     occurredAt: toIso(row.occurred_at),
-    data: row.payload,
+    data: openNotificationEventPayload(cipher, row.payload),
   };
 }
 

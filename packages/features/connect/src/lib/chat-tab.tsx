@@ -3,10 +3,12 @@
 import { registerChatListSource } from '@enterprise-platform/feature-chat';
 import { useEffect, useState } from 'react';
 import { CONNECT_CHAT_LIST_SOURCE, loadCaps } from './chat-list';
+import { PartnerCallHost } from './call/partner-call';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { openCustomerChat, parseCrmBoardHash } from './customer-chat-link';
+import { CHAT_TAB_CACHE_KEY, partnerApi } from './partner-api';
 
-const CACHE_KEY = 'connect.chat-tab.v2';
+const CACHE_KEY = CHAT_TAB_CACHE_KEY;
 const CACHE_MS = 10 * 60_000;
 
 /**
@@ -24,6 +26,8 @@ async function canChat(): Promise<boolean> {
   try {
     const caps = await loadCaps();
     chat = Boolean(caps?.enabled && caps.canChat);
+    // Không có quyền Khách hàng ở công ty mình nhưng đang là khách của doanh nghiệp khác bằng tài khoản ERP: vẫn có tab con Khách hàng (chỉ các hội thoại đó).
+    if (!chat && caps?.enabled) chat = (await partnerApi.tenants().catch(() => ({ tenants: [] }))).tenants.length > 0;
   } catch {
     chat = false;
   }
@@ -75,5 +79,11 @@ export function ConnectChatTabRegistrar() {
     if (!allowed) return undefined;
     return registerChatListSource(CONNECT_CHAT_LIST_SOURCE);
   }, [allowed]);
-  return allowed ? <CrmBoardHashHost /> : null;
+  return allowed ? (
+    <>
+      <CrmBoardHashHost />
+      {/* Cuộc gọi phía khách khi mình là khách của doanh nghiệp khác bằng tài khoản ERP (chuông ngay cả khi chưa mở khung chat). */}
+      <PartnerCallHost />
+    </>
+  ) : null;
 }

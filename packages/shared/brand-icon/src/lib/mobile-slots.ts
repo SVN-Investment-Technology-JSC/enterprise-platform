@@ -210,6 +210,7 @@ export const MOBILE_SHARED_SLOTS: readonly { readonly id: string; readonly mobil
   { id: 'nav.organization', mobileUsage: 'Mục "Sơ đồ tổ chức" ở ngăn menu và nút nhanh Cơ cấu tổ chức ở Trang chủ.' },
   { id: 'nav.users', mobileUsage: 'Mục "Tài khoản người dùng" ở ngăn menu, Menu phân hệ và nút nhanh Trang chủ.' },
   { id: 'nav.authorization', mobileUsage: 'Mục "Vai trò & phân quyền" ở ngăn menu, Menu phân hệ và nút nhanh Trang chủ.' },
+  { id: 'nav.audit', mobileUsage: 'Mục "Nhật ký hoạt động" (quản trị doanh nghiệp) ở ngăn menu và ô "Lịch sử hoạt động" ở tab Tài khoản.' },
   { id: 'nav.account', mobileUsage: 'Tab "Tài khoản" ở thanh dưới, thẻ Tài khoản của tôi và ô "Tài khoản & Mật khẩu".' },
   { id: 'nav.appearance', mobileUsage: 'Ô "Cá nhân hoá" (cỡ chữ, font) ở Menu phân hệ và tab Tài khoản.' },
   { id: 'shell.logout', mobileUsage: 'Nút Đăng xuất ở chân ngăn menu và tab Tài khoản.' },

@@ -45,6 +45,7 @@ import { loadMonthVariableInputs, type StoredVariableInput } from './hrm-payroll
 import { decisionAmountIssues, type DecisionPayrollAmount } from '../domain/personnel-decision.js';
 import { loadDecisionPayrollAmounts, NO_DECISION_AMOUNT } from './hrm-decision-payroll.js';
 import { isoDate } from './hrm-time.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -55,8 +56,7 @@ export { PAY_POLICY_CALCULATION_VERSION };
  * thì là chế độ công thức cũ.
  */
 export async function payrollPolicyModeEnabled(db: Db, tenantId: string): Promise<boolean> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`);
-  if (!ready.rows[0]?.ready) return false;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`))) return false;
   // Chính sách cá nhân do bảng "Mức lương nhân viên" tự tạo (phụ cấp riêng từng người) không bật chế độ chính sách cho cả công ty.
   const res = await db.query(
     `SELECT 1 FROM hrm_schema.pay_policy_assignments a JOIN hrm_schema.pay_policies p ON p.id=a.policy_id AND p.tenant_id=a.tenant_id

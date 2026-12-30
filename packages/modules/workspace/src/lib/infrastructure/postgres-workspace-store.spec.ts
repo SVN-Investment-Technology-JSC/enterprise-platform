@@ -152,6 +152,11 @@ describe('chatMessageDeletedEvent', () => {
       payload: { messageId: 'message-1', threadId: 'channel-1', actorUserId: 'user-1' },
     });
   });
+
+  it('mang cờ "tin mới nhất của luồng" để thông báo đẩy gom theo luồng chỉ bị thay khi đúng là tin đang hiện', () => {
+    expect(chatMessageDeletedEvent({ id: 'm', channelId: 'c' }, 'u', ['x'], 'w', false).payload).toEqual({ messageId: 'm', threadId: 'c', actorUserId: 'u', recipientUserIds: ['x'], entityId: 'w', latest: false });
+    expect(chatMessageDeletedEvent({ id: 'm', channelId: 'c' }, 'u', [], '', true).payload).toMatchObject({ latest: true });
+  });
 });
 
 describe('sự kiện cho thông báo đẩy của trình duyệt', () => {

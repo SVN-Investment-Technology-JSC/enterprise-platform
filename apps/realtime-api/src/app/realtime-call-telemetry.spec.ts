@@ -74,6 +74,17 @@ describe('đọc mốc đo đạc của máy khách', () => {
     expect(parseClientCallEvents({ platform: 'ios', network: 'Wi-Fi', events: [] }, NOW)?.network).toBe('wifi');
   });
 
+  it('mốc micro/tiếng của cuộc 1-1 (mic_opening, mic_published, mic_failed, remote_mic, audio_heard) được nhận kèm detail', () => {
+    const stages = ['mic_opening', 'mic_published', 'mic_failed', 'remote_mic', 'audio_heard'] as const;
+    const parsed = parseClientCallEvents(
+      { platform: 'ios', events: stages.map((stage, i) => ({ stage, at: `2026-12-22T01:00:2${i}.000Z`, ...(stage === 'mic_published' ? { detail: 'ms=420' } : {}) })) },
+      NOW,
+    );
+    expect(parsed?.unknownStages).toBeUndefined();
+    expect(parsed?.events.map((event) => event.stage)).toEqual([...stages]);
+    expect(parsed?.events[1]?.detail).toBe('ms=420');
+  });
+
   it('chuỗi của máy khách: bỏ xuống dòng/ký tự điều khiển (không chèn được dòng nhật ký giả), cắt độ dài', () => {
     expect(cleanClientText('lỗi\n{"event":"call.end"}\r x', 200)).toBe('lỗi {"event":"call.end"} x');
     expect(cleanClientText('a'.repeat(500), CALL_CLIENT_DETAIL_MAX)).toHaveLength(CALL_CLIENT_DETAIL_MAX);

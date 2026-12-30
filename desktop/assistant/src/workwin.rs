@@ -92,13 +92,19 @@ fn tool_page_titles(path: &str) -> Option<(&'static str, &'static str)> {
         return None;
     }
     let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
-    let starts = |page: &str| bare.starts_with(page.split('?').next().unwrap_or(page));
+    // Đúng đường dẫn hoặc đường con (`/desktop/lich/tuan`), không ăn nhầm trang khác có cùng tiền tố (`/desktop/lich-su-hoat-dong`).
+    let starts = |page: &str| {
+        let base = page.split('?').next().unwrap_or(page);
+        bare == base || bare.strip_prefix(base).is_some_and(|rest| rest.starts_with('/'))
+    };
     Some(if starts(crate::chat::CALENDAR_PAGE) {
         ("Lịch", "Lịch biểu")
     } else if starts(crate::chat::REQUESTS_PAGE) {
         ("Đơn từ", "Đơn từ của tôi")
     } else if starts(crate::chat::NOTICE_PREFS_PAGE) {
         ("Thông báo", "Tùy chọn nhận thông báo")
+    } else if starts(crate::chat::ACTIVITY_PAGE) {
+        ("Hoạt động", "Lịch sử hoạt động")
     } else {
         ("Công văn", "Công văn đi và đến")
     })
@@ -391,8 +397,9 @@ mod tests {
         assert_eq!(titles(crate::chat::REQUESTS_PAGE), ("Đơn từ", "Đơn từ của tôi"));
         assert_eq!(titles(crate::chat::LETTERS_PAGE), ("Công văn", "Công văn đi và đến"));
         assert_eq!(titles(crate::chat::NOTICE_PREFS_PAGE), ("Thông báo", "Tùy chọn nhận thông báo"));
+        assert_eq!(titles(crate::chat::ACTIVITY_PAGE), ("Hoạt động", "Lịch sử hoạt động"));
         // Khoá cửa sổ Lịch / Đơn từ là đường dẫn trang nhúng: nạp đúng đường đó (không đổi như Tài liệu/Họp), và hợp lệ để dựng địa chỉ đầy đủ.
-        for page in [crate::chat::CALENDAR_PAGE, crate::chat::REQUESTS_PAGE, crate::chat::NOTICE_PREFS_PAGE] {
+        for page in [crate::chat::CALENDAR_PAGE, crate::chat::REQUESTS_PAGE, crate::chat::NOTICE_PREFS_PAGE, crate::chat::ACTIVITY_PAGE] {
             assert_eq!(load_path(page), page);
             assert!(page_url("https://erp.svndts.com", page).is_some(), "{page}");
         }

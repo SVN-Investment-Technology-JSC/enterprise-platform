@@ -64,6 +64,7 @@ import { markOnBehalf } from '../infrastructure/hrm-request-proxy.js';
 import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { HrmProcedureBridgeService } from '../infrastructure/hrm-procedure-bridge.service.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 @UseInterceptors(HrmMissingSchemaInterceptor)
 @Controller('v1')
@@ -372,8 +373,7 @@ export class HrmAttendanceController {
     const params = [tenantId, employeeScopeParam({ employeeId: visibleEmployeeId, employeeIds: branchEmployeeIds }), from, to];
     const where = `a.tenant_id=$1 AND ($2::uuid[] IS NULL OR a.employee_id = ANY($2::uuid[])) AND a.work_date BETWEEN $3::date AND $4::date`;
     // Tenant chưa chạy migration 0112 thì chưa có bảng điều chỉnh: thay bằng tập rỗng để danh sách lượt chấm vẫn đọc được.
-    const adjustmentsReady =
-      (await pool.query(`SELECT to_regclass('hrm_schema.attendance_adjustments') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+    const adjustmentsReady = await schemaReady(pool, `SELECT to_regclass('hrm_schema.attendance_adjustments') IS NOT NULL AS ok`);
     const adjustments = adjustmentsReady
       ? 'hrm_schema.attendance_adjustments'
       : '(SELECT NULL::uuid AS id, NULL::uuid AS tenant_id, NULL::text AS reason, NULL::uuid AS adjusted_by, NULL::timestamptz AS adjusted_at WHERE false)';

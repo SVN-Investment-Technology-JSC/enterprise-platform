@@ -54,13 +54,14 @@ integration('ERP Connect: loại tin, thông tin hội thoại, tệp nhạy c�
     await rejects(h.customers.chat.send(A().id, viewer, conv, { body: '', sticker: 'noto-1f600', attachmentIds: [randomUUID()] }), 400);
     const place = await sv.chat.send(sv.tenantId, sv.viewer, conv, { body: '', location: { lat: 10.7769, lng: 106.7009, label: 'Văn phòng' } });
     expect(place.message.location).toMatchObject({ lat: 10.7769, lng: 106.7009, label: 'Văn phòng', live: false });
-    expect(place.message.body).toContain('openstreetmap.org');
+    expect(place.message.body).toContain('google.com/maps');
     await rejects(sv.chat.send(sv.tenantId, sv.viewer, conv, { body: '', location: { lat: 200, lng: 0 } }), 400);
-    await rejects(sv.chat.send(sv.tenantId, sv.viewer, conv, { body: '', location: { lat: 1, lng: 1, liveMinutes: 15 } }), 400);
+    // Trực tiếp chỉ 15 / 60 / 480 phút (chi tiết ở connect-location.integration.spec.ts).
+    await rejects(sv.chat.send(sv.tenantId, sv.viewer, conv, { body: '', location: { lat: 1, lng: 1, liveMinutes: 30 } }), 400);
     const page = await h.customers.chat.page(A().id, viewer, conv, {});
     expect(page.messages.map((m) => [m.sticker ?? null, m.location ? 'loc' : null])).toEqual([['noto-1f600', null], [null, 'loc']]);
     const preview = (await h.customers.list(principal)).items[0].lastMessage;
-    expect(preview?.excerpt).toContain('openstreetmap');
+    expect(preview?.excerpt).toContain('Vị trí');
     // Thu hồi: không còn sticker/location trong DTO.
     await h.customers.chat.recall(A().id, viewer, sticker.message.id);
     expect((await h.customers.chat.page(A().id, viewer, conv, {})).messages[0].sticker).toBeUndefined();

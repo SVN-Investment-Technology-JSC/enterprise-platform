@@ -7,6 +7,7 @@ import {
   type ChatPollView,
 } from '@enterprise-platform/contracts-chat';
 import { mergeGroupSettings, type ChatDb } from './chat.store.js';
+import { MESSAGE_FIELDS, messageCipher, type MessageCipher } from '../message-crypto.js';
 
 /**
  * Kho của quản lý nhóm kiểu Zalo (migration core 0056): thiết lập nhóm, liên kết mời, yêu cầu vào nhóm, ghi chú, bình chọn.
@@ -184,11 +185,11 @@ interface NoteRow {
 
 const NOTE_COLUMNS = 'id, title, body, pinned_at, created_by, created_at, updated_by, updated_at';
 
-function noteView(row: NoteRow): ChatNoteView {
+function noteView(cipher: MessageCipher, row: NoteRow): ChatNoteView {
   return {
     id: row.id,
-    title: row.title,
-    body: row.body,
+    title: cipher.open(MESSAGE_FIELDS.chatNoteTitle, row.title),
+    body: cipher.open(MESSAGE_FIELDS.chatNoteBody, row.body),
     pinned: row.pinned_at !== null,
     createdBy: row.created_by,
     createdAt: iso(row.created_at),
@@ -205,7 +206,8 @@ export async function listNotes(db: ChatDb, conversationId: string): Promise<Cha
         ORDER BY (pinned_at IS NULL), pinned_at DESC, updated_at DESC, id`,
       [conversationId],
     );
-    return result.rows.map(noteView);
+    const cipher = await messageCipher(db);
+    return result.rows.map((row) => noteView(cipher, row));
   } catch (error) {
     if (isMissingGroupSchema(error)) return [];
     throw error;
@@ -217,7 +219,7 @@ export async function findNote(db: ChatDb, conversationId: string, noteId: strin
     `SELECT ${NOTE_COLUMNS} FROM chat_schema.group_notes WHERE conversation_id = $1 AND id = $2${lock ? ' FOR UPDATE' : ''}`,
     [conversationId, noteId],
   );
-  return result.rows[0] ? noteView(result.rows[0]) : null;
+  return result.rows[0] ? noteView(await messageCipher(db), result.rows[0]) : null;
 }
 
 export async function countPinnedNotes(db: ChatDb, conversationId: string): Promise<number> {
@@ -233,12 +235,13 @@ export async function insertNote(
   conversationId: string,
   input: { readonly title: string; readonly body: string; readonly pinned: boolean; readonly userId: string },
 ): Promise<ChatNoteView> {
+  const cipher = await messageCipher(db);
   const result = await db.query<NoteRow>(
     `INSERT INTO chat_schema.group_notes (conversation_id, title, body, pinned_at, created_by, updated_by)
      VALUES ($1, $2, $3, CASE WHEN $4 THEN clock_timestamp() END, $5, $5) RETURNING ${NOTE_COLUMNS}`,
-    [conversationId, input.title, input.body, input.pinned, input.userId],
+    [conversationId, cipher.seal(MESSAGE_FIELDS.chatNoteTitle, input.title), cipher.seal(MESSAGE_FIELDS.chatNoteBody, input.body), input.pinned, input.userId],
   );
-  return noteView(result.rows[0]);
+  return noteView(cipher, result.rows[0]);
 }
 
 export async function updateNote(
@@ -246,6 +249,7 @@ export async function updateNote(
   noteId: string,
   input: { readonly title?: string; readonly body?: string; readonly pinned?: boolean; readonly userId: string },
 ): Promise<ChatNoteView> {
+  const cipher = await messageCipher(db);
   const result = await db.query<NoteRow>(
     `UPDATE chat_schema.group_notes
         SET title = COALESCE($2, title),
@@ -253,9 +257,15 @@ export async function updateNote(
             pinned_at = CASE WHEN $4::boolean IS NULL THEN pinned_at WHEN $4 THEN COALESCE(pinned_at, clock_timestamp()) ELSE NULL END,
             updated_by = $5, updated_at = now()
       WHERE id = $1 RETURNING ${NOTE_COLUMNS}`,
-    [noteId, input.title ?? null, input.body ?? null, input.pinned ?? null, input.userId],
+    [
+      noteId,
+      cipher.sealNullable(MESSAGE_FIELDS.chatNoteTitle, input.title),
+      cipher.sealNullable(MESSAGE_FIELDS.chatNoteBody, input.body),
+      input.pinned ?? null,
+      input.userId,
+    ],
   );
-  return noteView(result.rows[0]);
+  return noteView(cipher, result.rows[0]);
 }
 
 export async function deleteNote(db: ChatDb, noteId: string): Promise<void> {
@@ -307,12 +317,13 @@ export async function listPolls(db: ChatDb, conversationId: string, viewerId: st
       [ids],
     );
     const me = viewerId.toLowerCase();
+    const cipher = await messageCipher(db);
     return polls.rows.map((poll): ChatPollView => {
       const pollVotes = votes.rows.filter((vote) => vote.poll_id === poll.id);
       const ended = poll.closed_at !== null || (poll.ends_at !== null && poll.ends_at.getTime() <= now.getTime());
       return {
         id: poll.id,
-        question: poll.question,
+        question: cipher.open(MESSAGE_FIELDS.chatPollQuestion, poll.question),
         multiple: poll.multiple,
         allowAddOptions: poll.allow_add_options,
         anonymous: poll.anonymous,
@@ -327,7 +338,7 @@ export async function listPolls(db: ChatDb, conversationId: string, viewerId: st
             const optionVotes = pollVotes.filter((vote) => vote.option_id === option.id);
             return {
               id: option.id,
-              label: option.label,
+              label: cipher.open(MESSAGE_FIELDS.chatPollOption, option.label),
               voteCount: optionVotes.length,
               voterIds: poll.anonymous ? [] : optionVotes.map((vote) => vote.user_id),
               voted: optionVotes.some((vote) => vote.user_id.toLowerCase() === me),
@@ -373,16 +384,17 @@ export async function insertPoll(
     readonly userId: string;
   },
 ): Promise<string> {
+  const cipher = await messageCipher(db);
   const created = await db.query<{ id: string }>(
     `INSERT INTO chat_schema.polls (conversation_id, question, multiple, allow_add_options, anonymous, ends_at, created_by)
      VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7) RETURNING id`,
-    [conversationId, input.question, input.multiple, input.allowAddOptions, input.anonymous, input.endsAt, input.userId],
+    [conversationId, cipher.seal(MESSAGE_FIELDS.chatPollQuestion, input.question), input.multiple, input.allowAddOptions, input.anonymous, input.endsAt, input.userId],
   );
   const pollId = created.rows[0].id;
   await db.query(
     `INSERT INTO chat_schema.poll_options (poll_id, label, position, created_by)
      SELECT $1, label, ordinality, $3 FROM unnest($2::text[]) WITH ORDINALITY AS t(label, ordinality)`,
-    [pollId, input.options, input.userId],
+    [pollId, input.options.map((label) => cipher.seal(MESSAGE_FIELDS.chatPollOption, label)), input.userId],
   );
   return pollId;
 }
@@ -406,7 +418,7 @@ export async function addPollOption(db: ChatDb, pollId: string, label: string, u
   const result = await db.query<{ id: string }>(
     `INSERT INTO chat_schema.poll_options (poll_id, label, position, created_by)
      VALUES ($1, $2, COALESCE((SELECT max(position) + 1 FROM chat_schema.poll_options WHERE poll_id = $1), 1), $3) RETURNING id`,
-    [pollId, label, userId],
+    [pollId, (await messageCipher(db)).seal(MESSAGE_FIELDS.chatPollOption, label), userId],
   );
   return result.rows[0].id;
 }

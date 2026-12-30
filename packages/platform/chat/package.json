@@ -20,6 +20,11 @@
       "import": "./src/push-config.ts",
       "default": "./src/push-config.ts"
     },
+    "./location": {
+      "types": "./src/location.ts",
+      "import": "./src/location.ts",
+      "default": "./src/location.ts"
+    },
     "./reminders": {
       "types": "./src/reminders.ts",
       "import": "./src/reminders.ts",
@@ -29,6 +34,11 @@
       "types": "./src/app-release.ts",
       "import": "./src/app-release.ts",
       "default": "./src/app-release.ts"
+    },
+    "./message-crypto": {
+      "types": "./src/message-crypto.ts",
+      "import": "./src/message-crypto.ts",
+      "default": "./src/message-crypto.ts"
     },
     "./package.json": "./package.json"
   },

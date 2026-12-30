@@ -110,9 +110,22 @@ function metadata(input: Record<string, unknown>) {
   return [input.name.trim(), input.description ?? ''];
 }
 
+type FenceRow = {
+  revision: string;
+  id: string;
+  email: string;
+  fullName: string;
+  systemRole: string;
+};
+
 /** Bounded cache; every hit is fenced by a fresh DB revision and active-user check.
  * This works across API replicas without relying on best-effort pub/sub delivery.
- * Sessions and entitlements are always checked by the caller before decisions. */
+ * Sessions and entitlements are always checked by the caller before decisions.
+ *
+ * Lời gọi ĐỒNG THỜI cùng (tenant, người) dùng chung một lượt kiểm rào đang chạy, và cùng (tenant, người, revision) dùng chung
+ * một lượt tính quyền đang chạy: một lượt nạp màn hình bắn hàng chục request cùng lúc qua `decide`. Kết quả rào không được giữ
+ * sau khi lượt đó xong, request đến sau luôn hỏi revision mới, nên đổi quyền vẫn có hiệu lực ngay (chậm nhất bằng một lượt truy
+ * vấn đang chạy, cỡ mili giây). */
 export class TenantAuthorizationService {
   private readonly cache = new Map<
     string,
@@ -121,6 +134,12 @@ export class TenantAuthorizationService {
       value: TenantAuthorization;
     }
   >();
+  /** Lượt kiểm rào (revision + người dùng còn hoạt động) đang chạy, theo `tenant:user`. */
+  private readonly fences = new Map<string, Promise<FenceRow | undefined>>();
+  /** Lượt tính quyền đang chạy, theo `tenant:user:revision`. */
+  private readonly computing = new Map<string, Promise<TenantAuthorization>>();
+  /** Lượt đọc revision của tenant đang chạy, theo tenant. */
+  private readonly revisions = new Map<string, Promise<string>>();
   constructor(
     private readonly database: Database,
     private readonly now = Date.now,
@@ -134,6 +153,24 @@ export class TenantAuthorizationService {
   }
 
   /**
+   * Số hiệu quyền hiện tại của tenant (`authorization_state.revision`): tăng mỗi khi vai trò, quyền, người dùng hay phạm vi xem
+   * theo nhánh đổi (trigger `bump_authorization_revision`). Bộ nhớ đệm phụ thuộc quyền dùng nó làm khoá để hết hạn ngay khi đổi.
+   * Lời gọi đồng thời dùng chung một truy vấn; không giữ kết quả sau khi xong.
+   */
+  async currentRevision(tenantId: string): Promise<string> {
+    const running = this.revisions.get(tenantId);
+    if (running) return running;
+    const next = this.database(tenantId, async (pool) =>
+      String(
+        (await pool.query<{ revision: string }>('SELECT revision::text AS revision FROM core_schema.authorization_state WHERE id=true'))
+          .rows[0]?.revision ?? '0',
+      ),
+    ).finally(() => this.revisions.delete(tenantId));
+    this.revisions.set(tenantId, next);
+    return next;
+  }
+
+  /**
    * Như `resolve`, kèm hồ sơ người dùng đọc cùng truy vấn kiểm tra revision và trạng thái hoạt động,
    * để nơi ra quyết định truy cập không phải truy vấn bảng users thêm một lần nữa.
    */
@@ -142,20 +179,7 @@ export class TenantAuthorizationService {
     userId: string,
   ): Promise<{ access: TenantAuthorization; user: TenantAccessUser }> {
     return this.database(tenantId, async (pool) => {
-      const state = (
-        await pool.query<{
-          revision: string;
-          id: string;
-          email: string;
-          fullName: string;
-          systemRole: string;
-        }>(
-          `SELECT s.revision::text, u.id, u.email, u.full_name AS "fullName", u.system_role AS "systemRole"
-         FROM core_schema.authorization_state s
-         JOIN core_schema.users u ON u.id=$1 AND u.status='active' AND u.is_active=true WHERE s.id=true`,
-          [userId],
-        )
-      ).rows[0];
+      const state = await this.fence(tenantId, userId, pool);
       if (!state)
         throw new UnauthorizedException('Người dùng không còn hoạt động.');
       const user: TenantAccessUser = {
@@ -172,48 +196,79 @@ export class TenantAuthorizationService {
         cached.value.authorizationRevision === state.revision
       )
         return { access: structuredClone(cached.value), user };
-      const roleRows = (
-        await pool.query<{ key: string; name: string }>(
-          `SELECT r.key, r.name FROM core_schema.roles r JOIN core_schema.user_roles ur ON ur.role_id=r.id WHERE ur.user_id=$1`,
-          [userId],
-        )
-      ).rows;
-      const roles = roleRows.map((r) => r.key);
-      const roleNames = Object.fromEntries(roleRows.map((r) => [r.key, r.name]));
-      const admin = roles.includes(TENANT_ADMIN_ROLE);
-      const permissions = admin
-        ? ['tenant.manage', ...actionKeys]
-        : (
-            await pool.query<{ key: string }>(
-              `SELECT pa.action_key AS key FROM core_schema.user_roles ur
+      const computeKey = `${key}:${state.revision}`;
+      let running = this.computing.get(computeKey);
+      if (!running) {
+        running = this.compute(pool, userId, state.revision)
+          .then((value) => {
+            if (this.cache.size >= 2000 && !this.cache.has(key))
+              this.cache.delete(this.cache.keys().next().value as string);
+            this.cache.set(key, {
+              expires: this.now() + 30_000,
+              value,
+            });
+            return value;
+          })
+          .finally(() => this.computing.delete(computeKey));
+        this.computing.set(computeKey, running);
+      }
+      return { access: structuredClone(await running), user };
+    });
+  }
+
+  /** Rào của một người: một truy vấn dùng chung cho các lời gọi đồng thời, không giữ sau khi xong. */
+  private fence(tenantId: string, userId: string, pool: Pool): Promise<FenceRow | undefined> {
+    const key = `${tenantId}:${userId}`;
+    const running = this.fences.get(key);
+    if (running) return running;
+    const next = pool
+      .query<FenceRow>(
+        `SELECT s.revision::text, u.id, u.email, u.full_name AS "fullName", u.system_role AS "systemRole"
+         FROM core_schema.authorization_state s
+         JOIN core_schema.users u ON u.id=$1 AND u.status='active' AND u.is_active=true WHERE s.id=true`,
+        [userId],
+      )
+      .then((result) => result.rows[0])
+      .finally(() => this.fences.delete(key));
+    this.fences.set(key, next);
+    return next;
+  }
+
+  private async compute(pool: Pool, userId: string, revision: string): Promise<TenantAuthorization> {
+    const roleRows = (
+      await pool.query<{ key: string; name: string }>(
+        `SELECT r.key, r.name FROM core_schema.roles r JOIN core_schema.user_roles ur ON ur.role_id=r.id WHERE ur.user_id=$1`,
+        [userId],
+      )
+    ).rows;
+    const roles = roleRows.map((r) => r.key);
+    const roleNames = Object.fromEntries(roleRows.map((r) => [r.key, r.name]));
+    const admin = roles.includes(TENANT_ADMIN_ROLE);
+    const permissions = admin
+      ? ['tenant.manage', ...actionKeys]
+      : (
+          await pool.query<{ key: string }>(
+            `SELECT pa.action_key AS key FROM core_schema.user_roles ur
          JOIN core_schema.role_permissions rp ON rp.role_id=ur.role_id
          JOIN core_schema.permission_actions pa ON pa.permission_id=rp.permission_id WHERE ur.user_id=$1
          UNION
          SELECT g.action_key AS key FROM core_schema.user_permission_grants g WHERE g.user_id=$1`,
-              [userId],
-            )
-          ).rows
-            .map((r) => r.key)
-            .filter((k) => actionKeys.has(k));
-      const effective = expandTenantActions(permissions);
-      const value: TenantAuthorization = {
-        roles: ['tenant-user', ...roles.filter((r) => r !== 'tenant-user')],
-        roleNames,
-        permissions: effective,
-        // Quyền vào module suy từ action; quản trị tenant vào mọi module trong gói.
-        moduleKeys: admin
-          ? ['*', ...OPEN_MEMBER_MODULES]
-          : [...new Set([...tenantModulesForActions(effective), ...OPEN_MEMBER_MODULES])],
-        authorizationRevision: state.revision,
-      };
-      if (this.cache.size >= 2000)
-        this.cache.delete(this.cache.keys().next().value as string);
-      this.cache.set(key, {
-        expires: this.now() + 30_000,
-        value,
-      });
-      return { access: structuredClone(value), user };
-    });
+            [userId],
+          )
+        ).rows
+          .map((r) => r.key)
+          .filter((k) => actionKeys.has(k));
+    const effective = expandTenantActions(permissions);
+    return {
+      roles: ['tenant-user', ...roles.filter((r) => r !== 'tenant-user')],
+      roleNames,
+      permissions: effective,
+      // Quyền vào module suy từ action; quản trị tenant vào mọi module trong gói.
+      moduleKeys: admin
+        ? ['*', ...OPEN_MEMBER_MODULES]
+        : [...new Set([...tenantModulesForActions(effective), ...OPEN_MEMBER_MODULES])],
+      authorizationRevision: revision,
+    };
   }
 
   /**

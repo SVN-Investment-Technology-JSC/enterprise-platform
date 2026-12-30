@@ -111,10 +111,3 @@
 .historySub { color: #6b7280; font-size: 12px; overflow-wrap: anywhere; }
 .historyTime { color: #6b7280; font-size: 12px; white-space: nowrap; text-align: right; }
 .historyMore { justify-self: start; padding: 0; border: 0; background: none; color: var(--m-link); font: inherit; font-weight: 600; cursor: pointer; }
-@media (prefers-color-scheme: dark) {
-  .historyIcon { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
-  .historyIconMissed { background: rgba(239, 68, 68, 0.2); color: #f87171; }
-  .historyMissed { color: #f87171; }
-  .historySub, .historyTime { color: #94a3b8; }
-  .historyMore { color: #60a5fa; }
-}

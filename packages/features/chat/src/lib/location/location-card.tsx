@@ -3,12 +3,11 @@
 import type { ChatLocationMeta, ChatMessageView } from '@enterprise-platform/contracts-chat';
 import { ExternalLink, Navigation, Route, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { chatApi } from '../chat-api';
 import { LocationMap } from './location-map';
-import { messageMapUrl } from './map-provider';
+import { useLocationBackend } from './location-backend';
 import { LocationTrailDialog } from './location-trail-dialog';
 import { coordinatesText, directionsLink, formatDistance, googleMapsLink, locationStatus } from './location-model';
-import { liveLocation, useIsSharing } from './live-location';
+import { useIsSharing } from './live-location';
 import styles from './location.module.scss';
 
 /** Giờ hiện tại, cập nhật mỗi 30 giây để dòng "còn N phút" chạy mà không cần tải lại tin. */
@@ -32,7 +31,8 @@ export const CARD_HEIGHT = 150;
 export function LocationCard({ message, mine }: { readonly message: ChatMessageView; readonly mine: boolean }) {
   const location = message.location as ChatLocationMeta;
   const now = useNow(location.live);
-  const sharingHere = useIsSharing(message.id);
+  const backend = useLocationBackend();
+  const sharingHere = useIsSharing(message.id, backend.manager);
   const [trailOpen, setTrailOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const isLive = location.live;
@@ -45,7 +45,7 @@ export function LocationCard({ message, mine }: { readonly message: ChatMessageV
         width={CARD_WIDTH}
         height={CARD_HEIGHT}
         label={location.label ?? 'Vị trí đã chia sẻ'}
-        googleSrc={messageMapUrl(message.conversationId, message.id, CARD_WIDTH, CARD_HEIGHT, location.updatedAt)}
+        {...(backend.mapUrl ? { googleSrc: backend.mapUrl(message.conversationId, message.id, CARD_WIDTH, CARD_HEIGHT, location.updatedAt) } : {})}
       />
       <div className={styles.cardBody}>
         <strong className={styles.cardTitle}>{location.label ?? (location.liveUntil ? 'Vị trí trực tiếp' : 'Vị trí đã chia sẻ')}</strong>
@@ -79,8 +79,8 @@ export function LocationCard({ message, mine }: { readonly message: ChatMessageV
               setStopping(true);
               try {
                 // Thiết bị này đang gửi thì dừng cả việc theo dõi vị trí; mở ở thiết bị khác thì chỉ báo máy chủ dừng.
-                if (sharingHere) await liveLocation().stop(message.id);
-                else await chatApi.stopLocation(message.conversationId, message.id);
+                if (sharingHere) await backend.manager.stop(message.id);
+                else await backend.stop(message.conversationId, message.id);
               } catch {
                 // Lỗi mạng: bấm lại được; hết hạn thì máy chủ tự dừng.
               } finally {
