@@ -95,8 +95,7 @@ import {
   organizationIdOf,
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
-import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
-import { useQuoteApprovalWaiting, waitingNames } from '../approval-flows/approval-waiting';
+import { useQuoteApprovalWaiting } from '../approval-flows/approval-waiting';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -764,7 +763,6 @@ export function QuoteEditor({
         actions={headerActions}
       />
       <QuoteProgress detail={detail} waiting={waiting} />
-      <QuoteApprovalFlowProgress detail={detail} assignee={waitingNames(waiting, people)?.short} />
       <QuoteApprovalPanels
         detail={detail}
         waiting={waiting}

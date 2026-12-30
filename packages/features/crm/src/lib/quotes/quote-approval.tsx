@@ -7,6 +7,7 @@
 import { QUOTE_STATUS_LABELS, type ApprovalWaiting, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
+import { useQuoteApprovalProgress } from '../approval-flows/approval-flow-progress';
 import { ApprovalWaitingText, waitingNames } from '../approval-flows/approval-waiting';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { businessPlanAction } from '../crm-api';
@@ -17,22 +18,34 @@ import styles from '../sales.module.scss';
 import { crmReturnPath, procedureHrefOf } from '../tasks/tasks.model';
 import { ApprovalPanel, Callout, EmptyState, FlowList, Steps } from '../ui';
 import { isPlanConflict, isPlanInProcedure, planActions, planConflictMessage, planReasons } from './business-plan.model';
-import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
+import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps, withFlowSteps } from './quote-approval.model';
 import { ProcedureQuoteApproval } from './procedure-quote-approval';
 import local from './quote-workspace.module.scss';
 
-/** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
+/**
+ * Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. Duyệt theo quy trình thì "Duyệt" được thay
+ * bằng từng bước duyệt của quy trình, kèm tên quy trình phía trên.
+ */
 export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
   const { people, capabilities } = useCrm();
-  const steps = quoteProgressSteps(
+  const progress = useQuoteApprovalProgress(detail);
+  const nameOf = (userId: string | null | undefined) => personName(people, userId);
+  const waitingFor = waitingNames(waiting, people)?.short;
+  const overview = quoteProgressSteps(
     detail.version,
-    (userId) => personName(people, userId),
+    nameOf,
     detail.approvalCheck,
-    waitingNames(waiting, people)?.short,
+    waitingFor,
     detail.approvalFlow ? 'flow' : capabilities.isTenantAdmin ? 'admin' : undefined,
   );
+  const steps = withFlowSteps(overview, progress, detail.version, nameOf, waitingFor);
   return (
     <div className={local.progress}>
+      {progress && steps !== overview ? (
+        <p className={local.progressCaption}>
+          Duyệt theo quy trình “{progress.flowName}”{progress.branchLabel ? ` · Điều kiện: ${progress.branchLabel}` : ''}
+        </p>
+      ) : null}
       <Steps steps={steps} aria-label={`Tiến độ phiên bản ${detail.version.versionNo}`} />
     </div>
   );
