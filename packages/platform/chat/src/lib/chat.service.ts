@@ -286,6 +286,13 @@ function storageName(name: string, encrypting: boolean): string {
   return ext ? `file.${ext.toLowerCase()}` : 'file';
 }
 
+/** Dung lượng tối đa một tệp: `CHAT_MAX_FILE_MB` (env, MB) nếu hợp lệ, không vượt trần `CHAT_MAX_ATTACHMENT_BYTES` của giao diện. */
+export function chatMaxAttachmentBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const mb = Number(env['CHAT_MAX_FILE_MB']);
+  if (!Number.isFinite(mb) || mb <= 0) return CHAT_MAX_ATTACHMENT_BYTES;
+  return Math.min(Math.floor(mb * 1024 * 1024), CHAT_MAX_ATTACHMENT_BYTES);
+}
+
 /**
  * Chat nội bộ của core: mọi người dùng doanh nghiệp đều dùng được, không cần bật phân hệ nào. Mọi thay đổi ghi
  * tín hiệu vào outbox cùng giao dịch (`core.chat.changed`, chỉ mang id); realtime-api chuyển tới trình duyệt.
@@ -1224,8 +1231,9 @@ export class ChatService {
     if (!isChatAllowedType(contentType)) throw new BadRequestException('Loại tệp này không gửi được qua chat.');
     const sizeBytes = Number(input?.sizeBytes);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new BadRequestException('Dung lượng tệp không hợp lệ.');
-    if (sizeBytes > CHAT_MAX_ATTACHMENT_BYTES) {
-      throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB.`);
+    const maxBytes = chatMaxAttachmentBytes();
+    if (sizeBytes > maxBytes) {
+      throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(maxBytes / 1024 / 1024)} MB.`);
     }
     const attachmentId = this.newId();
     const encrypting = (await messageCipher(await this.databases.pool(principal.tenantId))).encrypting;
