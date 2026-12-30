@@ -30,7 +30,8 @@ admin không xem được nhật ký bên trong doanh nghiệp.
    - phân loại: tạo, cập nhật, xoá, quản trị (phân quyền, vai trò, khoá tài khoản), nhập dữ liệu.
 3. **GET lấy dữ liệu ra:**
    - xuất (Excel/CSV/PDF/in);
-   - tải tệp (download, link tải có chữ ký);
+   - tải tệp (`/download`, `/raw`…);
+   - xem tệp (lấy link hiện ảnh/xem tệp `/attachments/:id/url`, `/preview`…): ghi loại Xem, không tính vào cảnh báo xuất nhiều;
    - xem dữ liệu nhạy cảm (lương, phiếu lương, CCCD/hộ chiếu, tài khoản ngân hàng);
    - quản trị xem nhật ký của người khác.
 
@@ -108,7 +109,7 @@ Worker chạy 5 phút một lần (`AUDIT_ALERT_INTERVAL_MS`):
 |---|---|---|---|
 | Đăng nhập sai nhiều lần | ≥ ngưỡng lần sai hoặc bị chặn trong cửa sổ | Chính người đó + quản trị | `/account/activity` |
 | Đăng nhập từ thiết bị mới | Đăng nhập thành công từ IP và thiết bị đều chưa dùng trong 90 ngày. Không báo lần đầu của tài khoản mới | Chính người đó | `/account/activity` |
-| Xuất dữ liệu nhiều | ≥ ngưỡng lần xuất hoặc tải trong 1 giờ | Quản trị | `/audit?actorId=…` |
+| Xuất dữ liệu nhiều | ≥ ngưỡng lần xuất hoặc tải tệp trong 1 giờ (xem ảnh/tệp không tính) | Quản trị | `/audit?actorId=…` |
 | Nhật ký bị sửa ngoài hệ thống | Kiểm chuỗi hằng ngày phát hiện sai lệch | Quản trị | `/audit` |
 
 Mỗi cảnh báo chỉ báo một lần cho cùng người trong cùng cửa sổ.

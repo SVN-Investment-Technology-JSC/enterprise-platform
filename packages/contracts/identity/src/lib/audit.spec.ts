@@ -46,7 +46,8 @@ describe('nhật ký hoạt động: chọn request cần ghi', () => {
   it('GET thường không ghi; GET xuất / tải / xem dữ liệu nhạy cảm thì ghi', () => {
     expect(classifyAuditRequest('GET', '/api/workspace/v1/projects').record).toBe(false);
     expect(classifyAuditRequest('GET', '/api/hrm/v1/timesheets/export?month=2026-12')).toEqual({ record: true, category: 'export' });
-    expect(classifyAuditRequest('GET', '/api/platform/v1/chat/attachments/x/url')).toEqual({ record: true, category: 'download' });
+    expect(classifyAuditRequest('GET', '/api/platform/v1/chat/attachments/x/url')).toEqual({ record: true, category: 'view' });
+    expect(auditHttpLabel('view', '/api/platform/v1/chat/attachments/:id/url')).toBe('Xem tệp đính kèm');
     expect(classifyAuditRequest('GET', '/api/hrm/v1/payslips/x')).toEqual({ record: true, category: 'view' });
     expect(classifyAuditRequest('GET', '/api/hrm/v1/employees/x/identity-cards')).toEqual({ record: true, category: 'view' });
     expect(classifyAuditRequest('GET', '/api/shared/v1/files/x/download')).toEqual({ record: true, category: 'download' });

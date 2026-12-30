@@ -271,7 +271,8 @@ const SENSITIVE_GET: ReadonlyArray<{ readonly pattern: RegExp; readonly category
   { pattern: /\/(export|exports|xuat|excel|xlsx|csv|print|in-an|report-file)(\/|$|\.|\?)/i, category: 'export' },
   { pattern: /\.(xlsx|csv|pdf|docx|zip)(\?|$)/i, category: 'export' },
   { pattern: /\/(download|downloads|tai-ve|raw|original)(\/|$|\?)/i, category: 'download' },
-  { pattern: /\/(attachments?|files?|documents?)\/[^/]+\/(url|signed-url|content|preview)(\/|$|\?)/i, category: 'download' },
+  // Lấy link để hiện ảnh/xem tệp (chat gọi mỗi lần hiện ảnh): ghi là Xem, không tính vào cảnh báo tải hàng loạt.
+  { pattern: /\/(attachments?|files?|documents?)\/[^/]+\/(url|signed-url|content|preview)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/(salar(y|ies)|payroll|payslips?|luong|phieu-luong|compensation)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/(identity-cards?|cccd|cmnd|passports?|bank-accounts?|tax-codes?)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/audit\/(events|archives)(\/|$|\?)/i, category: 'view' },
