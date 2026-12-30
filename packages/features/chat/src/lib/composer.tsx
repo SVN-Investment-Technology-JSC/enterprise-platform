@@ -138,6 +138,11 @@ export interface ComposerProps {
   readonly maxFiles?: number;
   /** Có lý do thì chưa đính kèm được (nút tắt, dán/kéo thả báo lý do này). */
   readonly attachDisabledReason?: string | null;
+  /**
+   * Có lý do thì không TẢI TỆP MỚI lên được (nút ảnh/tệp/chụp màn hình tắt, dán/kéo thả tệp báo lý do này) nhưng vẫn đính kèm được tài liệu
+   * đã có theo tham chiếu (`addDocument`), ví dụ dự án đã lưu trữ chặn ghi tài liệu nhưng vẫn cho nhắn tin.
+   */
+  readonly uploadDisabledReason?: string | null;
   /** Loại tệp nút "Gửi ảnh" cho chọn (mặc định PNG, JPEG, WebP, GIF). */
   readonly imageAccept?: string;
   /** Tên hội thoại cho gợi ý ô nhập "Nhập tin nhắn tới {tên hội thoại}" (chuẩn thao tác chat, mục 5); đang sửa thì "Sửa tin nhắn…". */
@@ -256,6 +261,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const validate = props.validateFile ?? problemOf;
   const maxFiles = props.maxFiles ?? CHAT_MAX_ATTACHMENTS_PER_MESSAGE;
   const attachBlocked = Boolean(editing) || Boolean(attachDisabledReason);
+  /** Lý do không tải tệp mới lên được (chặn đính kèm nói chung, hoặc chỉ chặn tải lên). */
+  const uploadReason = attachDisabledReason || props.uploadDisabledReason || null;
+  const uploadBlocked = Boolean(editing) || Boolean(uploadReason);
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
   const [mention, setMention] = useState<MentionQuery | null>(null);
@@ -560,8 +568,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const upload = useCallback(
     (incoming: readonly File[], original = false) => {
       if (editing) return;
-      if (attachDisabledReason) {
-        setError(attachDisabledReason);
+      if (uploadReason) {
+        setError(uploadReason);
         return;
       }
       const problems: string[] = [];
@@ -604,7 +612,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `uploadFile`/`validateFile` do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-    [conversationId, editing, files.length, attachDisabledReason, maxFiles],
+    [conversationId, editing, files.length, uploadReason, maxFiles],
   );
 
   /**
@@ -1092,8 +1100,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
-          title={attachDisabledReason ?? (props.imageAccept ? 'Gửi ảnh' : 'Gửi ảnh, video')}
-          disabled={attachBlocked}
+          title={uploadReason ?? (props.imageAccept ? 'Gửi ảnh' : 'Gửi ảnh, video')}
+          disabled={uploadBlocked}
           onClick={() => imageInput.current?.click()}
         >
           <ImagePlus aria-hidden="true" />
@@ -1102,8 +1110,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Đính kèm tệp"
-          title={attachDisabledReason ?? 'Đính kèm tệp'}
-          disabled={attachBlocked}
+          title={uploadReason ?? 'Đính kèm tệp'}
+          disabled={uploadBlocked}
           onClick={() => fileInput.current?.click()}
         >
           <Paperclip aria-hidden="true" />
@@ -1111,7 +1119,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         {props.onSendLocation ? (
           <LocationButton className={styles.iconButton} disabled={Boolean(editing)} allowLive={props.allowLiveLocation ?? false} onSend={props.onSendLocation} />
         ) : null}
-        <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
+        <ScreenshotButton className={styles.iconButton} disabled={uploadBlocked} title={uploadReason ?? undefined} onPick={(file) => upload([file])} />
         {props.extraTools ?? null}
         </div>
         <input

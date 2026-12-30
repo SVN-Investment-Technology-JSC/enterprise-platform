@@ -100,6 +100,16 @@ jest.mock('./tab-chats', () => ({
   },
 }));
 jest.mock('./checklist-panel', () => ({ ChecklistPanel: () => <p>Checklist của công việc</p> }));
+// Khung trao đổi dựng bằng luồng trao đổi dùng chung của chat (kiểm riêng ở gói chat): ở đây chỉ cần biết mở đúng kênh nào.
+const mockPaneProps: Record<string, unknown>[] = [];
+jest.mock('@enterprise-platform/feature-chat/work-thread', () => ({
+  openChat: jest.fn(),
+  ChatIconButton: () => null,
+  WorkThreadPane: (props: Record<string, unknown>) => {
+    mockPaneProps.push(props);
+    return <p>{`Luồng trao đổi ${String(props.entityType)} ${String(props.workItemId)}`}</p>;
+  },
+}));
 
 jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('@enterprise-platform/shared-ui'),
@@ -522,14 +532,13 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
   it('tab Trao đổi: kênh chung của dự án (đọc + gửi) và phần trao đổi các công việc; chỉ dựng khi mở tab', async () => {
     mocked.listDocuments.mockClear();
     mocked.listFolders.mockClear();
-    mocked.loadChatThread.mockClear();
-    mocked.sendChatMessage.mockClear();
+    mockPaneProps.length = 0;
     await renderList();
     fireEvent.click(plainCellOf('Dự án Alpha'));
     const aside = await screen.findByRole('complementary', { name: /Dự án Alpha/ });
     const chatTab = await within(aside).findByRole('tab', { name: /^Trao đổi/ });
     await waitFor(() => expect(chatTab.textContent).toBe('Trao đổi3'));
-    expect(mocked.loadChatThread).not.toHaveBeenCalled();
+    expect(mockPaneProps).toHaveLength(0);
     expect(mocked.listDocuments).not.toHaveBeenCalled();
 
     fireEvent.click(chatTab);
@@ -538,22 +547,14 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     expect(projectSwitch.getAttribute('aria-pressed')).toBe('true');
     expect(projectSwitch.textContent).toBe('Chung của dự án 1');
     expect(within(aside).getByRole('button', { name: /Các công việc/ }).textContent).toBe('Các công việc 2');
-    await waitFor(() => expect(mocked.loadChatThread).toHaveBeenCalledWith('project', 'p-1', undefined, undefined));
+    expect(await within(aside).findByText('Luồng trao đổi project p-1')).toBeTruthy();
     await waitFor(() => expect(mocked.listDocuments).toHaveBeenCalledWith({ projectId: 'p-1' }));
     expect(mocked.listFolders).toHaveBeenCalledWith('p-1');
     // Nút trao đổi nổi của khung ứng dụng ẩn đi để không che ô soạn tin.
     expect(document.body.getAttribute('data-side-drawer')).toBe('open');
 
-    const box = await within(aside).findByPlaceholderText(/Nhập nội dung/);
-    fireEvent.change(box, { target: { value: 'Chào cả dự án' } });
-    await act(async () => {
-      fireEvent.keyDown(box, { key: 'Enter' });
-    });
-    await waitFor(() =>
-      expect(mocked.sendChatMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ entityType: 'project', entityId: 'p-1', body: 'Chào cả dự án' }),
-      ),
-    );
+    // Được nhắn (không có câu chỉ xem), tệp xếp vào dự án này, chỉ nhắc thành viên dự án.
+    expect(mockPaneProps.at(-1)).toMatchObject({ entityType: 'project', workItemId: 'p-1', projectId: 'p-1', readOnlyNote: undefined });
 
     // Phần trao đổi của các công việc: dùng lại TabChats; bấm một công việc mở hộp ở tab Trao đổi của việc đó.
     expect(tabChatsProps).toHaveLength(0);
@@ -574,18 +575,8 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     fireEvent.click(within(aside).getByRole('button', { name: /CV-1 Khảo sát hiện trường/ }));
     const dialog = await screen.findByRole('dialog', { name: 'CV-1 · Khảo sát hiện trường' });
     await within(dialog).findByText('Tab Trao đổi · chưa đọc 2');
-    await waitFor(() => expect(mocked.loadChatThread).toHaveBeenCalledWith('work_item', 'w-1', undefined, undefined));
-
-    const box = await within(dialog).findByPlaceholderText(/Nhập nội dung/);
-    fireEvent.change(box, { target: { value: 'Đã khảo sát xong' } });
-    await act(async () => {
-      fireEvent.keyDown(box, { key: 'Enter' });
-    });
-    await waitFor(() =>
-      expect(mocked.sendChatMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ entityType: 'work_item', entityId: 'w-1', body: 'Đã khảo sát xong' }),
-      ),
-    );
+    expect(await within(dialog).findByText('Luồng trao đổi work_item w-1')).toBeTruthy();
+    expect(mockPaneProps.at(-1)).toMatchObject({ entityType: 'work_item', workItemId: 'w-1', projectId: 'p-1' });
   });
 
   it('chân khung có lối "Xem chi tiết dự án" vào trang dự án đầy đủ', async () => {

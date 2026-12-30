@@ -54,6 +54,11 @@
       "import": "./src/lib/user-avatar.tsx",
       "default": "./src/lib/user-avatar.tsx"
     },
+    "./work-thread": {
+      "types": "./src/lib/work-thread-entry.ts",
+      "import": "./src/lib/work-thread-entry.ts",
+      "default": "./src/lib/work-thread-entry.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {
