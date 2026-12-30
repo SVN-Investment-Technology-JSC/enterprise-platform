@@ -23,6 +23,8 @@ export interface ApprovalPanelProps {
   readonly facts?: readonly { readonly label: string; readonly value: ReactNode }[];
   /** Duyệt qua Quy trình: không duyệt tại đây, có nút mở hồ sơ Quy trình. */
   readonly procedureHref?: string;
+  /** Câu giải thích vì sao chưa làm được hết tại đây. */
+  readonly note?: ReactNode;
   /** Nhãn hai nút; mặc định "Duyệt" / "Từ chối". */
   readonly approveLabel?: string;
   readonly rejectLabel?: string;
@@ -56,6 +58,7 @@ export function ApprovalPanel({
   reasons = [],
   facts = [],
   procedureHref,
+  note,
   approveLabel = 'Duyệt',
   rejectLabel = 'Từ chối',
   commentRequiredOnApprove = false,
@@ -124,6 +127,7 @@ export function ApprovalPanel({
           ))}
         </ul>
       ) : null}
+      {note && state === 'pending' ? <p className={styles.meta}>{note}</p> : null}
       {decidable ? (
         <div className={styles.decide}>
           <textarea

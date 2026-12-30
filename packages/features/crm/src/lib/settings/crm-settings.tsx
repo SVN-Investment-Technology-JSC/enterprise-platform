@@ -68,7 +68,7 @@ export function CrmSettingsPage({
 function SettingsShell({ tab, onTab, onOpenFlow }: { tab?: string; onTab?: (tab: CrmSettingsTab) => void; onOpenFlow?: (id?: string) => void }) {
   const { capabilities } = useCrm();
   const [tabId, rawItemId] = (tab ?? '').split('/');
-  // Đường dẫn cũ `#settings/approval` mở thẻ Ngưỡng của Quy trình duyệt.
+  // Đường dẫn cũ `#settings/approval` mở trang Ngưỡng duyệt của Quy trình duyệt.
   const itemId = tabId === 'approval' ? 'thresholds' : rawItemId;
   // Quản trị bán hàng thấy mọi mục trừ Quy trình duyệt (quyền riêng); người chỉ có quyền xem Quy trình duyệt chỉ thấy mục đó.
   const groups = SETTINGS_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((item) => settingsTabAllowed(item.id, capabilities)) })).filter((group) => group.tabs.length);

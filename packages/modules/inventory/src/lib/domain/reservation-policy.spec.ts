@@ -86,6 +86,19 @@ describe('normalizeReservationRequest', () => {
   });
 });
 
+describe('normalizeReservationRequest: trần số dòng', () => {
+  const request = (count: number) => ({
+    sourceType: 'crm_order',
+    warehouseCode: 'KHO-A',
+    items: Array.from({ length: count }, (_, index) => ({ materialCode: `VT-${index}`, quantityReserved: 1 })),
+  });
+
+  it('nhận 1000 dòng, từ chối 1001', () => {
+    expect(normalizeReservationRequest(request(1000)).lines).toHaveLength(1000);
+    expect(() => normalizeReservationRequest(request(1001))).toThrow('tối đa 1000 dòng');
+  });
+});
+
 describe('reservationRequestHash', () => {
   const hash = (request: CreateStockReservationRequest) =>
     reservationRequestHash(normalizeReservationRequest(request));

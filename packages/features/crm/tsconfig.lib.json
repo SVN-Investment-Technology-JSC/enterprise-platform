@@ -38,6 +38,9 @@
     },
     {
       "path": "../../contracts/crm/tsconfig.lib.json"
+    },
+    {
+      "path": "../../contracts/procedure-engine/tsconfig.lib.json"
     }
   ]
 }

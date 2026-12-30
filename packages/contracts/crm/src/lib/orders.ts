@@ -150,7 +150,7 @@ export const RESERVATION_SOURCES = ['ORDER', 'CONTRACT'] as const;
 export type ReservationSource = (typeof RESERVATION_SOURCES)[number];
 
 /** Số dòng tối đa của một đơn. */
-export const SALES_ORDER_LINES_MAX = 200;
+export const SALES_ORDER_LINES_MAX = 1000;
 /** Số đợt giao tối đa của một đơn. */
 export const DELIVERY_PLANS_MAX = 50;
 /** Hạn giữ hàng mặc định tính từ lúc xác nhận (Q12), khi chưa cấu hình `reservation.holdDays`. */

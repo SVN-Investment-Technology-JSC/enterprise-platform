@@ -322,7 +322,7 @@ function planColumns(
       sortValue: (row) => BUSINESS_PLAN_COST_KIND_LABELS[row.kind],
       render: (_: unknown, row) =>
         editing ? (
-          <SearchableSelect options={KIND_OPTIONS} value={row.kind} clearable={false} onChange={(value) => patch(row.key, { kind: value as PlanLineDraft['kind'] })} />
+          <SearchableSelect options={KIND_OPTIONS} height={38} value={row.kind} clearable={false} onChange={(value) => patch(row.key, { kind: value as PlanLineDraft['kind'] })} />
         ) : (
           BUSINESS_PLAN_COST_KIND_LABELS[row.kind]
         ),

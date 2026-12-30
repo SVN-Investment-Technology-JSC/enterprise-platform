@@ -356,7 +356,7 @@ integration('Bán hàng GĐ B: kế hoạch giai đoạn, bỏ qua, phạm vi v�
   });
 
   it('TC-SKP-01/03/06/08/09: bỏ qua lúc đang chạy cần lý do và quyền; chặn giai đoạn không cho bỏ qua, hiện tại, Thắng, Thua', async () => {
-    const g = await create(nv1, 'Dự án G');
+    const g = await create(nv1, 'Dự án G bỏ qua');
     const stage = (code: string) => stageIdOf(g.pipeline.id, code);
     const outsider = actorOf(NV3, { canReadAll: true });
     await expect(opportunities.skipStage(outsider, g.id, await stage('CONTACTED'), { reason: 'x' })).rejects.toMatchObject({ statusCode: 403 });

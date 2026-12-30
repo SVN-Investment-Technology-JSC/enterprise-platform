@@ -1,4 +1,4 @@
-import type { CrmTask, CrmTaskApprovalTarget, CrmTaskKind, CrmTaskList } from '@enterprise-platform/contracts-crm';
+import type { CrmTask, CrmTaskApprovalTarget, CrmTaskKind, CrmTaskList, QuoteApprovalReason } from '@enterprise-platform/contracts-crm';
 import { isUuid } from '../domain/fields.js';
 import { canDecideOrderCreditDirect } from './credit-limit.service.js';
 import { canViewQuoteCost } from './crm-access.js';
@@ -11,8 +11,9 @@ import type {
   PendingApprovalRecord,
   ReceiptTaskRecord,
 } from './crm-task-store.port.js';
-import type { CrmDataScopeService } from './data-scope.js';
+import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import type { ProcedureActionableReader } from './quote-store.port.js';
+import { maskCostReasons } from './quote.service.js';
 import { canApproveAdjustment } from './receivable-adjustment.service.js';
 import type { PeopleDirectory } from './sales-store.port.js';
 import { canDecideTenderPlanDirect, tenderPlanViaProcedure } from './tender.service.js';
@@ -30,6 +31,11 @@ export interface AwaitingApprovalReader {
   awaitingQuoteIds(actor: CrmActor): Promise<string[]>;
   /** Đích duyệt nếu báo giá (phiên bản hiện tại hoặc PAKD trình riêng của nó) đang chờ người xem duyệt. */
   awaitingTarget(actor: CrmActor, quoteId: string): Promise<CrmTaskApprovalTarget | null>;
+  /**
+   * Người xem đang đến lượt duyệt báo giá này theo hồ sơ Quy trình đang chạy (kể cả khi báo giá ngoài phạm vi dữ liệu của
+   * họ): căn cứ duy nhất để mở ĐỌC đúng báo giá đó. Không hỏi được Quy trình thì `false`.
+   */
+  isCurrentApprover(actor: CrmActor, quoteId: string): Promise<boolean>;
 }
 
 interface AwaitingItem {
@@ -88,7 +94,27 @@ const OTHER_KINDS: Readonly<Record<OtherApprovalSubject, { readonly approval: Cr
   ORDER: { approval: 'ORDER_APPROVAL', pending: 'ORDER_PENDING', waitingOn: 'Người duyệt theo quy trình' },
 };
 
+/**
+ * Việc chờ duyệt mà người đến lượt được thấy dù ngoài phạm vi: phiên bản báo giá có hồ sơ Quy trình còn hiệu lực, không
+ * phải do chính mình trình. PAKD, duyệt trực tiếp vẫn theo phạm vi.
+ */
+function grantable(actor: CrmActor, record: PendingApprovalRecord): boolean {
+  return (
+    record.subject === 'QUOTE' &&
+    record.submittedBy !== actor.userId &&
+    viaProcedure(record) &&
+    !!record.link?.instanceId &&
+    record.link.status !== 'APPLIED'
+  );
+}
+
 const otherKey = (record: OtherPendingRecord) => `${record.subject}:${record.subjectId}`;
+
+/** Che chữ các lý do về giá vốn, biên khi người xem không có quyền; không biết mã thì coi như lý do giá vốn. */
+function maskRecord(record: PendingApprovalRecord, costVisible: boolean): PendingApprovalRecord {
+  const reasons = record.reasons.map((message, index) => ({ code: record.reasonCodes?.[index] || 'COST_UNKNOWN', message }) as QuoteApprovalReason);
+  return { ...record, reasons: maskCostReasons(reasons, costVisible).map((reason) => reason.message) };
+}
 
 const byNewest = (left: CrmTask, right: CrmTask) => (right.at ?? '').localeCompare(left.at ?? '');
 
@@ -101,7 +127,8 @@ export const DIRECT_WAITING_ON = 'Người có quyền duyệt báo giá';
 /**
  * Việc cần xử lý trong CRM (plan mục 17.4, D3-32).
  *
- * - **Chờ tôi duyệt**: báo giá Chờ duyệt và PAKD trình riêng đang chờ, trong phạm vi dữ liệu; không bao giờ có việc do
+ * - **Chờ tôi duyệt**: báo giá Chờ duyệt và PAKD trình riêng đang chờ, trong phạm vi dữ liệu, cộng báo giá ngoài phạm
+ *   vi mà hồ sơ Quy trình đang đến lượt người xem (`grantable`); không bao giờ có việc do
  *   chính người xem trình. Qua Quy trình: hồ sơ đang chạy mà Quy trình nói người xem thao tác được (hỏi theo lô 100
  *   mã); Quy trình lỗi thì ghi log và chỉ trả việc duyệt trực tiếp. Trực tiếp: người xem có `crm.quote.approve` (hoặc
  *   quản trị tenant). Cùng nhóm: đơn Chờ duyệt vượt hạn mức, điều chỉnh công nợ chờ duyệt, phương án chào thầu chờ
@@ -123,22 +150,25 @@ export class CrmTaskService implements AwaitingApprovalReader {
 
   async myTasks(actor: CrmActor): Promise<CrmTaskList> {
     const scope = await this.scopes.resolve(actor);
-    const [records, others, owned, receipts, names] = await Promise.all([
+    const [found, others, owned, receipts, names] = await Promise.all([
       this.store.pendingApprovals(actor.tenantId, scope, { limit: PENDING_CANDIDATES }),
       this.store.otherPendingApprovals(actor.tenantId, scope, { limit: PENDING_CANDIDATES }),
       this.store.ownerTasks(actor.tenantId, actor.userId, CRM_TASK_LIST_MAX),
       this.store.returnedReceipts(actor.tenantId, actor.userId, CRM_TASK_LIST_MAX),
       this.names(actor.tenantId),
     ]);
+    // Lý do về giá vốn, biên che theo quyền của người xem, trong hay ngoài phạm vi đều như nhau.
+    const costVisible = canViewQuoteCost(actor);
+    const records = found.map((record) => maskRecord(record, costVisible));
     // Một lần hỏi Quy trình cho mọi loại việc (theo lô 100 mã).
-    const quoteRecords = records.filter((record) => record.submittedBy !== actor.userId);
+    const outOfScope = (await this.outOfScope(actor, scope, records)).map((record) => maskRecord(record, costVisible));
+    const quoteRecords = [...records.filter((record) => record.submittedBy !== actor.userId), ...outOfScope];
     const actionable = await this.actionable(actor, [
       ...quoteRecords.flatMap((record) => (viaProcedure(record) && record.link?.instanceId ? [record.link.instanceId] : [])),
       ...others.flatMap((record) => (otherViaProcedure(record) && record.link?.instanceId ? [record.link.instanceId] : [])),
     ]);
     const awaiting = this.awaitingFromActionable(actor, quoteRecords, actionable);
     const otherAwaiting = this.otherAwaiting(actor, others, actionable);
-    const costVisible = canViewQuoteCost(actor);
     const name = (userId: string | null) => (userId ? (names.get(userId) ?? null) : null);
     const awaitingMe = [
       ...awaiting.map(({ record, approval }): CrmTask => ({
@@ -290,7 +320,36 @@ export class CrmTaskService implements AwaitingApprovalReader {
   private async awaiting(actor: CrmActor, quoteIds?: readonly string[]): Promise<AwaitingItem[]> {
     const scope = await this.scopes.resolve(actor);
     const records = await this.store.pendingApprovals(actor.tenantId, scope, { limit: PENDING_CANDIDATES, ...(quoteIds ? { quoteIds } : {}) });
-    return this.awaitingFrom(actor, records);
+    return this.awaitingFrom(actor, [...records, ...(await this.outOfScope(actor, scope, records, quoteIds))]);
+  }
+
+  async isCurrentApprover(actor: CrmActor, quoteId: string): Promise<boolean> {
+    if (!isUuid(quoteId)) return false;
+    const found = await this.store.pendingApprovals(actor.tenantId, { kind: 'all' }, {
+      limit: PENDING_CANDIDATES,
+      quoteIds: [quoteId],
+      procedureQuotesOnly: true,
+    });
+    const records = found.filter((record) => record.quoteId === quoteId && grantable(actor, record));
+    const actionable = await this.actionable(actor, records.map((record) => record.link?.instanceId as string));
+    return records.some((record) => actionable.has(record.link?.instanceId as string));
+  }
+
+  /** Báo giá ngoài phạm vi `scope` đang chạy ở Quy trình, ứng viên cho "đến lượt tôi" (Quy trình quyết định sau). */
+  private async outOfScope(
+    actor: CrmActor,
+    scope: CrmDataScope,
+    scoped: readonly PendingApprovalRecord[],
+    quoteIds?: readonly string[],
+  ): Promise<PendingApprovalRecord[]> {
+    if (scope.kind === 'all') return [];
+    const all = await this.store.pendingApprovals(actor.tenantId, { kind: 'all' }, {
+      limit: PENDING_CANDIDATES,
+      procedureQuotesOnly: true,
+      ...(quoteIds ? { quoteIds } : {}),
+    });
+    const known = new Set(scoped.map(recordKey));
+    return all.filter((record) => !known.has(recordKey(record)) && grantable(actor, record));
   }
 
   /** Trong các việc chờ duyệt đã đọc, những việc người xem duyệt được (không bao giờ là việc chính mình trình). */

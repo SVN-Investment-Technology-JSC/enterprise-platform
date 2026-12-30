@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { InstanceReversalGuard } from './instance-reversal-guard.port.js';
 import { FinanceNotEntitledError, type FinanceIntegrationResolver } from './finance-integration.port.js';
 import {
@@ -68,6 +69,10 @@ import {
   PROCEDURE_BULK_DISABLED_MESSAGE,
   definitionAllowsBulkAction,
   procedureBulkPlan,
+  type ProcedureDecisionOptions,
+  type ProcedureDecisionOptionsRequest,
+  type ProcedureDecisionRequest,
+  type ProcedureDecisionResult,
   isAttributeEnterableAt,
   validateProcedureSourceSummary,
 } from '@enterprise-platform/contracts-procedure-engine';
@@ -93,6 +98,11 @@ import {
   type ProcedureActor,
 } from '../domain/procedure-authorization.js';
 import { redactSensitiveForActor } from '../domain/procedure-sensitive.js';
+import {
+  inlineDecisionOptions,
+  requireInlineDecision,
+  requireInlineDecisionInstance,
+} from '../domain/procedure-inline-decision.js';
 import {
   buildApprovalSummary,
   isApproverStage,
@@ -499,6 +509,17 @@ function pickWarehouses(
 
 /** Quy trình chạy hồ sơ RCSI: định nghĩa, khởi tạo, xử lý từng bước, uỷ quyền, đầu việc, vật tư. */
 /** Nội dung trao đổi: bắt buộc, tối đa 4000 ký tự; trả về bản đã cắt khoảng trắng hai đầu. */
+const DECISION_ACTOR_UNKNOWN_MESSAGE = 'Tài khoản đã khoá hoặc không xác định được trong tổ chức.';
+
+function requireDecisionSource(input: ProcedureDecisionOptionsRequest | undefined): ProcedureDecisionOptionsRequest {
+  const actorUserId = typeof input?.actorUserId === 'string' ? input.actorUserId.trim() : '';
+  const sourceId = typeof input?.sourceId === 'string' ? input.sourceId.trim() : '';
+  if (!input || !actorUserId || !sourceId || typeof input.sourceType !== 'string') {
+    throw new ProcedureEngineError('validation', 'Cần actorUserId, sourceType và sourceId.');
+  }
+  return { actorUserId, sourceType: input.sourceType, sourceId };
+}
+
 function requireCommentBody(value: string | undefined): string {
   const body = value?.trim();
   if (!body) {
@@ -3208,7 +3229,8 @@ export class ProcedureEngineApplication {
     if (!actorUserId?.trim()) return [];
     if (ids.length > 100) throw new ProcedureEngineError('validation', 'Tối đa 100 mã hồ sơ mỗi lần.');
     if (!ids.length || !this.initiatorActors) return [];
-    const actor = await this.initiatorActors.resolve(tenantId, actorUserId.trim());
+    // Cùng cách dựng người như khi duyệt: người chưa xếp sơ đồ được giao đích danh cũng phải thấy hồ sơ của mình.
+    const actor = await this.initiatorActors.resolve(tenantId, actorUserId.trim(), undefined, { includeUnplaced: true });
     if (!actor) return [];
     const wanted = new Set(ids);
     const state = await this.store.read(tenantId);
@@ -4729,6 +4751,8 @@ export class ProcedureEngineApplication {
     actor: ProcedureActor,
     instanceId: string,
     input: ApplyProcedureActionRequest,
+    /** Điều kiện thêm của bên gọi, kiểm trong cùng transaction với thao tác (duyệt tại phân hệ nguồn). */
+    verify?: (state: ProcedureTenantState) => void,
   ): Promise<ProcedureInstance> {
     if (!input.idempotencyKey?.trim()) {
       throw new ProcedureEngineError(
@@ -4768,6 +4792,7 @@ export class ProcedureEngineApplication {
         : { managers: undefined };
 
     const result = await this.store.transaction(actor.tenantId, (state) => {
+      verify?.(state);
       return this.applyActionInState(state, actor, instanceId, input, precheck, managers);
     });
 
@@ -4894,6 +4919,96 @@ export class ProcedureEngineApplication {
       }
     }
     return { done, skipped };
+  }
+
+  /** Phân hệ nguồn hỏi: người dùng này duyệt / từ chối được hồ sơ của chứng từ này tại chỗ không (chỉ đọc). */
+  async getDecisionOptionsForService(
+    tenantId: string,
+    instanceId: string,
+    input: ProcedureDecisionOptionsRequest,
+  ): Promise<ProcedureDecisionOptions> {
+    const { actorUserId, sourceType, sourceId } = requireDecisionSource(input);
+    const state = await this.store.read(tenantId);
+    const instance = requireInlineDecisionInstance(state.instances, instanceId, sourceType, sourceId);
+    const actor = await this.resolveDecisionActor(tenantId, actorUserId);
+    if (!actor) {
+      return {
+        canApprove: false,
+        canReject: false,
+        stepId: instance.currentStepId ?? null,
+        roleStage: null,
+        blocker: DECISION_ACTOR_UNKNOWN_MESSAGE,
+      };
+    }
+    return inlineDecisionOptions(instance, actor);
+  }
+
+  /**
+   * Phân hệ nguồn duyệt / từ chối thay mặt người đang đăng nhập. Đi đúng `applyAction` (phân công, uỷ quyền, lịch sử,
+   * sự kiện, thông báo như bấm ở Quy trình); bước, pha và điều kiện vướng được kiểm lại trong chính transaction ghi.
+   */
+  async applyDecisionForService(
+    tenantId: string,
+    instanceId: string,
+    input: ProcedureDecisionRequest,
+  ): Promise<ProcedureDecisionResult> {
+    const { actorUserId, sourceType, sourceId } = requireDecisionSource(input);
+    const { action, expectedStepId, expectedRoleStage } = input;
+    if (action !== 'approve' && action !== 'reject') {
+      throw new ProcedureEngineError('validation', 'Chỉ nhận thao tác duyệt hoặc không duyệt.');
+    }
+    const requestKey = typeof input.idempotencyKey === 'string' ? input.idempotencyKey.trim() : '';
+    if (!requestKey) throw new ProcedureEngineError('validation', 'Cần idempotency key khi xử lý hồ sơ.');
+    if (typeof expectedStepId !== 'string' || !expectedStepId || typeof expectedRoleStage !== 'string' || !expectedRoleStage) {
+      throw new ProcedureEngineError('validation', 'Cần bước và pha đang xử lý.');
+    }
+    const comment = typeof input.comment === 'string' ? input.comment.trim() : '';
+    if (action === 'reject' && !comment) throw new ProcedureEngineError('validation', 'Cần nhập lý do không duyệt.');
+
+    requireInlineDecisionInstance((await this.store.read(tenantId)).instances, instanceId, sourceType, sourceId);
+    const actor = await this.resolveDecisionActor(tenantId, actorUserId);
+    if (!actor) throw new ProcedureEngineError('forbidden', DECISION_ACTOR_UNKNOWN_MESSAGE);
+
+    // Băm để vừa cột khoá (varchar(180)) dù khoá bên gọi dài; gắn người và thao tác nên không dùng lẫn khoá của nhau.
+    const digest = createHash('sha256').update(JSON.stringify([actor.userId, action, requestKey])).digest('hex');
+    const idempotencyKey = `inline:${sourceType}:${instanceId}:${digest}`;
+    const result = await this.applyAction(
+      actor,
+      instanceId,
+      { action, ...(comment ? { comment } : {}), idempotencyKey },
+      (state) => {
+        const instance = requireInlineDecisionInstance(state.instances, instanceId, sourceType, sourceId);
+        // Gọi lại cùng khoá: đã xử lý, hồ sơ có thể đã sang bước khác.
+        if (state.idempotency[`action:${idempotencyKey}`] === instanceId) return;
+        if (
+          instance.status !== 'running' ||
+          instance.currentStepId !== expectedStepId ||
+          instance.steps.find((step) => step.id === instance.currentStepId)?.currentRoleStage !== expectedRoleStage
+        ) {
+          throw new ProcedureEngineError('conflict', 'Hồ sơ đã chuyển bước hoặc đã kết thúc; hãy tải lại rồi thử lại.');
+        }
+        requireInlineDecision(instance, actor, action);
+      },
+    );
+    const running = result.status === 'running';
+    return {
+      status: result.status,
+      currentStepId: running ? (result.currentStepId ?? null) : null,
+      currentRoleStage: running
+        ? (result.steps.find((step) => step.id === result.currentStepId)?.currentRoleStage ?? null)
+        : null,
+    };
+  }
+
+  /** Người thao tác tại phân hệ nguồn: cả tài khoản đang hoạt động chưa xếp vào sơ đồ; tài khoản khoá trả null. */
+  private async resolveDecisionActor(tenantId: string, userId: string): Promise<ProcedureActor | null> {
+    if (!this.initiatorActors) return null;
+    try {
+      return await this.initiatorActors.resolve(tenantId, userId, undefined, { includeUnplaced: true });
+    } catch (error) {
+      this.logger.warn(`Không dựng được người thao tác từ Sơ đồ tổ chức: ${errorText(error)}`);
+      throw new ProcedureEngineError('conflict', 'Không đọc được Sơ đồ tổ chức; hãy thử lại.');
+    }
   }
 
   /**

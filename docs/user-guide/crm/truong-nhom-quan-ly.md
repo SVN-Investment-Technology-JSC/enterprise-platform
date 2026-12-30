@@ -48,7 +48,7 @@ Quy tắc:
 Áp dụng khi quản trị bán hàng chọn `Duyệt qua Quy trình` và gắn một quy trình đã công bố (xem [quan-tri-ban-hang.md](./quan-tri-ban-hang.md)).
 
 1. Khi nhân viên gửi duyệt, CRM tạo hồ sơ trên phân hệ Quy trình. Báo giá hiện mã hồ sơ và trạng thái: `đang tạo hồ sơ.`, `đang chờ người duyệt trên Quy trình.`, `đã có kết quả.`
-2. Người duyệt xử lý bước duyệt trên màn hồ sơ của Quy trình theo phân vai RACI của quy trình (cần `procedure.access`).
+2. Người đang đến lượt duyệt bấm `Duyệt` hoặc `Từ chối duyệt` ngay trên báo giá trong CRM (chỉ cần `crm.read`, không cần quyền phân hệ Quy trình); ai có `procedure.access` vẫn xử lý được trên màn hồ sơ của Quy trình. Nếu báo giá ngoài phạm vi của bạn, bạn mở được đúng báo giá đó ở chế độ chỉ xem (lọc `Cần tôi duyệt` hoặc vào `Việc cần xử lý`); hết lượt thì không còn thấy. Tài liệu đính kèm, trao đổi nội bộ và hồ sơ khách hàng vẫn theo phạm vi.
 3. Quy trình hoàn tất thì báo giá tự sang `Đã duyệt` hoặc `Từ chối duyệt`; người gửi nhận thông báo.
 
 Lưu ý:

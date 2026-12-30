@@ -112,6 +112,7 @@ export const QUOTE_SORT_KEYS = [
   'validUntil',
   'totalAmount',
   'updatedAt',
+  'tracking',
 ] as const satisfies readonly (keyof QuoteSummary)[];
 export type QuoteSortKey = (typeof QUOTE_SORT_KEYS)[number];
 

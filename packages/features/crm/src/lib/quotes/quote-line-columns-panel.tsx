@@ -350,7 +350,7 @@ export function QuoteLineColumnsPanel({
               searchInDropdown
               options={[{ value: END, label: 'Cuối bảng' }, ...rows.map((row) => ({ value: row.token, label: row.label }))]}
               value={afterValue}
-              height={32}
+              height={36}
               onChange={(value) => setAfter(value === END ? null : value)}
             />
           </label>

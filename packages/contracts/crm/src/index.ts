@@ -4,6 +4,8 @@ export * from './lib/opportunities.js';
 export * from './lib/pricing.js';
 export * from './lib/quote-volume.js';
 export * from './lib/quotes.js';
+export * from './lib/quote-review.js';
+export * from './lib/quote-excel.js';
 export * from './lib/approval-flow.js';
 export * from './lib/contracts.js';
 export * from './lib/orders.js';

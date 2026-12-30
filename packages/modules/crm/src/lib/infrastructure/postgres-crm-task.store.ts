@@ -130,8 +130,12 @@ const OBJECT_APPROVAL_SOURCES = {
 const linkOf = (row: LinkColumns): TaskProcedureLink | null =>
   row.link_status ? { status: row.link_status, instanceId: row.instance_id, instanceCode: row.instance_code } : null;
 
-const reasonsOf = (value: PendingRow['approval_reasons']): string[] =>
-  (Array.isArray(value) ? value : []).map((reason) => (typeof reason?.message === 'string' ? reason.message : '')).filter(Boolean);
+const reasonsOf = (value: PendingRow['approval_reasons']): { message: string; code: string }[] =>
+  (Array.isArray(value) ? value : []).flatMap((reason: { message?: unknown; code?: unknown }) =>
+    typeof reason?.message === 'string' && reason.message
+      ? [{ message: reason.message, code: typeof reason.code === 'string' ? reason.code : '' }]
+      : [],
+  );
 
 /**
  * Đọc việc cần xử lý (plan mục 17.4). Báo giá chờ duyệt lấy theo phiên bản hiện tại ở Chờ duyệt; PAKD chờ duyệt là
@@ -145,11 +149,12 @@ export class PostgresCrmTaskStore implements CrmTaskStore {
   async pendingApprovals(
     tenantId: string,
     scope: CrmDataScope,
-    options: { readonly limit: number; readonly quoteIds?: readonly string[] },
+    options: { readonly limit: number; readonly quoteIds?: readonly string[]; readonly procedureQuotesOnly?: boolean },
   ): Promise<PendingApprovalRecord[]> {
     const where = new SqlConditions([CRM_QUOTE_SOURCE_TYPE, CRM_BUSINESS_PLAN_SOURCE_TYPE]);
     where.opportunityScope(scope, 't.owner_user_id', 't.opportunity_id', 't.quote_id');
     if (options.quoteIds) where.add(`t.quote_id = ANY(${where.param([...options.quoteIds])}::uuid[])`);
+    if (options.procedureQuotesOnly) where.add(`t.subject = 'QUOTE' AND t.instance_id IS NOT NULL`);
     const pool = await this.database.pool(tenantId);
     const result = await pool.query<PendingRow>(
       `WITH tasks AS (
@@ -192,7 +197,8 @@ export class PostgresCrmTaskStore implements CrmTaskStore {
         submittedAt: toIso(row.submitted_at),
         totalAmount: num(row.total_amount),
         marginPercent: toNumber(row.margin_percent),
-        reasons: reasonsOf(row.approval_reasons),
+        reasons: reasonsOf(row.approval_reasons).map((reason) => reason.message),
+        reasonCodes: reasonsOf(row.approval_reasons).map((reason) => reason.code),
         link: row.link_status ? { status: row.link_status, instanceId: row.instance_id, instanceCode: row.instance_code } : null,
         revision: row.revision ?? null,
       }),

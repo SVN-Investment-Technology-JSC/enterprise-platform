@@ -1,4 +1,4 @@
-import { DEFAULT_QUOTE_APPROVAL_SETTINGS } from '@enterprise-platform/contracts-crm';
+import { DEFAULT_QUOTE_APPROVAL_SETTINGS, QUOTE_FREE_LINE_ID_PREFIX } from '@enterprise-platform/contracts-crm';
 import {
   evaluateQuoteApproval,
   normalizeQuoteApprovalSettings,
@@ -76,6 +76,38 @@ describe('ngưỡng phê duyệt báo giá', () => {
 
   it('doanh thu 0: không xác định được biên', () => {
     expect(evaluate([line(0)], 'staff', null).map((reason) => reason.code)).toEqual(['MARGIN_BELOW_MIN']);
+  });
+
+  it('dòng tự do: chỉ phải duyệt khi bật cấu hình, một lý do cho mọi vai trò người lập', () => {
+    const free = { materialId: `${QUOTE_FREE_LINE_ID_PREFIX}0123456789ab`, materialKind: 'SERVICE', estUnitCost: null };
+    const lines = [line(0), line(0, { ...free, lineNo: 2 }), line(0, { ...free, lineNo: 3 })];
+    expect(evaluate(lines)).toEqual([]);
+    for (const tier of ['staff', 'teamLead', 'manager'] as const) {
+      const reasons = evaluateQuoteApproval({
+        settings: { ...DEFAULT_QUOTE_APPROVAL_SETTINGS, requireApprovalForFreeLines: true },
+        tier,
+        lines,
+        totalDiscountPercent: 0,
+        marginPercent: 15,
+      });
+      expect(reasons).toEqual([{ code: 'FREE_LINE', message: 'Báo giá có dòng tự do (dòng 2, 3) nên phải duyệt.' }]);
+    }
+    expect(
+      evaluateQuoteApproval({
+        settings: { ...DEFAULT_QUOTE_APPROVAL_SETTINGS, requireApprovalForFreeLines: true },
+        tier: 'staff',
+        lines: [line(0)],
+        totalDiscountPercent: 0,
+        marginPercent: 15,
+      }),
+    ).toEqual([]);
+  });
+
+  it('cấu hình dòng tự do: thiếu thì tắt, giữ giá trị bật, sai kiểu thì báo lỗi', () => {
+    const base = { roleLimits: {}, minMarginPercent: 10 };
+    expect(normalizeQuoteApprovalSettings(base).requireApprovalForFreeLines).toBe(false);
+    expect(normalizeQuoteApprovalSettings({ ...base, requireApprovalForFreeLines: true }).requireApprovalForFreeLines).toBe(true);
+    expect(() => normalizeQuoteApprovalSettings({ ...base, requireApprovalForFreeLines: 'true' })).toThrow('dòng tự do');
   });
 
   it('vai trò người lập theo quyền', () => {

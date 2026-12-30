@@ -39,8 +39,9 @@ integration('Bán hàng GĐ F: gợi ý chăm sóc lại khi Thua (PostgreSQL)',
     await handle?.drop();
   }, 60_000);
 
+  let opportunitySequence = 0;
   const createInPipeline = async (pipelineId: string): Promise<string> =>
-    (await opportunities.create(seller, { name: 'Dự án thua', customerId, pipelineId } as never)).id;
+    (await opportunities.create(seller, { name: `Dự án thua ${++opportunitySequence}`, customerId, pipelineId } as never)).id;
 
   it('backfill: luồng mặc định bật, luồng TENDER tắt', async () => {
     const rows = await query<{ profile: string; care_suggestion: boolean }>(
@@ -57,7 +58,7 @@ integration('Bán hàng GĐ F: gợi ý chăm sóc lại khi Thua (PostgreSQL)',
     expect(tender?.careSuggestion).toBe(false);
 
     const lose = async () => {
-      const id = (await opportunities.create(seller, { name: 'Dự án thua', customerId } as never)).id;
+      const id = (await opportunities.create(seller, { name: `Dự án thua ${++opportunitySequence}`, customerId } as never)).id;
       const detail = await opportunities.changeStage(seller, id, { stage: 'LOST', reason: 'Giá cao' });
       return detail.careSuggestion;
     };

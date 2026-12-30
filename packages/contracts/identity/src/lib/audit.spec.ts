@@ -3,6 +3,7 @@ import {
   auditEventLabel,
   auditFieldNames,
   auditHttpLabel,
+  auditNamedAction,
   auditTarget,
   classifyAuditRequest,
   maskQueryString,
@@ -123,5 +124,35 @@ describe('nhật ký hoạt động: thiết bị', () => {
     expect(auditDevice('Dart/3.11 (dart:io)')).toBe('App di động');
     expect(auditDevice('SVN-ERP-Assistant/0.1.137')).toBe('Trợ lý máy tính');
     expect(auditDevice('')).toBe('');
+  });
+});
+
+describe('nhật ký hoạt động: tên lượt duyệt trong Bán hàng', () => {
+  const act = '/api/crm/v1/quotes/:id/versions/:versionNo/:action';
+  const decision = '/api/crm/v1/procedure-approvals/:instanceId/decision';
+  const plan = '/api/crm/v1/quotes/:id/versions/:versionNo/business-plan';
+
+  it('duyệt tại chỗ hồ sơ Quy trình: duyệt hay từ chối lấy từ body', () => {
+    expect(auditNamedAction(decision, {}, { action: 'approve' })).toEqual({ label: 'Duyệt báo giá', category: 'update' });
+    expect(auditNamedAction(decision, {}, { action: 'reject', comment: 'x' })).toEqual({ label: 'Từ chối báo giá', category: 'update' });
+  });
+
+  it('gửi duyệt, duyệt, từ chối trực tiếp: lấy từ tham số đường dẫn', () => {
+    expect(auditNamedAction(act, { action: 'submit' }, {})?.label).toBe('Gửi duyệt báo giá');
+    expect(auditNamedAction(act, { action: 'approve' }, {})?.label).toBe('Duyệt báo giá');
+    expect(auditNamedAction(act, { action: 'reject' }, {})?.label).toBe('Từ chối báo giá');
+  });
+
+  it('phương án kinh doanh không bị gọi nhầm là duyệt báo giá', () => {
+    expect(auditNamedAction(`${plan}/submit`, {}, {})?.label).toBe('Gửi duyệt phương án kinh doanh');
+    expect(auditNamedAction(`${plan}/approve`, {}, {})?.label).toBe('Duyệt phương án kinh doanh');
+    expect(auditNamedAction(`${plan}/reject`, {}, {})?.label).toBe('Từ chối phương án kinh doanh');
+  });
+
+  it('giá trị lạ, thiếu body hoặc đường dẫn khác thì giữ cách đặt tên chung', () => {
+    expect(auditNamedAction(decision, {}, undefined)).toBeNull();
+    expect(auditNamedAction(decision, {}, { action: 'constructor' })).toBeNull();
+    expect(auditNamedAction(act, { action: 'send' }, {})).toBeNull();
+    expect(auditNamedAction('/api/hrm/v1/leave-requests/:id/approve', {}, { action: 'approve' })).toBeNull();
   });
 });

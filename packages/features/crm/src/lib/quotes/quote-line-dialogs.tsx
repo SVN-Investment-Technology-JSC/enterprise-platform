@@ -84,7 +84,7 @@ function DeviceFields({ value, error, onChange }: { value: DeviceTexts; error?: 
       <Field label="Cấp áp (kV)">
         <VnNumberInput className={styles.input} maxDecimals={2} value={value.voltage} onChange={(voltage) => onChange({ ...value, voltage })} />
       </Field>
-      <Field label="Thiết bị">
+      <Field label="Thiết bị" wide>
         <input
           className={styles.input}
           maxLength={QUOTE_LINE_DEVICE_TEXT_MAX}
@@ -550,7 +550,7 @@ export function LineDialog({
     >
       {free ? null : <LinePricing line={line} costHidden={costHidden} />}
       {free ? (
-        <FormSection title="Hàng hoá, dịch vụ">
+        <FormSection title="Hàng hoá, dịch vụ" columns={1}>
           <Field label="Tên hàng hoá, dịch vụ" required error={nameError}>
             <input
               className={styles.input}
@@ -571,7 +571,7 @@ export function LineDialog({
         </Field>
       </FormSection>
       {free ? (
-        <FormSection title="Giá bán">
+        <FormSection title="Giá bán" columns={1}>
           <Field label="Đơn giá" required>
             <VnNumberInput className={styles.input} maxDecimals={0} value={price} onChange={setPrice} />
           </Field>
@@ -597,7 +597,7 @@ export function LineDialog({
       </FormSection>
       )}
       {free ? null : <PriceHistoryPanel state={priceHistory} />}
-      <FormSection title="Thuế">
+      <FormSection title="Thuế" columns={1}>
         <Field label="Thuế suất (%)" error={vatError} hint={lockVatOverride ? TAX_BY_ORDER_HINT : `Hiện tại ${formatPercent(line.vatRate)}; sửa không cần duyệt`}>
           <VnNumberInput
             className={styles.input}

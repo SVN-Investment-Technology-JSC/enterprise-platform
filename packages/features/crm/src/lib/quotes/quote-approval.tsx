@@ -7,6 +7,7 @@
 import { QUOTE_STATUS_LABELS, type ApprovalWaiting, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
+import { useQuoteApprovalProgress } from '../approval-flows/approval-flow-progress';
 import { ApprovalWaitingText, waitingNames } from '../approval-flows/approval-waiting';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { businessPlanAction } from '../crm-api';
@@ -17,15 +18,34 @@ import styles from '../sales.module.scss';
 import { crmReturnPath, procedureHrefOf } from '../tasks/tasks.model';
 import { ApprovalPanel, Callout, EmptyState, FlowList, Steps } from '../ui';
 import { isPlanConflict, isPlanInProcedure, planActions, planConflictMessage, planReasons } from './business-plan.model';
-import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
+import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps, withFlowSteps } from './quote-approval.model';
+import { ProcedureQuoteApproval } from './procedure-quote-approval';
 import local from './quote-workspace.module.scss';
 
-/** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
+/**
+ * Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. Duyệt theo quy trình thì "Duyệt" được thay
+ * bằng từng bước duyệt của quy trình, kèm tên quy trình phía trên.
+ */
 export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
-  const { people } = useCrm();
-  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck, waitingNames(waiting, people)?.short);
+  const { people, capabilities } = useCrm();
+  const progress = useQuoteApprovalProgress(detail);
+  const nameOf = (userId: string | null | undefined) => personName(people, userId);
+  const waitingFor = waitingNames(waiting, people)?.short;
+  const overview = quoteProgressSteps(
+    detail.version,
+    nameOf,
+    detail.approvalCheck,
+    waitingFor,
+    detail.approvalFlow ? 'flow' : capabilities.isTenantAdmin ? 'admin' : undefined,
+  );
+  const steps = withFlowSteps(overview, progress, detail.version, nameOf, waitingFor);
   return (
     <div className={local.progress}>
+      {progress && steps !== overview ? (
+        <p className={local.progressCaption}>
+          Duyệt theo quy trình “{progress.flowName}”{progress.branchLabel ? ` · Điều kiện: ${progress.branchLabel}` : ''}
+        </p>
+      ) : null}
       <Steps steps={steps} aria-label={`Tiến độ phiên bản ${detail.version.versionNo}`} />
     </div>
   );
@@ -36,6 +56,7 @@ export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waitin
  * `QuoteApprovalPanels` ngay dưới đầu trang.
  */
 export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
+  const { capabilities } = useCrm();
   if (detail.version.status !== 'DRAFT') return null;
   // Có luồng duyệt Hoạt động thì luồng quyết định ai duyệt (kể cả khi không vượt ngưỡng): báo rõ để người lập biết trước.
   if (detail.approvalFlow) {
@@ -46,8 +67,17 @@ export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
     );
   }
   if (!detail.approvalCheck) return null;
+  // Chưa có luồng Hoạt động thì máy chủ duyệt thẳng khi quản trị viên tenant trình, dù có lý do cần duyệt.
   return detail.approvalCheck.length ? (
-    <Callout tone="warning" role="status" title="Báo giá này cần duyệt khi gửi:">
+    <Callout
+      tone="warning"
+      role="status"
+      title={
+        capabilities.isTenantAdmin
+          ? 'Bạn là quản trị viên nên báo giá được duyệt ngay khi trình. Người khác sẽ phải chờ duyệt vì:'
+          : 'Báo giá này cần duyệt khi gửi:'
+      }
+    >
       <ul className={local.reasonList}>
         {detail.approvalCheck.map((reason) => (
           <li key={`${reason.code}-${reason.message}`}>{reason.message}</li>
@@ -107,7 +137,8 @@ export function QuoteApprovalPanels({
   /** Người xem được duyệt trực tiếp báo giá này (theo `quoteActions`). */
   canDecideQuote: boolean;
   onDecideQuote: (decision: QuoteDecision, comment: string) => Promise<void>;
-  onReload: () => void;
+  /** Tải lại báo giá; `decided` khi người xem vừa tự ghi quyết định và đã được báo kết quả. */
+  onReload: (decided?: boolean) => void;
   /** Sang tab Phương án kinh doanh và cuộn tới. */
   onOpenBusinessPlan?: () => void;
 }) {
@@ -132,10 +163,29 @@ export function QuoteApprovalPanels({
         : [{ label: 'Biên lợi nhuận', value: formatPercent(version.totals.marginPercent) }]),
       { label: 'Chiết khấu', value: formatPercent(version.totals.discountPercent) },
     ];
+    const subject = `Báo giá phiên bản ${version.versionNo}`;
     panels.push(
+      pending && href && mine?.procedureInstanceId ? (
+        <ProcedureQuoteApproval
+          key="quote"
+          instanceId={mine.procedureInstanceId}
+          procedureHref={href}
+          subject={subject}
+          submitted={submittedText(nameOf(version.submittedBy), version.submittedAt)}
+          waitingOn={`Bạn, trên Quy trình${mine.procedureInstanceCode ? ` (hồ sơ ${mine.procedureInstanceCode})` : ''}`}
+          reasons={version.approvalReasons.map((reason) => reason.message)}
+          facts={facts}
+          approveLabel="Duyệt báo giá"
+          rejectLabel="Từ chối duyệt"
+          onDecided={() => onReload(true)}
+          onStale={() => onReload()}
+          // Mở được chỉ vì đến lượt duyệt (ngoài phạm vi): không dẫn sang phân hệ Quy trình mà họ có thể không vào được.
+          hideProcedureLink={detail.approverOnly}
+        />
+      ) : (
       <ApprovalPanel
         key="quote"
-        subject={`Báo giá phiên bản ${version.versionNo}`}
+        subject={subject}
         state={pending ? 'pending' : 'rejected'}
         canDecide={Boolean(href) || (canDecideQuote && !creating)}
         procedureHref={href}
@@ -159,7 +209,8 @@ export function QuoteApprovalPanels({
         rejectLabel="Từ chối duyệt"
         onApprove={canDecideQuote ? (comment) => onDecideQuote('approve', comment) : undefined}
         onReject={canDecideQuote ? (comment) => onDecideQuote('reject', comment) : undefined}
-      />,
+      />
+      ),
     );
   }
 
@@ -176,7 +227,7 @@ export function QuoteApprovalPanels({
       try {
         await businessPlanAction(detail.id, version.versionNo, action, { version: plan.version, reason: comment || undefined });
         toast.success(action === 'approve' ? 'Đã duyệt phương án kinh doanh.' : 'Đã từ chối phương án kinh doanh.');
-        onReload();
+        onReload(true);
       } catch (cause) {
         // Có người sửa trước, hoặc PAKD đang duyệt qua Quy trình: tải lại báo giá để thấy bản mới, nút Duyệt trên Quy trình.
         if (isPlanConflict(cause) || isPlanInProcedure(cause)) onReload();

@@ -31,6 +31,8 @@ export interface PendingApprovalRecord {
   /** Biên của phiên bản (báo giá) hoặc của PAKD (bản chụp lúc trình). */
   readonly marginPercent: number | null;
   readonly reasons: readonly string[];
+  /** Mã của từng lý do trong `reasons` (cùng thứ tự), để che chữ về giá vốn, biên. */
+  readonly reasonCodes?: readonly string[];
   readonly link: TaskProcedureLink | null;
   /** Phiên bản gửi kèm quyết định: `revision` của phiên bản báo giá, `version` của PAKD. */
   readonly revision?: number | null;
@@ -122,12 +124,12 @@ export interface ReceiptTaskRecord {
 export interface CrmTaskStore {
   /**
    * Việc chờ duyệt trong phạm vi `scope`, mới trình trước, tối đa `limit`. `quoteIds` thì chỉ các báo giá đó (màn
-   * chi tiết báo giá).
+   * chi tiết báo giá). `procedureQuotesOnly`: chỉ báo giá đã có hồ sơ Quy trình (tìm việc của người đang đến lượt duyệt).
    */
   pendingApprovals(
     tenantId: string,
     scope: CrmDataScope,
-    options: { readonly limit: number; readonly quoteIds?: readonly string[] },
+    options: { readonly limit: number; readonly quoteIds?: readonly string[]; readonly procedureQuotesOnly?: boolean },
   ): Promise<PendingApprovalRecord[]>;
   /** Việc chờ duyệt ngoài báo giá trong phạm vi `scope`, mỗi loại mới trình trước, tối đa `limit` mỗi loại. */
   otherPendingApprovals(tenantId: string, scope: CrmDataScope, options: { readonly limit: number }): Promise<OtherPendingRecord[]>;

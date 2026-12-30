@@ -1091,15 +1091,16 @@ async function runQuoteScreen() {
         await page.waitForTimeout(2500);
         const after = await nv1.get(quoteUrl(quote.id));
         check(tc, after.version.form.quoteName === next && ['APPROVED', 'PENDING'].includes(after.version.status), 'Trình duyệt: lưu thay đổi trước, rồi chuyển trạng thái', `${after.version.status}`);
-        // TC-QW-21: Đã duyệt thì nút Báo giá gửi được, xem trước chuyển sang bản chụp.
+        // TC-QW-21: Đã duyệt thì nút Đã gửi khách bấm được (hỏi lại), xem trước chuyển sang bản chụp.
         if (after.version.status === 'APPROVED') {
           await openQuote(page, quote.id);
-          const send = actionBar(page).getByRole('button', { name: 'Báo giá', exact: true });
-          check('TC-QW-21', await send.isEnabled(), 'Đã duyệt: nút Báo giá bật');
+          const send = actionBar(page).getByRole('button', { name: 'Đã gửi khách', exact: true });
+          check('TC-QW-21', await send.isEnabled(), 'Đã duyệt: nút Đã gửi khách bật');
           await send.click();
+          await page.getByRole('button', { name: 'Ghi nhận đã gửi', exact: true }).click();
           await page.waitForTimeout(2500);
           const sent = await nv1.get(quoteUrl(quote.id));
-          check('TC-QW-21', sent.version.status === 'SENT' && (await previewText(page)).includes('Bản chụp lúc gửi khách'), 'Bấm Báo giá: Đã gửi, xem trước dùng bản chụp', sent.version.status);
+          check('TC-QW-21', sent.version.status === 'SENT' && (await previewText(page)).includes('Bản chụp lúc gửi khách'), 'Ghi nhận đã gửi khách: Đã gửi, xem trước dùng bản chụp', sent.version.status);
         } else blocked('TC-QW-21', `báo giá thử ở ${after.version.status}, không phải Đã duyệt`);
       });
 
@@ -1113,7 +1114,7 @@ async function runQuoteScreen() {
           return;
         }
         await openQuote(page, quote.id);
-        check(tc, await actionBar(page).getByRole('button', { name: 'Báo giá', exact: true }).isDisabled(), 'Chờ duyệt: nút Báo giá tắt');
+        check(tc, await actionBar(page).getByRole('button', { name: 'Đã gửi khách', exact: true }).isDisabled(), 'Chờ duyệt: nút Đã gửi khách tắt');
       });
 
       await group('TC-QW-22', async () => {

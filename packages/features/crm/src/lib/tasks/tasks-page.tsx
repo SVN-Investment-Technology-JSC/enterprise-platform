@@ -8,6 +8,7 @@ import { StatusPill } from '../components/crm-ui';
 import { errorMessage, getMyTasks } from '../crm-api';
 import { useCrm } from '../crm-context';
 import { formatPercent } from '../pricing/pricing.model';
+import { ProcedureQuoteApproval } from '../quotes/procedure-quote-approval';
 import { formatMoney, personName } from '../sales.model';
 import styles from '../sales.module.scss';
 import {
@@ -268,6 +269,7 @@ export function TasksPage({
               filtered={filter !== 'ALL'}
               openers={openers}
               onDecided={decided}
+              onStale={() => void load(true)}
               focusRowId={focus?.rowId}
             />
           ) : (
@@ -301,6 +303,7 @@ function AwaitingList({
   filtered,
   openers,
   onDecided,
+  onStale,
   focusRowId,
 }: {
   tasks: readonly CrmTask[];
@@ -308,6 +311,8 @@ function AwaitingList({
   filtered: boolean;
   openers: TaskOpeners;
   onDecided: (task: CrmTask) => void;
+  /** Hồ sơ đã đổi trước khi bấm: tải lại danh sách. */
+  onStale: () => void;
   /** Việc chỉ tới từ liên kết: hiện đủ tới việc đó, tô viền và cuộn tới. */
   focusRowId?: string;
 }) {
@@ -344,7 +349,7 @@ function AwaitingList({
               aria-current={focused ? 'true' : undefined}
               className={focused ? page.focused : undefined}
             >
-              <AwaitingItem task={task} openers={openers} onDecided={onDecided} />
+              <AwaitingItem task={task} openers={openers} onDecided={onDecided} onStale={onStale} />
             </li>
           );
         })}
@@ -359,7 +364,17 @@ function AwaitingList({
 }
 
 /** Một việc chờ tôi duyệt: khối duyệt gọn với số liệu chính, lý do cần duyệt, nút Mở chứng từ. */
-function AwaitingItem({ task, openers, onDecided }: { task: CrmTask; openers: TaskOpeners; onDecided: (task: CrmTask) => void }) {
+function AwaitingItem({
+  task,
+  openers,
+  onDecided,
+  onStale,
+}: {
+  task: CrmTask;
+  openers: TaskOpeners;
+  onDecided: (task: CrmTask) => void;
+  onStale: () => void;
+}) {
   const { people } = useCrm();
   const subject = crmTaskSubject(task);
   const amount = taskAmount(task);
@@ -378,6 +393,31 @@ function AwaitingItem({ task, openers, onDecided }: { task: CrmTask; openers: Ta
     await decideTask(task, decision, comment);
     onDecided(task);
   };
+  const href = procedureHrefOf(task.approval, CRM_TASKS_PATH);
+  const open = (
+    <button type="button" className={styles.buttonGhost} onClick={() => openRecord(task, openers)}>
+      <ExternalLink size={14} aria-hidden /> Mở
+    </button>
+  );
+  // Báo giá đang chạy ở Quy trình: duyệt ngay tại đây khi Quy trình cho phép.
+  if (subject === 'QUOTE' && href && task.approval?.procedureInstanceId) {
+    return (
+      <ProcedureQuoteApproval
+        compact
+        instanceId={task.approval.procedureInstanceId}
+        procedureHref={href}
+        subject={taskHeading(task)}
+        submitted={submitted || undefined}
+        reasons={task.reasons}
+        facts={facts}
+        approveLabel="Duyệt báo giá"
+        rejectLabel="Từ chối duyệt"
+        onDecided={() => onDecided(task)}
+        onStale={onStale}
+        extra={open}
+      />
+    );
+  }
   return (
     <ApprovalPanel
       compact
@@ -387,15 +427,11 @@ function AwaitingItem({ task, openers, onDecided }: { task: CrmTask; openers: Ta
       submitted={submitted || undefined}
       reasons={task.reasons}
       facts={facts}
-      procedureHref={procedureHrefOf(task.approval, CRM_TASKS_PATH)}
+      procedureHref={href}
       rejectLabel={subject === 'ADJUSTMENT' ? 'Huỷ điều chỉnh' : subject === 'TENDER_PLAN' ? 'Trả về sửa' : 'Từ chối'}
       onApprove={decide('approve')}
       onReject={decide('reject')}
-      extra={
-        <button type="button" className={styles.buttonGhost} onClick={() => openRecord(task, openers)}>
-          <ExternalLink size={14} aria-hidden /> Mở
-        </button>
-      }
+      extra={open}
     />
   );
 }

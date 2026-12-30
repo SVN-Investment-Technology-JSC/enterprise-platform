@@ -50,6 +50,19 @@ describe('Ngưỡng của luồng duyệt Báo giá', () => {
     expect(mockApi.saveQuoteApprovalSettings.mock.calls[0][0]).toMatchObject({ roleLimits: { staff: 6 }, minMarginPercent: 10 });
   });
 
+  it('bật "Báo giá có dòng tự do phải duyệt" rồi lưu thì gửi kèm lựa chọn', async () => {
+    mockApi.saveQuoteApprovalSettings.mockResolvedValue(undefined);
+    render(<ApprovalThresholdsPanel />);
+    const box = (await screen.findByRole('checkbox', { name: 'Báo giá có dòng tự do phải duyệt' })) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText('Khi đang dùng quy trình, lựa chọn này chỉ có tác dụng qua điều kiện “Vượt ngưỡng duyệt hiện hành”.')).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu ngưỡng duyệt' }));
+    await waitFor(() => expect(mockApi.saveQuoteApprovalSettings).toHaveBeenCalled());
+    expect(mockApi.saveQuoteApprovalSettings.mock.calls[0][0]).toMatchObject({ requireApprovalForFreeLines: true });
+    expect(box.checked).toBe(true);
+  });
+
   it('người chỉ xem: nút lưu bị khoá', async () => {
     mockCapabilities = { ...CRM_NO_CAPABILITIES, canReadApprovalFlow: true };
     render(<ApprovalThresholdsPanel />);

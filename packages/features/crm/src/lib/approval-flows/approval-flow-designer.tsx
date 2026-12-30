@@ -4,8 +4,10 @@ import {
   APPROVAL_FLOW_KIND_LABELS,
   APPROVAL_FLOW_STATUS_LABELS,
   validateApprovalFlowSpec,
+  type ApprovalBinding,
   type ApprovalFlow,
   type ApprovalFlowHistoryEntry,
+  type ApprovalFlowKind,
   type ApprovalFlowOptions,
   type ApprovalFlowSpec,
 } from '@enterprise-platform/contracts-crm';
@@ -17,6 +19,7 @@ import {
   cloneApprovalFlow,
   deleteApprovalFlow,
   errorMessage,
+  listApprovalBindings,
   loadApprovalFlow,
   loadApprovalFlowOptions,
   saveApprovalFlow,
@@ -24,7 +27,6 @@ import {
 } from '../crm-api';
 import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
-import { ApprovalThresholdsPanel } from '../settings/approval-settings';
 import { SwitchField, useSettingsDirty } from '../settings/settings-kit';
 import { Callout, ErrorState, IconAction, LoadingState, personOptions } from '../ui';
 import {
@@ -35,6 +37,7 @@ import {
   insertNode,
   moveBranch,
   moveStepInList,
+  quotePausedText,
   removeBranch,
   removeStep,
   replaceBranch,
@@ -45,12 +48,11 @@ import { ApprovalFlowDiagram, type DiagramTarget } from './approval-flow-diagram
 import { BranchDialog, StepDialog } from './approval-flow-editors';
 import local from './approval-flows.module.scss';
 
-type DesignerTab = 'overview' | 'diagram' | 'thresholds' | 'history';
+type DesignerTab = 'overview' | 'diagram' | 'history';
 
 const TABS: readonly { id: DesignerTab; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'diagram', label: 'Sơ đồ' },
-  { id: 'thresholds', label: 'Ngưỡng' },
   { id: 'history', label: 'Lịch sử' },
 ];
 
@@ -62,6 +64,20 @@ const HISTORY_LABELS: Readonly<Record<ApprovalFlowHistoryEntry['action'], string
   cloned: 'Nhân bản',
   settings: 'Đổi thiết lập',
 };
+
+/** Dòng QUOTE của `GET /approval-bindings` (server đã tính cả luồng Hoạt động); `null` khi không đọc được. */
+export async function loadQuoteBinding(): Promise<ApprovalBinding | null> {
+  try {
+    return (await listApprovalBindings()).find((binding) => binding.kind === 'QUOTE') ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Thông báo sau khi tạm dừng: luồng Báo giá thì nói rõ báo giá trình từ giờ duyệt theo gì. */
+export async function pausedFlowMessage(kind: ApprovalFlowKind): Promise<string> {
+  return kind === 'QUOTE' ? quotePausedText(await loadQuoteBinding()) : 'Đã tạm dừng luồng.';
+}
 
 /** So sánh sâu bằng JSON có khoá sắp xếp (jsonb trả khoá theo thứ tự khác lúc ghi). */
 function canonical(value: unknown): string {
@@ -190,7 +206,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
     setBusy(true);
     try {
       const next = await setApprovalFlowStatus(flow.id, flow.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
-      toast.success(next.status === 'ACTIVE' ? 'Đã kích hoạt: báo giá gửi duyệt từ giờ đi theo luồng này.' : 'Đã tạm dừng luồng.');
+      toast.success(next.status === 'ACTIVE' ? 'Đã kích hoạt: báo giá gửi duyệt từ giờ đi theo luồng này.' : await pausedFlowMessage(flow.kind));
       setFlow(next);
       onChanged?.();
     } catch (cause) {
@@ -301,7 +317,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
       ) : null}
 
       <div className={local.tabs} role="tablist" aria-label="Các thẻ của luồng">
-        {TABS.filter((item) => item.id !== 'thresholds' || flow.kind === 'QUOTE').map((item) => (
+        {TABS.map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? `${local.tab} ${local.tabActive}` : local.tab} onClick={() => setTab(item.id)}>
             {item.label}
           </button>
@@ -398,16 +414,6 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
             onAddBranch={(decisionId) => change(addBranch(spec, decisionId, flow.kind))}
           />
           {!spec.nodes.length && editable ? <span className={local.hint}>Sơ đồ còn trống: bấm “+” để thêm bước duyệt đầu tiên.</span> : null}
-        </>
-      ) : null}
-
-      {tab === 'thresholds' && flow.kind === 'QUOTE' ? (
-        <>
-          <Callout tone="info">
-            Ngưỡng là một phần của luồng duyệt Báo giá: hạn mức chiết khấu theo vai người lập và biên lợi nhuận tối thiểu quyết định khi nào báo giá "vượt ngưỡng".
-            Một bộ ngưỡng cho mọi luồng Báo giá; dùng điều kiện "Vượt ngưỡng duyệt hiện hành" trong sơ đồ để rẽ nhánh theo ngưỡng.
-          </Callout>
-          <ApprovalThresholdsPanel />
         </>
       ) : null}
 

@@ -60,13 +60,16 @@ import {
 import { ActiveSwitch, SettingsFormCard, SettingsHeader, SwitchField, useSettingsGuard } from './settings-kit';
 import local from './settings.module.scss';
 
-type Section = 'templates' | 'types' | 'code' | 'prices';
+import { QuoteExcelPanel } from './quote-excel-settings';
+
+type Section = 'templates' | 'types' | 'code' | 'prices' | 'excel';
 
 const SECTIONS: readonly { id: Section; label: string }[] = [
   { id: 'templates', label: 'Mẫu báo giá' },
   { id: 'types', label: 'Loại báo giá' },
   { id: 'code', label: 'Mã báo giá' },
   { id: 'prices', label: 'Gợi ý giá' },
+  { id: 'excel', label: 'Mẫu Excel' },
 ];
 
 /** Mẫu báo giá, loại báo giá, mã báo giá, gợi ý giá. Cột của bảng dòng hàng và trường in kèm làm thẳng trong từng báo giá, không cấu hình ở đây. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
@@ -82,6 +85,8 @@ export function QuoteFormSettings() {
           <QuoteTemplates />
         ) : section === 'types' ? (
           <QuoteTypes />
+        ) : section === 'excel' ? (
+          <QuoteExcelPanel />
         ) : section === 'code' ? (
           <QuoteCodePanel />
         ) : (

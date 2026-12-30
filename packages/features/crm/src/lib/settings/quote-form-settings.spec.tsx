@@ -53,6 +53,7 @@ const mockSavePrices = jest.fn();
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string }, fallback: string) => cause?.message ?? fallback,
   listQuoteTemplates: () => mockTemplates(),
+  getQuoteExcelSettings: async () => ({ version: 0, templates: [] }),
   listQuoteTypes: () => Promise.resolve([]),
   listQuoteCustomFields: () => Promise.resolve([]),
   loadQuoteCodeSettings: () => new Promise(() => undefined),
@@ -110,7 +111,7 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     await renderTemplates();
     const tabs = screen.getByRole('tablist', { name: 'Phần cấu hình báo giá' });
     expect(within(tabs).queryByRole('tab', { name: /Trường tuỳ biến/ })).toBeNull();
-    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá', 'Gợi ý giá']);
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá', 'Gợi ý giá', 'Mẫu Excel']);
   });
 
   it('TC-DS-01, TC-DS-17: cột "Bố cục" ghi "Đã thiết kế" hoặc "Mặc định"', async () => {
@@ -122,6 +123,14 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     const plain = within(section).getByText('Báo giá dịch vụ').closest('tr') as HTMLElement;
     expect(within(designed).getByText('Đã thiết kế')).toBeTruthy();
     expect(within(plain).getByText('Mặc định')).toBeTruthy();
+  });
+
+  it('mở cấu hình mẫu Excel của công ty khi chưa có mẫu riêng', async () => {
+    mockTemplates.mockResolvedValue(rows);
+    await renderTemplates();
+    fireEvent.click(screen.getByRole('tab', { name: 'Mẫu Excel' }));
+    expect(await screen.findByText(/Chưa có mẫu riêng/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Thêm mẫu Excel' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('TC-P3PERM-03: không có crm.manage thì không có nút "Thiết kế bố cục"', async () => {

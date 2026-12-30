@@ -31,7 +31,7 @@ Dòng giá khung và đợt thanh toán nhập ở màn chi tiết.
 
 ## 3. Dòng giá khung
 
-Trong chi tiết hợp đồng `Nháp`, bấm `Thêm dòng giá khung`, chọn mặt hàng từ danh mục Kho, nhập `Giá khung trước VAT (VND)`, `Số lượng` (bỏ trống với hợp đồng khung, nguyên tắc), `Thuế suất (%)` (mặc định 10%). Tối đa 200 dòng.
+Trong chi tiết hợp đồng `Nháp`, bấm `Thêm dòng giá khung`, chọn mặt hàng từ danh mục Kho, nhập `Giá khung trước VAT (VND)`, `Số lượng` (bỏ trống với hợp đồng khung, nguyên tắc), `Thuế suất (%)` (mặc định 10%). Tối đa 1.000 dòng.
 
 ## 4. Đợt thanh toán
 

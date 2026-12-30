@@ -335,6 +335,39 @@ function setup(current: QuoteVersion, options: { currentVersion?: number; form?:
 }
 
 describe('QuoteService', () => {
+  it('kiểm quyền và trạng thái khi nhận phản hồi, không tin dòng trùng hay phiên bản cũ', async () => {
+    const { service, quotes } = setup(version('SENT'));
+    const row = {
+      lineId: 'line-1',
+      incoming: { name: 'Cáp', origin: '', unit: 'Cái', quantity: 8, material: 900000, labor: null },
+      quantity: true,
+      price: false,
+      remove: false,
+      add: false,
+    };
+    const req = { revision: 3, source: 'FEEDBACK' as const, sheet: 'Lần 1', file: 'test.xlsx', rows: [row] };
+    await expect(service.changes(lead, QUOTE_ID, 1, req)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.changes({ ...seller, canWriteQuote: false }, QUOTE_ID, 1, req)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    await expect(service.changes(seller, QUOTE_ID, 1, { ...req, revision: 2 })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.changes(seller, QUOTE_ID, 1, { ...req, rows: [row, row] })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.changes(seller, QUOTE_ID, 1, { ...req, rows: [{ ...row, lineId: 'other' }] })).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(quotes.saveVersion).not.toHaveBeenCalled();
+    await service.changes(seller, QUOTE_ID, 1, req);
+    expect(quotes.saveVersion.mock.calls[0][3]).toBe('NEW_VERSION');
+    expect(quotes.saveVersion.mock.calls[0][4].lines[0]).toMatchObject({ quantity: 8, unitPrice: 1000000 });
+  });
+  it('người khác không được đọc trao đổi, giả danh quản lý hoặc gửi phần trăm không hợp lệ', async () => {
+    const { service } = setup(version('DRAFT'));
+    const input = { revision: 3, signal: 'ADVICE' as const, text: 'Thử giảm giá', nextAt: null, reduction: 105 };
+    await expect(service.reviews({ ...seller, userId: TN }, QUOTE_ID)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.addReview(seller, QUOTE_ID, 1, input)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.addReview(lead, QUOTE_ID, 1, input)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
   it('TC-QUO-01/02/03: thêm dòng lấy mặt hàng, giá vốn từ danh mục Kho; dịch vụ không cần tồn', async () => {
     const { service, quotes } = setup(version('DRAFT', 1, []));
     await service.addLine(seller, QUOTE_ID, '1', { revision: 3, materialId: CAP, quantity: 10 });

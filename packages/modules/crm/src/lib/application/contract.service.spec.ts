@@ -145,6 +145,21 @@ describe('ContractService', () => {
     expect(expired.store.confirm).not.toHaveBeenCalled();
   });
 
+  it('hợp đồng nhập tay tối đa 1000 dòng', async () => {
+    const { service } = setup();
+    const create = (count: number) =>
+      service.create(actor(), {
+        type: 'SALE',
+        customerId: CUSTOMER,
+        title: 'Hợp đồng dài',
+        validFrom: '2026-01-01',
+        // Mỗi mặt hàng, đơn vị chỉ một dòng nên đổi đơn vị theo dòng.
+        lines: Array.from({ length: count }, (_, index) => ({ materialId: CAP, unit: `ĐV ${index}`, unitPrice: 1 })),
+      });
+    await create(1000);
+    await expect(create(1001)).rejects.toMatchObject({ code: 'TOO_MANY_LINES', message: 'Hợp đồng tối đa 1000 dòng.' });
+  });
+
   it('không có quyền hợp đồng: 403; sai revision: 409', async () => {
     const { service } = setup();
     await expect(service.confirm(actor({ canWriteContract: false }), ID, { revision: 3 })).rejects.toMatchObject({ statusCode: 403 });

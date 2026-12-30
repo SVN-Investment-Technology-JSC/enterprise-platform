@@ -62,6 +62,7 @@ import type { PipelineConfigProvider } from './pipeline-config.port.js';
 import { vietnamToday } from './pricing.service.js';
 import type {
   CustomerStore,
+  OpportunityPlacement,
   OpportunityRecord,
   OpportunityStore,
   PeopleDirectory,
@@ -264,6 +265,16 @@ export class OpportunityService {
       await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, customerId));
       throw new CrmNotFoundError('Không tìm thấy khách hàng.');
     }
+    const { record, placement } = await this.planCreation(actor, scope, request);
+    const id = await this.opportunities.createOpportunity(actor.tenantId, customerId, record, actor.userId, placement);
+    return this.hideEstimateCost(actor, await this.require(actor.tenantId, { kind: 'all' }, id));
+  }
+
+  /** Dùng chung sau khi kiểm quyền ghi và khách hàng, kể cả khi lập dự án kèm báo giá. Chưa ghi dữ liệu. */
+  async planCreation(actor: CrmActor, scope: CrmDataScope, request: CreateOpportunityRequest): Promise<{
+    record: OpportunityRecord;
+    placement: OpportunityPlacement;
+  }> {
     const record = opportunityRecord(canViewQuoteCost(actor) ? request : { ...request, estimateCostValue: undefined }, actor.userId);
     assertOwnerInScope(scope, record.ownerUserId);
     const pipeline = await this.selectPipeline(actor.tenantId, optionalId(request.pipelineId, 'luồng'), true);
@@ -276,14 +287,16 @@ export class OpportunityService {
     }
     const skips = validateCreationSkips(pipeline, start, request.skipStages);
     const plan = await this.buildPlan(actor.tenantId, pipeline, start.id, record.ownerUserId, skips);
-    const id = await this.opportunities.createOpportunity(actor.tenantId, customerId, record, actor.userId, {
-      pipelineId: pipeline.id,
-      stageId: start.id,
-      stageCode: start.code,
-      plan,
-      stageNames: Object.fromEntries(pipeline.stages.map((stage) => [stage.id, { code: stage.code, name: stage.name }])),
-    });
-    return this.hideEstimateCost(actor, await this.require(actor.tenantId, { kind: 'all' }, id));
+    return {
+      record,
+      placement: {
+        pipelineId: pipeline.id,
+        stageId: start.id,
+        stageCode: start.code,
+        plan,
+        stageNames: Object.fromEntries(pipeline.stages.map((stage) => [stage.id, { code: stage.code, name: stage.name }])),
+      },
+    };
   }
 
   async update(actor: CrmActor, id: string, request: UpdateOpportunityRequest): Promise<OpportunityDetail> {

@@ -17,3 +17,4 @@ export * from './lib/procedure-formula.js';
 export * from './lib/procedure-data-scope.js';
 export * from './lib/procedure-linked.js';
 export * from './lib/procedure-project-allocation.js';
+export * from './lib/procedure-inline-decision.js';

@@ -3,6 +3,7 @@
 import type { SalesOrderDetail } from '@enterprise-platform/contracts-crm';
 import { useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
+import { linePageSize } from '../components/pagination.model';
 import { errorMessage, orderAction } from '../crm-api';
 import { formatQuantity, orderCancelPlan, type CancelReturnRow } from '../fulfillment.model';
 import { formatMoney } from '../sales.model';
@@ -135,6 +136,7 @@ export function CancelOrderDialog({
             columns={RETURN_COLUMNS}
             rows={plan.returns}
             clientSort
+            clientPageSize={linePageSize(plan.returns.length)}
             noun="dòng"
           />
           <ul className={local.issueSummary} aria-label="Ảnh hưởng công nợ">

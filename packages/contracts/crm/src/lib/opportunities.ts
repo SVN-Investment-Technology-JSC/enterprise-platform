@@ -411,6 +411,11 @@ export interface ChangeOpportunityStageRequest {
   readonly version?: number;
 }
 
+/** Khoá so tên trong cùng khách hàng. Giữ số và dấu phân cách của mã công trình. */
+export function opportunityNameKey(name: string): string {
+  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g, 'd').trim().replace(/\s+/gu, ' ');
+}
+
 export interface OpportunityListQuery {
   /**
    * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi

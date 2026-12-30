@@ -510,4 +510,49 @@ integration('Giữ hàng trên PostgreSQL (INV-07, INV-08, T1-07 đến T1-11)',
     expect(created).toMatchObject({ status: 'RESERVED', referenceType: 'test', sourceType: undefined });
     expect(await balance(code)).toEqual({ quantity: 5, reserved: 2 });
   });
+
+  it('1000 dòng: giữ, gọi lại cùng khoá, nhả, giữ lại rồi lập yêu cầu xuất', async () => {
+    const codes: string[] = [];
+    for (let index = 0; index < 1000; index += 1) codes.push(await material(1));
+    const timed = async <T>(label: string, run: () => Promise<T>): Promise<T> => {
+      const started = Date.now();
+      const result = await run();
+      console.log(`[1000 dòng] ${label}: ${Date.now() - started} ms`);
+      return result;
+    };
+    const items = codes.map((materialCode) => ({ materialCode, quantityReserved: 1 }));
+    const request = { sourceId: randomUUID(), idempotencyKey: `big-${randomUUID()}`, expiresAt: future() };
+
+    const created = await timed('giữ hàng', () => reserve(items, request));
+    expect(created.items).toHaveLength(1000);
+    const replay = await timed('gọi lại cùng khoá', () => reserve(items, request));
+    expect(replay.id).toBe(created.id);
+    await timed('nhả giữ hàng', () => app.releaseReservation(sales, created.reservationCode));
+    expect(await balance(codes[999])).toEqual({ quantity: 1, reserved: 0 });
+
+    const held = await reserve(items);
+    const sourceId = randomUUID();
+    const issue = await timed('lập yêu cầu xuất', () =>
+      documents.createIssueRequest(clerk, {
+        idempotencyKey: `big-issue-${randomUUID()}`,
+        warehouseCode: 'KHO-A',
+        sourceType: 'crm_delivery',
+        sourceId,
+        lines: codes.map((materialCode) => ({ materialCode, quantity: 1, reservationId: held.id })),
+      }),
+    );
+    expect(issue.document.lines).toHaveLength(1000);
+
+    await timed('ghi sổ xuất kho', () => documents.post(clerk, issue.document.id));
+    expect(await balance(codes[999])).toEqual({ quantity: 0, reserved: 0 });
+    const returned = await timed('lập nhập trả', () =>
+      documents.createIssueReturn(clerk, issue.document.id, {
+        idempotencyKey: `big-return-${randomUUID()}`,
+        sourceType: 'crm_delivery',
+        sourceId,
+      }),
+    );
+    await timed('ghi sổ nhập trả', () => documents.post(clerk, returned.documentId));
+    expect(await balance(codes[999])).toEqual({ quantity: 1, reserved: 0 });
+  }, 600_000);
 });

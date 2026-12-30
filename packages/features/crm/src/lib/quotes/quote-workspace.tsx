@@ -2,7 +2,7 @@
 
 /**
  * Bố cục màn lập và sửa báo giá 2 cột (phase 3, plan 9.4; task P3C4-02, P3C4-05): trái nhập liệu, phải xem trước dính
- * khi cuộn, nút Huỷ / Lưu / Trình duyệt / Báo giá dưới xem trước. Màn dưới 1280 px chuyển thành hai tab, nút hành động
+ * khi cuộn, nút Huỷ / Lưu / Trình duyệt / Đã gửi khách dưới xem trước. Màn dưới 1280 px chuyển thành hai tab, nút hành động
  * xuống thanh dưới dính đáy vùng nội dung. Thành phần này chỉ sắp chỗ; logic lưu, tính giá, duyệt, gửi vẫn ở `QuoteEditor`.
  *
  * Kèm các hàm thuần cho xem trước: ghép thông tin chung đang nhập (chưa lưu) vào báo giá để dựng bố cục, và dựng một báo
@@ -161,6 +161,7 @@ export function QuoteActionBar({
   onSend: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [confirmingSend, setConfirmingSend] = useState(false);
   return (
     <>
       <button
@@ -188,10 +189,27 @@ export function QuoteActionBar({
         className={salesStyles.buttonPrimary}
         disabled={busy || !canSend}
         title={canSend ? 'Lưu (nếu có thay đổi) rồi đánh dấu đã gửi báo giá cho khách' : undefined}
-        onClick={onSend}
+        onClick={() => setConfirmingSend(true)}
       >
-        <SendHorizontal size={15} aria-hidden="true" /> Báo giá
+        <SendHorizontal size={15} aria-hidden="true" /> Đã gửi khách
       </button>
+      {confirmingSend ? (
+        <CrmDialog
+          open
+          title="Ghi nhận đã gửi báo giá cho khách?"
+          submitLabel="Ghi nhận đã gửi"
+          cancelLabel="Chưa gửi"
+          onClose={() => setConfirmingSend(false)}
+          onSubmit={() => {
+            setConfirmingSend(false);
+            onSend();
+          }}
+        >
+          <p className={salesStyles.muted}>
+            Hệ thống không tự gửi, hãy xuất PDF hoặc Excel và gửi trước. Sau bước này không quay lại được trạng thái Đã duyệt.
+          </p>
+        </CrmDialog>
+      ) : null}
       {confirming ? (
         <CrmDialog
           open

@@ -110,6 +110,15 @@ describe('Thiết bị của dòng (Testinghub)', () => {
 });
 
 describe('QuoteLinesTable (P3C4-04)', () => {
+  it('bảng trống chỉ nhắc nhập từ tệp Excel khi nhập được', () => {
+    const hint = 'Chọn từ danh mục, gõ tay, hoặc nhập từ tệp Excel.';
+    setup({ lines: [] });
+    expect(screen.queryByText(hint)).toBeNull();
+    cleanup();
+    setup({ lines: [], importAvailable: true });
+    expect(screen.getByText(hint)).toBeTruthy();
+  });
+
   it('menu theo quyền sửa: Nháp có Thêm / Hiệu chỉnh / Chèn / Xoá; không còn Nháp chỉ có Xem', () => {
     expect(lineMenuItems(true)).toEqual(['add', 'edit', 'insert', 'remove']);
     expect(lineMenuItems(false)).toEqual(['view']);

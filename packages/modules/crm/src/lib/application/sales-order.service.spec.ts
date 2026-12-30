@@ -581,6 +581,15 @@ describe('SalesOrderService: bảng giá của đơn (A7)', () => {
     expect(store.createOrder.mock.calls[0][1]).toMatchObject({ source: 'DIRECT', priceListId: null, lines: [], totals: { totalAmount: 110_000 } });
   });
 
+  it('đơn nhập tay tối đa 1000 dòng', async () => {
+    const { store, service } = setup();
+    const create = (count: number) =>
+      service.create(actor(), { customerId: CUSTOMER, priceListId: PL, lines: Array.from({ length: count }, () => ({ materialId: CAP, quantity: 1 })) });
+    await create(1000);
+    expect(store.createOrder.mock.calls[0][1].lines).toHaveLength(1000);
+    await expect(create(1001)).rejects.toMatchObject({ code: 'TOO_MANY_LINES', message: 'Mỗi đơn tối đa 1000 dòng.' });
+  });
+
   it('đơn trực tiếp chọn bảng giá: giá theo bảng đã chọn; bảng sai, không có, đã tắt thì 400', async () => {
     const { store, service } = setup();
     await service.create(actor(), { customerId: CUSTOMER, priceListId: PL2, lines: [{ materialId: CAP, quantity: 1 }] });

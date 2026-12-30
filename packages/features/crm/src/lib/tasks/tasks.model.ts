@@ -18,8 +18,6 @@ import {
 
 /** Đường dẫn trang Việc cần xử lý; Quy trình quay về đây sau khi thao tác (`returnTo`). */
 export const CRM_TASKS_PATH = '/modules/crm#tasks';
-/** Đường dẫn danh sách báo giá, đích quay về khi mở việc từ khối "Cần tôi duyệt". */
-export const CRM_QUOTES_PATH = '/modules/crm#quotes';
 /** Gốc đường dẫn của phân hệ, ghép với hash hiện tại để làm `returnTo`. */
 export const CRM_BASE_PATH = '/modules/crm';
 

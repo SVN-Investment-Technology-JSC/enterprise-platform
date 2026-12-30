@@ -11,6 +11,13 @@ import {
 } from '../application/fulfillment.port.js';
 import { CrmError } from '../domain/crm.error.js';
 
+/**
+ * Giữ hàng, yêu cầu xuất của đơn đến 1000 dòng: Kho ghi từng dòng nên lâu hơn các lệnh khác. Thấp hơn hạn 60 giây của
+ * gateway.
+ */
+const BULK_WRITE_TIMEOUT_MS = 45_000;
+const DEFAULT_TIMEOUT_MS = 10_000;
+
 /** Kho không trả lời: không đoán kết quả giữ hàng, xuất kho. */
 export const inventoryWriteUnavailable = () =>
   new CrmError('INVENTORY_UNAVAILABLE', 'Không kết nối được Kho. Vui lòng thử lại sau.', 503);
@@ -58,6 +65,7 @@ export class HttpInventoryClient implements InventoryClient {
           quantityReserved: line.quantity,
         })),
       },
+      BULK_WRITE_TIMEOUT_MS,
     );
     if (typeof body.id !== 'string' || typeof body.reservationCode !== 'string') throw inventoryWriteUnavailable();
     return {
@@ -77,6 +85,7 @@ export class HttpInventoryClient implements InventoryClient {
       tenantId,
       '/v1/internal/issue-requests',
       { ...request, docType: 'ISSUE_SALES' },
+      BULK_WRITE_TIMEOUT_MS,
     );
     if (typeof body.documentId !== 'string' || typeof body.documentCode !== 'string') throw inventoryWriteUnavailable();
     return { documentId: body.documentId, documentCode: body.documentCode, status: typeof body.status === 'string' ? body.status : 'DRAFT' };
@@ -138,11 +147,17 @@ export class HttpInventoryClient implements InventoryClient {
       }));
   }
 
-  protected post<T>(tenantId: string, path: string, payload: unknown): Promise<T> {
-    return this.send<T>(tenantId, 'POST', path, payload);
+  protected post<T>(tenantId: string, path: string, payload: unknown, timeoutMs?: number): Promise<T> {
+    return this.send<T>(tenantId, 'POST', path, payload, timeoutMs);
   }
 
-  protected async send<T>(tenantId: string, method: 'GET' | 'POST', path: string, payload?: unknown): Promise<T> {
+  protected async send<T>(
+    tenantId: string,
+    method: 'GET' | 'POST',
+    path: string,
+    payload?: unknown,
+    timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  ): Promise<T> {
     const token = this.token();
     if (!token) throw inventoryWriteUnavailable();
     let response: Response;
@@ -156,7 +171,7 @@ export class HttpInventoryClient implements InventoryClient {
         },
         ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}),
         redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw inventoryWriteUnavailable();

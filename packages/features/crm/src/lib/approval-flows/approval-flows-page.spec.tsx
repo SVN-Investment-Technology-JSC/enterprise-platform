@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { CRM_NO_CAPABILITIES, type ApprovalFlow, type ApprovalFlowOptions, type ApprovalFlowSummary, type CrmCapabilities } from '@enterprise-platform/contracts-crm';
+import { CRM_NO_CAPABILITIES, type ApprovalBinding, type ApprovalFlow, type ApprovalFlowOptions, type ApprovalFlowSummary, type CrmCapabilities } from '@enterprise-platform/contracts-crm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ApprovalFlowsPage } from './approval-flows-page';
@@ -139,6 +139,7 @@ const mockApi = {
   setApprovalFlowStatus: jest.fn(),
   cloneApprovalFlow: jest.fn(),
   deleteApprovalFlow: jest.fn(),
+  listApprovalBindings: jest.fn(),
 };
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
@@ -153,6 +154,7 @@ jest.mock('../crm-api', () => ({
       'setApprovalFlowStatus',
       'cloneApprovalFlow',
       'deleteApprovalFlow',
+      'listApprovalBindings',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));
@@ -243,6 +245,20 @@ const CATALOG: ApprovalFlowOptions = {
   quoteTypes: [],
 };
 
+const quoteBinding = (patch: Partial<ApprovalBinding> = {}): ApprovalBinding => ({
+  kind: 'QUOTE',
+  mode: 'DIRECT',
+  procedureDefinitionId: null,
+  procedureDefinitionName: null,
+  updatedAt: null,
+  ...patch,
+});
+const FLOW_BINDING = quoteBinding({ mode: 'PROCEDURE', procedureDefinitionId: 'def-1', flowId: 'f1', flowName: 'Duyệt báo giá chuẩn' });
+const BY_THRESHOLD = 'Báo giá đang duyệt theo: Ngưỡng duyệt (không dùng quy trình)';
+const BY_FLOW = 'Báo giá đang duyệt theo: quy trình “Duyệt báo giá chuẩn”';
+const PAUSED_TOAST = 'Đã tạm dừng. Báo giá trình từ giờ duyệt theo Ngưỡng duyệt; hồ sơ đang duyệt vẫn chạy tiếp.';
+const thresholdLink = () => screen.getByRole('link', { name: 'Ngưỡng duyệt' }).getAttribute('href');
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockCapabilities = FULL;
@@ -255,6 +271,7 @@ beforeEach(() => {
   mockApi.createApprovalFlowFromPolicy.mockResolvedValue(flow({ id: 'f8', status: 'PAUSED' }));
   mockApi.cloneApprovalFlow.mockResolvedValue(flow({ id: 'f7' }));
   mockApi.deleteApprovalFlow.mockResolvedValue(undefined);
+  mockApi.listApprovalBindings.mockResolvedValue([FLOW_BINDING]);
 });
 
 async function renderList(onOpenFlow = jest.fn()) {
@@ -338,25 +355,59 @@ describe('Danh sách Quy trình duyệt', () => {
     expect(within(row).getByRole('button', { name: /Mở sơ đồ/ })).toBeTruthy();
   });
 
-  it('chưa có luồng nào: giải thích vẫn duyệt theo ngưỡng như cũ', async () => {
+  it('chưa có luồng nào: dòng trạng thái ghi duyệt theo ngưỡng, có nút Ngưỡng duyệt', async () => {
     mockApi.listApprovalFlows.mockResolvedValue([]);
+    mockApi.listApprovalBindings.mockResolvedValue([quoteBinding()]);
     render(<ApprovalFlowsPage onOpenFlow={jest.fn()} />);
     expect(await screen.findByText('Chưa có quy trình duyệt nào')).toBeTruthy();
     expect(screen.getByText(/Chưa có quy trình thì hợp đồng, đơn bán không cần duyệt/)).toBeTruthy();
-    // Báo giá chưa có quy trình: một dòng ghi chú, nút tạo và lối mở Ngưỡng duyệt.
-    expect(screen.getByText('Báo giá chưa có quy trình duyệt')).toBeTruthy();
-    expect(screen.getByText(/Báo giá vượt ngưỡng duyệt theo cách mặc định/)).toBeTruthy();
-    expect((screen.getByRole('link', { name: 'Ngưỡng duyệt' }) as HTMLAnchorElement).getAttribute('href')).toBe('#settings/approval-flows/thresholds');
+    expect(await screen.findByText(BY_THRESHOLD)).toBeTruthy();
+    expect(thresholdLink()).toBe('#settings/approval-flows/thresholds');
   });
 
-  it('đã có luồng Báo giá thì không hiện ghi chú; tạo mới cho mọi đối tượng cần duyệt', async () => {
+  it('đã có luồng Báo giá: dòng trạng thái ghi tên quy trình, vẫn có nút Ngưỡng duyệt', async () => {
+    await renderList();
+    expect(await screen.findByText(BY_FLOW)).toBeTruthy();
+    expect(thresholdLink()).toBe('#settings/approval-flows/thresholds');
+  });
+
+  it('cấu hình cũ gắn sẵn quy trình: không ghi là không dùng quy trình; không đọc được thì nói chưa xác định', async () => {
+    mockApi.listApprovalBindings.mockResolvedValue([quoteBinding({ mode: 'PROCEDURE', procedureDefinitionId: 'old', procedureDefinitionName: 'Duyệt giá cũ' })]);
+    const view = render(<ApprovalFlowsPage onOpenFlow={jest.fn()} />);
+    expect(await screen.findByText('Báo giá đang duyệt theo: Ngưỡng duyệt; báo giá vượt ngưỡng đi theo quy trình “Duyệt giá cũ” đã gắn từ trước')).toBeTruthy();
+    expect(screen.queryByText(BY_THRESHOLD)).toBeNull();
+    view.unmount();
+
+    mockApi.listApprovalBindings.mockRejectedValue(new Error('mất mạng'));
+    render(<ApprovalFlowsPage onOpenFlow={jest.fn()} />);
+    expect(await screen.findByText('Chưa xác định được cách duyệt báo giá hiện tại.')).toBeTruthy();
+    expect(thresholdLink()).toBe('#settings/approval-flows/thresholds');
+  });
+
+  it('tạm dừng luồng Báo giá: thông báo và dòng trạng thái chuyển sang Ngưỡng duyệt; luồng khác giữ thông báo ngắn', async () => {
+    mockApi.listApprovalFlows.mockResolvedValue([summary(), summary({ id: 'f3', name: 'Duyệt công nợ', kind: 'ORDER_CREDIT' })]);
     const { section } = await renderList();
-    expect(screen.queryByText('Báo giá chưa có quy trình duyệt')).toBeNull();
-    expect(section).toBeTruthy();
+    expect(await screen.findByText(BY_FLOW)).toBeTruthy();
+    fireEvent.click(within(rowOf(section, 'Duyệt công nợ')).getByRole('switch'));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã tạm dừng luồng.'));
+
+    mockApi.listApprovalBindings.mockResolvedValue([quoteBinding()]);
+    fireEvent.click(await within(section).findByRole('switch', { name: 'Tạm dừng luồng Duyệt báo giá chuẩn' }));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(PAUSED_TOAST));
+    expect(await screen.findByText(BY_THRESHOLD)).toBeTruthy();
+  });
+
+  it('tạo mới cho mọi đối tượng cần duyệt; tạo quy trình mẫu thì nhắc chọn người thay thế', async () => {
+    await renderList();
     fireEvent.click(screen.getByRole('button', { name: /Tạo quy trình/ }));
     const dialog = screen.getByRole('dialog', { name: 'Tạo quy trình duyệt' });
     const options = within(within(dialog).getByLabelText('Đối tượng duyệt')).getAllByRole('option').map((option) => option.textContent);
     expect(options).toEqual(expect.arrayContaining(['Báo giá', 'Hợp đồng bán', 'Đơn bán', 'Đơn bán vượt hạn mức công nợ']));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Tạo từ cách duyệt hiện tại/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Tạo từ cách duyệt hiện tại' })).getByRole('button', { name: 'Tạo' }));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã tạo quy trình mẫu (Tạm dừng). Chọn người thay thế khi không có quản lý, Lưu rồi Kích hoạt.'));
   });
 
   it('trang Ngưỡng duyệt mở được khi chưa có luồng, có nút quay lại', async () => {
@@ -397,6 +448,13 @@ describe('Trình thiết kế sơ đồ', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tạm dừng/ }));
     await waitFor(() => expect(mockApi.setApprovalFlowStatus).toHaveBeenCalledWith('f1', 'PAUSED'));
     expect(await screen.findByText('Tạm dừng', { selector: 'span' })).toBeTruthy();
+  });
+
+  it('tạm dừng từ sơ đồ luồng Báo giá: thông báo nói rõ từ giờ duyệt theo Ngưỡng duyệt', async () => {
+    mockApi.listApprovalBindings.mockResolvedValue([quoteBinding()]);
+    await renderDesigner();
+    fireEvent.click(screen.getByRole('button', { name: /Tạm dừng/ }));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(PAUSED_TOAST));
   });
 
   it('thêm bước duyệt giữa các nút, chọn người rồi lưu: gửi sơ đồ mới kèm phiên bản đang sửa', async () => {
@@ -477,14 +535,13 @@ describe('Trình thiết kế sơ đồ', () => {
     expect(within(dialog).queryByRole('button', { name: /Thêm người duyệt/ })).toBeNull();
   });
 
-  it('thẻ Ngưỡng chỉ có ở luồng Báo giá', async () => {
+  it('sơ đồ không còn thẻ Ngưỡng: ngưỡng chỉ sửa ở trang Ngưỡng duyệt', async () => {
     await renderDesigner();
-    fireEvent.click(screen.getByRole('tab', { name: 'Ngưỡng' }));
-    expect(screen.getByText('Bảng ngưỡng')).toBeTruthy();
-    expect(screen.getByText(/Ngưỡng là một phần của luồng duyệt Báo giá/)).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Sơ đồ', 'Lịch sử']);
+    expect(screen.queryByText('Bảng ngưỡng')).toBeNull();
   });
 
-  it('luồng Hợp đồng bán: không có thẻ Ngưỡng; điều kiện có trường của hợp đồng', async () => {
+  it('luồng Hợp đồng bán: điều kiện có trường của hợp đồng', async () => {
     mockApi.loadApprovalFlow.mockResolvedValue(
       flow({
         kind: 'CONTRACT',
@@ -496,7 +553,6 @@ describe('Trình thiết kế sơ đồ', () => {
       }),
     );
     const { diagram } = await renderDesigner();
-    expect(screen.queryByRole('tab', { name: 'Ngưỡng' })).toBeNull();
     expect(within(diagram).getByText('Giá trị hợp đồng ≤ 1.000.000.000 đ')).toBeTruthy();
     fireEvent.click(within(diagram).getByRole('button', { name: 'Điều kiện Hợp đồng lớn' }));
     const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });

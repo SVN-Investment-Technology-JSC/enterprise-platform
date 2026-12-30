@@ -24,6 +24,7 @@ import type {
 } from '@enterprise-platform/contracts-crm';
 import type { CrmCustomerReference } from '@enterprise-platform/contracts-integration';
 import type { CustomerCodeRule } from '../domain/customer-code.js';
+import type { NewQuoteRecord } from './quote-store.port.js';
 import type { KeysetCursor } from '../domain/pagination.js';
 import type { PlannedStage } from '../domain/stage-plan.js';
 import type { CrmDataScope } from './data-scope.js';
@@ -412,6 +413,14 @@ export interface OpportunityStore {
     record: OpportunityRecord,
     actorId: string,
     placement: OpportunityPlacement,
+  ): Promise<string>;
+  /** Tạo cả dự án và báo giá đầu tiên trong một giao dịch. Trả id báo giá. */
+  createOpportunityWithQuote(
+    tenantId: string,
+    record: OpportunityRecord,
+    placement: OpportunityPlacement,
+    quote: NewQuoteRecord,
+    actorId: string,
   ): Promise<string>;
   /** Cơ hội có báo giá Khách chấp nhận không (đọc trước để nêu đủ điều kiện thiếu). */
   hasAcceptedQuote(tenantId: string, opportunityId: string): Promise<boolean>;

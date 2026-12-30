@@ -1,5 +1,6 @@
 import type {
   AddQuoteFollowerRequest,
+  QuoteExcelSettings,
   AddQuoteLinkRequest,
   AddQuoteLinesRequest,
   CustomFieldDefinition,
@@ -39,6 +40,8 @@ import type {
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
   QuoteRevisionRequest,
+  QuoteChangesRequest,
+  QuoteNoteRequest,
   QuoteSummary,
   SaveApprovalBindingRequest,
   SaveQuoteLineRequest,
@@ -213,6 +216,31 @@ export class QuotesController {
     return runCrm(() => this.quotes.recalculate(crmActor(request), id, versionNo, body(payload)));
   }
 
+  @Get('quotes/:id/reviews')
+  reviews(@Req() request: CrmRequest, @Param('id') id: string) {
+    return runCrm(() => this.quotes.reviews(crmActor(request), id));
+  }
+
+  @Post('quotes/:id/versions/:versionNo/reviews')
+  addReview(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Param('versionNo') versionNo: string,
+    @Body() payload: Payload<QuoteNoteRequest>,
+  ) {
+    return runCrm(() => this.quotes.addReview(crmActor(request), id, versionNo, body(payload)));
+  }
+
+  @Post('quotes/:id/versions/:versionNo/changes')
+  changes(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Param('versionNo') versionNo: string,
+    @Body() payload: Payload<QuoteChangesRequest>,
+  ) {
+    return runCrm(() => this.quotes.changes(crmActor(request), id, versionNo, body(payload)));
+  }
+
   @Post('quotes/:id/versions/:versionNo/revise')
   revise(
     @Req() request: CrmRequest,
@@ -263,6 +291,16 @@ export class QuotesController {
 @Controller('v1')
 export class QuoteFormController {
   constructor(@Inject(QuoteFormService) private readonly form: QuoteFormService) {}
+
+  @Get('quote-excel-templates')
+  excelSettings(@Req() request: CrmRequest) {
+    return runCrm(() => this.form.excelSettings(crmActor(request)));
+  }
+
+  @Put('quote-excel-templates')
+  saveExcelSettings(@Req() request: CrmRequest, @Body() payload: Payload<QuoteExcelSettings>) {
+    return runCrm(() => this.form.saveExcelSettings(crmActor(request), body(payload)));
+  }
 
   @Get('quote-templates')
   templates(@Req() request: CrmRequest, @Query('includeInactive') includeInactive?: string): Promise<QuoteTemplate[]> {

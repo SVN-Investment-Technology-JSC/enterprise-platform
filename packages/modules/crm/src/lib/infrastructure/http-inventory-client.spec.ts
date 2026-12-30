@@ -44,6 +44,17 @@ describe('HttpInventoryClient (giữ hàng, yêu cầu xuất qua API nội bộ
     ).rejects.toMatchObject({ statusCode: 409, code: 'RESERVATION_INSUFFICIENT_STOCK', details: { shortages: [expect.objectContaining({ available: 5 })] } });
   });
 
+  it('giữ hàng, yêu cầu xuất chờ 45 giây; lệnh khác giữ 10 giây', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    global.fetch = jest.fn(async () => new Response(JSON.stringify({ id: 'r', reservationCode: 'GH', documentId: 'd', documentCode: 'PX' }))) as unknown as typeof fetch;
+    const client = new HttpInventoryClient('http://inv', () => 'token');
+    await client.reserve('t1', { idempotencyKey: 'k', sourceType: 'crm_order', sourceId: 'o', expiresAt: 'x', lines: [] });
+    await client.createIssueRequest('t1', { idempotencyKey: 'k', warehouseCode: 'KHO-1', sourceType: 'crm_delivery', sourceId: 'd', lines: [] });
+    await client.release('t1', 'GH');
+    expect(timeout.mock.calls).toEqual([[45_000], [45_000], [10_000]]);
+    timeout.mockRestore();
+  });
+
   it('lỗi hạ tầng, 5xx, thiếu token thành 503', async () => {
     global.fetch = reply(502, {}) as unknown as typeof fetch;
     await expect(new HttpInventoryClient('http://inv', () => 'token').release('t1', 'GH001')).rejects.toMatchObject({ statusCode: 503 });
