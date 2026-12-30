@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ChatConversationView, ChatMessageView } from '@enterprise-platform/contracts-chat';
 import { chatApi } from './chat-api';
-import { ChatGlobalSearchResults, ChatMyGroupsDialog, ChatSearchTabs, highlightMatch, isGlobalSearchQuery } from './global-search';
+import { CHAT_SEARCH_LABELS_VI, ChatGlobalSearchResults, ChatMyGroupsDialog, ChatSearchTabs, highlightMatch, isGlobalSearchQuery, type ChatSearchProvider } from './global-search';
 
 jest.mock('./chat-api', () => ({ chatApi: { searchAllMessages: jest.fn(), searchAllFiles: jest.fn(), myGroups: jest.fn() } }));
 jest.mock('./conversation-avatar', () => ({ ConversationAvatar: () => <span data-avatar="" /> }));
@@ -121,6 +121,34 @@ describe('Tìm kiếm như Zalo (ô tìm của danh sách chat)', () => {
       jest.advanceTimersByTime(320);
     });
     await waitFor(() => expect(screen.getByText('Không tìm thấy file phù hợp.')).toBeTruthy());
+  });
+
+  it('nguồn ngoài (chat khách): dòng do nguồn dựng, người gửi theo senderName, "Bạn"/"You" khi là mình, chữ theo ngôn ngữ truyền vào', async () => {
+    const provider: ChatSearchProvider = {
+      messages: jest.fn().mockResolvedValue({
+        rows: [
+          { key: 'k1', conversationId: 'c9', messageId: 'k1', title: 'Công ty ABC', senderId: 'staff-1', senderName: 'Lan (CSKH)', body: 'Đã gửi thông báo', createdAt: new Date().toISOString() },
+          { key: 'k2', conversationId: 'c9', messageId: 'k2', title: 'Công ty ABC', senderId: ME, senderName: 'Tên khác', body: 'thong bao nhan duoc', createdAt: new Date().toISOString() },
+        ],
+        hasMore: true,
+        next: 'k2',
+      }),
+      files: jest.fn().mockResolvedValue({ rows: [], hasMore: false }),
+    };
+    const onOpen = jest.fn();
+    const en = { ...CHAT_SEARCH_LABELS_VI, you: 'You', more: 'Load more', messages: 'Messages' };
+    render(<ChatGlobalSearchResults kind="messages" query="thong bao" onOpen={onOpen} source={{ conversations: [], titleOf: () => '', nameOf: () => '?', me: ME }} provider={provider} labels={en} />);
+    await act(async () => {
+      jest.advanceTimersByTime(320);
+    });
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+    expect(api.searchAllMessages).not.toHaveBeenCalled();
+    expect(provider.messages).toHaveBeenCalledWith('thong bao', null);
+    expect(screen.getAllByRole('listitem')[0].textContent).toContain('Lan (CSKH): Đã gửi thông báo');
+    expect(screen.getAllByRole('listitem')[1].textContent).toContain('You: thong bao');
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('listitem')[0]);
+    expect(onOpen).toHaveBeenCalledWith('c9', 'k1');
   });
 
   it('Nhóm của tôi: tiêu đề có số nhóm, nhãn "Đã ẩn", tìm không dấu, bấm mở nhóm', async () => {

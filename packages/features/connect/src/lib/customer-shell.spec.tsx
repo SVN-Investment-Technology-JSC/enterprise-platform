@@ -31,6 +31,14 @@ jest.mock('./account-settings-api', () => ({
   accountApi: { me: jest.fn(), companyToken: jest.fn(() => Promise.resolve({})), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})), sessions: jest.fn(() => Promise.resolve([])), privacy: jest.fn(() => Promise.reject(new Error('x'))) },
   companySettingsApi: { privacy: jest.fn(() => Promise.reject(new Error('x'))), updateName: jest.fn(), clearAll: jest.fn(), storage: jest.fn(), exportUrl: (id: string) => `/x/${id}.pdf` },
 }));
+// Tìm tin / tệp trên mọi hội thoại (API phía khách); các thao tác tin khác không dùng ở vỏ cổng thì treo.
+const mockSearch = jest.fn();
+const mockSearchFiles = jest.fn();
+jest.mock('./message-actions-api', () => ({
+  messageActionsApi: () => new Proxy({ search: (...args: unknown[]) => mockSearch(...args), searchFiles: (...args: unknown[]) => mockSearchFiles(...args) } as Record<string, unknown>, {
+    get: (target, key) => (key in target ? target[key as string] : () => new Promise(() => undefined)),
+  }),
+}));
 const { customerApi, createBackend } = require('./connect-api') as { customerApi: { portal: jest.Mock; me: jest.Mock }; createBackend: jest.Mock };
 const { accountApi } = require('./account-settings-api') as { accountApi: { me: jest.Mock; companyToken: jest.Mock; updateProfile: jest.Mock } };
 
@@ -106,6 +114,41 @@ describe('Vỏ cổng khách: Công việc theo doanh nghiệp của tài khoả
     expect(accountApi.companyToken).toHaveBeenCalledWith('abc');
     // Nhiều doanh nghiệp: thanh tiêu đề có nút quay về danh sách doanh nghiệp.
     expect(screen.getByRole('button', { name: 'Về danh sách doanh nghiệp' })).toBeTruthy();
+  });
+});
+
+describe('Vỏ cổng khách: ô tìm như chat nội bộ (Tất cả · Liên hệ · Tin nhắn · File)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    accountApi.me.mockResolvedValue(null);
+  });
+
+  it('gõ từ 2 ký tự: có tab; tin và tệp tìm trên máy chủ, không phân biệt dấu; bấm tin mở đúng hội thoại; tab Tin nhắn có "Xem thêm"', async () => {
+    enterCompany(channels());
+    mockSearch.mockResolvedValue({
+      hits: [{ message: { id: 'm9', conversationId: 'kt', senderId: 's1', senderName: 'Chị Lan', kind: 'text', body: 'Gửi anh THÔNG BÁO công nợ', attachments: [], isDeleted: false, createdAt: '2026-12-20T09:00:00Z' }, conversation: { id: 'kt', kind: 'direct', title: 'Kế toán – Công nợ' } }],
+      hasMore: true,
+      nextBefore: 'm9',
+    });
+    mockSearchFiles.mockResolvedValue({
+      hits: [{ conversation: { id: 'main', kind: 'direct', title: 'Chị Lan' }, messageId: 'm7', senderId: 'me', senderType: 'customer', senderName: 'Nguyễn Hùng', createdAt: '2026-12-20T09:00:00Z', attachment: { id: 'f1', fileName: 'Thong_Bao_No.pdf', contentType: 'application/pdf', sizeBytes: 4096, isImage: false } }],
+      hasMore: false,
+    });
+    render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} />);
+    await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm kiếm hội thoại, đơn hàng' }), { target: { value: 'thong bao' } });
+    const tabs = within(screen.getByRole('tablist', { name: 'Kết quả tìm kiếm' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tất cả', 'Liên hệ', 'Tin nhắn', 'File']);
+    const mark = await screen.findByText('THÔNG BÁO', {}, { timeout: 3000 });
+    expect(mockSearch).toHaveBeenCalledWith('thong bao', null, 20);
+    expect(mark.closest('button')?.textContent).toContain('Chị Lan: Gửi anh');
+    await waitFor(() => expect(screen.getByText(/4 KB · Bạn · Chị Lan/)).toBeTruthy());
+    expect(mockSearchFiles).toHaveBeenCalledWith('thong bao', 30);
+    fireEvent.click(screen.getByRole('tab', { name: 'Tin nhắn' }));
+    expect(await screen.findByRole('button', { name: 'Xem thêm' }, { timeout: 3000 })).toBeTruthy();
+    fireEvent.click((await screen.findByText('THÔNG BÁO', {}, { timeout: 3000 })).closest('button') as HTMLElement);
+    expect(await screen.findByText('Đang mở kt')).toBeTruthy();
   });
 });
 

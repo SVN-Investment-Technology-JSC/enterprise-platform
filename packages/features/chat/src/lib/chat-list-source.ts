@@ -1,3 +1,4 @@
+import type { ChatSearchProvider } from './global-search';
 import { isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
 import type { ComponentType, ReactNode } from 'react';
 import { comparePinned, type MenuItemSpec } from './conversation-prefs';
@@ -152,6 +153,15 @@ export interface ChatListSource {
   readonly Thread: ComponentType<{ readonly id: string; readonly me: ChatListViewer; readonly onBack: () => void; readonly onChanged: () => void; readonly onOpen?: (id: string) => void }>;
   /** Thao tác trên từng mục (menu như hội thoại nội bộ). Vắng: menu của dòng chỉ có "Mở trò chuyện" như trước. */
   readonly actions?: ChatListActions;
+  /**
+   * Ô tìm của tab Khách hàng y như tab Nội bộ (Tất cả · Liên hệ · Tin nhắn · File): tin và tệp trên các mục của nguồn, tìm trên máy chủ, không phân biệt dấu.
+   * `focus` xin khung của nguồn cuộn tới tin (gọi trước khi mở mục; khung đang mở đúng mục đó cũng nhận). Vắng: tab Khách hàng chỉ lọc theo tên như cũ.
+   */
+  readonly search?: ChatListSearch;
+}
+
+export interface ChatListSearch extends ChatSearchProvider {
+  readonly focus: (id: string, messageId: string) => void;
 }
 
 let current: ChatListSource | null = null;

@@ -1,4 +1,7 @@
 import {
+  CONNECT_FILE_SEARCH_PAGE,
+  CONNECT_FILE_SEARCH_PAGE_MAX,
+  CONNECT_FILE_SEARCH_SCAN,
   CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_SEARCH_MIN_LENGTH,
   QUICK_REPLY_BODY_MAX,
@@ -7,6 +10,8 @@ import {
   cleanMessageText,
   foldQuickReplyText,
   normalizeQuickReplyShortcut,
+  type ConnectFileSearchHit,
+  type ConnectFileSearchPage,
   type ConnectMarkUnreadResponse,
   type ConnectMessageConversationRef,
   type ConnectMessageSearchPage,
@@ -30,7 +35,7 @@ import type { RateStore } from './connect-rate-limiter.js';
 import { staffCan, type StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
 import { foldSql } from './connect-fold-sql.js';
-import { blindSearchCondition, collectSearchMatches } from '@enterprise-platform/platform-chat/message-crypto';
+import { blindSearchCondition, collectSearchMatches, containsFoldedWords } from '@enterprise-platform/platform-chat/message-crypto';
 import {
   countQuickReplies,
   isUniqueViolation,
@@ -379,6 +384,55 @@ export class ConnectMessageActions {
       hasMore,
       nextBefore: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     };
+  }
+
+  /**
+   * Tìm TỆP theo tên trên các hội thoại `conversationIds` (cùng phạm vi với {@link search}), như tab "File" của chat nội bộ: xét {@link CONNECT_FILE_SEARCH_SCAN}
+   * tệp mới nhất, giải mã tên rồi so KHÔNG phân biệt dấu theo từ ("thong bao" ra "Thong_Bao_Ford.docx"). Bỏ tin đã thu hồi, đã "Xoá với tôi", trước mốc xoá
+   * lịch sử phía mình, quá hạn tự xoá và (khách) ngoài mốc "Lưu lịch sử chat".
+   */
+  async searchFiles(tenantId: string, viewer: Viewer, conversationIds: readonly string[], query: { q?: unknown; limit?: unknown }): Promise<ConnectFileSearchPage> {
+    const text = searchText(query.q);
+    if (!text || conversationIds.length === 0) return { hits: [], hasMore: false };
+    await this.throttle('search', tenantId, viewer);
+    const db = await this.databases.pool(tenantId);
+    const limit = Math.min(Math.max(Number(query.limit) || CONNECT_FILE_SEARCH_PAGE, 1), CONNECT_FILE_SEARCH_PAGE_MAX);
+    const ready = await this.chat.actionsSchema.ready(tenantId, db);
+    const columns = await this.chat.privacy.columns(tenantId, db);
+    const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
+    const rows = await store.openAttachmentRows(db, (await db.query<{
+      id: string; message_id: string; conversation_id: string; file_name: string; content_type: string; size_bytes: string; is_image: boolean;
+      sender_type: 'staff' | 'customer' | 'system'; sender_id: string | null; sender_name: string; created_at: Date;
+    }>(
+      `SELECT a.id, a.message_id, m.conversation_id, a.file_name, a.content_type, a.size_bytes::text, a.is_image, m.sender_type, m.sender_id, m.sender_name, m.created_at
+         FROM connect_schema.attachments a
+         JOIN connect_schema.messages m ON m.id = a.message_id
+         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+        WHERE m.conversation_id = ANY($3::uuid[]) AND a.completed AND m.deleted_at IS NULL AND m.seq > coalesce(p.cleared_seq, 0)
+          AND ${liveMessageSql('m', columns)} AND ($4::timestamptz IS NULL OR m.created_at >= $4)${notHiddenSql(ready, 'm', '$1', '$2')}
+        ORDER BY m.created_at DESC, a.id
+        LIMIT $5`,
+      [viewer.type, viewer.id, conversationIds, cutoff, CONNECT_FILE_SEARCH_SCAN],
+    )).rows);
+    const matched: typeof rows = [];
+    for (const row of rows) {
+      if (!containsFoldedWords(row.file_name, text)) continue;
+      matched.push(row);
+      if (matched.length > limit) break;
+    }
+    const page = matched.slice(0, limit);
+    const refs = await this.conversationRefs(tenantId, viewer, page.map((row) => row.conversation_id));
+    // Tên người gửi lưu sẵn trên tin (như `senderName` của tin nhắn), không mã hoá.
+    const hits: ConnectFileSearchHit[] = page.map((row) => ({
+      conversation: refs.get(row.conversation_id) ?? { id: row.conversation_id, kind: 'direct', title: 'Cuộc trò chuyện' },
+      messageId: row.message_id,
+      senderId: row.sender_id ?? '',
+      senderType: row.sender_type,
+      senderName: row.sender_name,
+      createdAt: store.iso(row.created_at) as string,
+      attachment: store.attachmentDto(row),
+    }));
+    return { hits, hasMore: matched.length > limit };
   }
 
   /** Hội thoại khách của nhân viên để tìm: danh sách chat của mình (tầng gọi đưa vào) + nhóm khách mình là thành viên. */

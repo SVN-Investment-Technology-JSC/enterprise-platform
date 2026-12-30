@@ -12,6 +12,12 @@ import {
   draftPreviewText,
   isMutedNow,
   useDraftTexts,
+  ChatGlobalSearchResults,
+  ChatSearchSectionHead,
+  ChatSearchTabs,
+  isGlobalSearchQuery,
+  type ChatSearchLabels,
+  type ChatSearchTab,
 } from '@enterprise-platform/feature-chat';
 import { Download, LogIn, MessageCircle, MonitorSmartphone, Package, Plus, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -37,7 +43,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
-import { ConnectMessageSearchResults } from './message-search';
+import { connectSearchProvider, ConnectSearchExtras } from './message-search';
+import { messageActionsApi } from './message-actions-api';
 import { SavedMessagesList } from './saved-messages';
 // Vùng Cá nhân (phần W7): trang mời và khung chat riêng cho các đường dẫn `/ca-nhan…` (đích thông báo đẩy, deep link).
 import { PersonalInviteLanding } from './personal/personal-invite';
@@ -371,6 +378,11 @@ function Invite({ tenantCode, invitationCode, navigate, erpOrigin }: { tenantCod
 }
 
 /** So khớp tìm kiếm không phân biệt hoa thường và dấu ("hung" khớp "Hùng"). */
+/** Tab "Tất cả" của ô tìm: số hội thoại khớp tên hiện trước khi bấm "Xem tất cả liên hệ" (như chat nội bộ). */
+const SEARCH_ALL_CONTACTS = 5;
+/** Tìm tin / tệp trên mọi hội thoại của khách (API phía khách). */
+const customerSearch = connectSearchProvider(messageActionsApi('customer'));
+
 const fold = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
 /** Dòng xem trước của một hội thoại trong danh sách: "Bạn: …", "<Tên>: …", ảnh/tệp, tin thu hồi. */
@@ -511,6 +523,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
   const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
   const [query, setQuery] = useState('');
+  // Ô tìm như chat nội bộ (như Zalo): gõ từ 2 ký tự thì có tab Tất cả · Liên hệ · Tin nhắn · File.
+  const [searchTab, setSearchTab] = useState<ChatSearchTab>('all');
   const [tab, setTab] = useState<ConnectCustomerTab>(initialOrderId ? 'orders' : 'chat');
   /** Đơn đang mở ở tab "Đơn hàng" (W4). */
   const [orderId, setOrderId] = useState<string | null>(initialOrderId ?? null);
@@ -795,6 +809,16 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
     />
   );
   const tools = <CxChatTools query={query} onQuery={setQuery} space={space} onSpace={setSpace} />;
+  // Tìm như chat nội bộ: Tất cả = vài hội thoại khớp tên + đơn hàng + tin + tệp; Liên hệ = hội thoại khớp tên; Tin nhắn / File = chỉ phần đó.
+  const searching = inCompany && isGlobalSearchQuery(query);
+  const searchLabels: ChatSearchLabels = {
+    tabs: { all: t('search.all'), contacts: t('search.contacts'), messages: t('search.messages'), files: t('search.files') },
+    tabsLabel: t('search.tabs'), messages: t('search.messages'), files: t('search.files'), loading: t('search.loading'), retry: t('shell.retry'), failed: t('search.failed'),
+    noMessages: t('search.noMessages'), noFiles: t('search.noFiles'), seeAllMessages: t('search.allMessages'), seeAllFiles: t('search.allFiles'),
+    more: t('search.more'), loadingMore: t('shell.loading'), you: t('search.you'), conversation: t('search.conversation'),
+  };
+  const contactsLimited = searching && searchTab === 'all';
+  const listed = searching && (searchTab === 'messages' || searchTab === 'files') ? [] : contactsLimited ? shown.slice(0, SEARCH_ALL_CONTACTS) : shown;
   const listNotice = notice ? (
     <p className={cxs.notice} role={notice.alert ? 'alert' : 'status'}>
       {notice.text}{' '}
@@ -906,6 +930,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
               <>
                 {topBar}
                 {tools}
+                {searching ? <ChatSearchTabs value={searchTab} onChange={setSearchTab} labels={searchLabels} /> : null}
                 {/* `ui.root`: biến màu của Connect (nút "Bật" có nền, nút "Để sau" rõ) — khung chat của khách không nằm trong `.root`. */}
                 <div className={`${ui.root} ${cx.prompt}`} style={{ height: 'auto', background: 'none' }}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
               </>
@@ -921,7 +946,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
             ) : null}
             {list && list.length === 0 ? <ChatListNotice>{t('shell.noConversations')}</ChatListNotice> : null}
             {list && list.length > 0 && shown.length === 0 && query.trim().length < 2 ? <ChatListNotice>{t('shell.noMatch', { q: query.trim() })}</ChatListNotice> : null}
-            {shown.map((c) => {
+            {contactsLimited && shown.length > 0 ? <ChatSearchSectionHead>{`${t('search.contacts')} (${shown.length})`}</ChatSearchSectionHead> : null}
+            {listed.map((c) => {
               const real = channelName(c, tenantName);
               const title = shownTitle(c, real);
               const open = c.id === active;
@@ -947,8 +973,15 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
                 />
               );
             })}
-            {/* Ô tìm (mẫu màn 3): ngoài tên hội thoại còn tìm nội dung tin trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
-            <ConnectMessageSearchResults query={query} meId={meId} onOpen={openMessage} />
+            {contactsLimited && shown.length > SEARCH_ALL_CONTACTS ? <ChatSearchSectionHead onMore={() => setSearchTab('contacts')} moreLabel={t('search.allContacts')}>{null}</ChatSearchSectionHead> : null}
+            {/* Ô tìm (mẫu màn 3) y như chat nội bộ: ngoài tên hội thoại còn tìm tin và tệp trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
+            {searching && searchTab === 'all' ? <ConnectSearchExtras query={query} /> : null}
+            {searching && (searchTab === 'all' || searchTab === 'messages') ? (
+              <ChatGlobalSearchResults kind="messages" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('messages')} onOpen={openMessage} source={{ conversations: [], titleOf: () => '', nameOf: () => '', me: meId }} provider={customerSearch} labels={searchLabels} />
+            ) : null}
+            {searching && (searchTab === 'all' || searchTab === 'files') ? (
+              <ChatGlobalSearchResults kind="files" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('files')} onOpen={openMessage} source={{ conversations: [], titleOf: () => '', nameOf: () => '', me: meId }} provider={customerSearch} labels={searchLabels} />
+            ) : null}
           </ChatSidebar>
           {current ? (
             <ConnectThread

@@ -3,7 +3,7 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListAlert, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListAlert, type ChatListItem, type ChatListSearch, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_GROUP_ADD_REQUEST_CODE, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { getRealtimeStatus, subscribeRealtime, subscribeRealtimeStatus, toast } from '@enterprise-platform/shared-ui';
@@ -19,7 +19,7 @@ import { PartnerMergeDialog } from './partner-merge';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
-import { openCustomerChat, takeCustomerFocus } from './customer-chat-link';
+import { onCustomerFocus, openCustomerChat, requestCustomerFocus, takeCustomerFocus } from './customer-chat-link';
 import { ConnectIcon } from './connect-icon';
 import { PresenceBadge, presenceOf, presenceText, useConnectPresence, useInView } from './connect-presence';
 import { applyCustomerListBumps, bumpCustomerListItem, onCustomerListBump, type CustomerListBump } from './list-bump';
@@ -27,7 +27,9 @@ import { ConnectLogsDialog } from './moderation';
 import { PromotionComposerDialog } from './promotions';
 import { QuickInviteDialog } from './quick-invite';
 import { QuickRepliesManager } from './quick-replies';
+import { messageActionsApi } from './message-actions-api';
 import { SavedMessagesList } from './saved-messages';
+import { connectSearchProvider } from './message-search';
 import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { GroupDialog, ResendDialog, SettingsDialog } from './staff-contact';
 import { StaffChatThread, type StaffThreadControl } from './staff-chat-thread';
@@ -553,7 +555,16 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   // Tăng khi xoá lịch sử ở cột thông tin: dựng lại khung chat (dải tin trống, tải lại từ đầu).
   const [threadVersion, setThreadVersion] = useState(0);
   /** Tin cần cuộn tới khi vừa mở (từ "Tin nhắn đã lưu", Liên kết từ chat, tin ở hội thoại khác). */
-  const [focusMessageId] = useState(() => takeCustomerFocus(id));
+  const [focusMessageId, setFocusMessageId] = useState(() => takeCustomerFocus(id));
+  // Khung đang mở mà bấm kết quả tìm (tin của chính hội thoại này): cuộn tới tin ngay.
+  useEffect(
+    () =>
+      onCustomerFocus(() => {
+        const messageId = takeCustomerFocus(id);
+        if (messageId) setFocusMessageId(messageId);
+      }),
+    [id],
+  );
   const [busy, setBusy] = useState(false);
   /** Bảng điều khiển đa đơn của khách hàng CRM (mở từ "Hồ sơ ERP" hoặc thẻ ERP trong chat). */
   const [crmBoard, setCrmBoard] = useState<{ customerId: string; orderId: string | null } | null>(null);
@@ -1109,4 +1120,13 @@ const renderRowAvatar = (item: ChatListItem, size: number): ReactNode =>
     ? (item.avatarVersion && !parsePartnerItemId(item.id) ? <GroupRowAvatar item={item} size={size} /> : null)
     : <DirectRowAvatar item={item} size={size} />;
 
-export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', claims: claimConnectConversation, renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };
+/**
+ * Ô tìm của tab Khách hàng y như tab Nội bộ: tin và tệp trên các hội thoại khách trong danh sách chat của mình + nhóm khách mình tham gia (máy chủ giới hạn
+ * phạm vi), không phân biệt dấu. Bấm kết quả: xin khung khách cuộn tới tin rồi mở hội thoại.
+ */
+export const CONNECT_CHAT_LIST_SEARCH: ChatListSearch = {
+  ...connectSearchProvider(messageActionsApi('staff')),
+  focus: (id, messageId) => requestCustomerFocus(id, messageId),
+};
+
+export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', claims: claimConnectConversation, renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS, search: CONNECT_CHAT_LIST_SEARCH };

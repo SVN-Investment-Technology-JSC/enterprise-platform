@@ -1,6 +1,7 @@
 'use client';
 
 import { CONNECT_SEARCH_MIN_LENGTH, foldQuickReplyText, type ConnectMessageSearchHit } from '@enterprise-platform/contracts-connect';
+import type { ChatSearchProvider } from '@enterprise-platform/feature-chat';
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { messageActionsApi, type MessageActionsApi } from './message-actions-api';
 import mx from './message-actions.module.css';
@@ -153,5 +154,80 @@ export function ConnectMessageSearchResults({ kind = 'customer', query, meId, on
         ))}
       </section>
     </div>
+  );
+}
+
+/**
+ * Nguồn Tin nhắn / File của ô tìm (cùng khung kết quả với chat nội bộ: `ChatGlobalSearchResults`): tin và tệp trên mọi hội thoại của người gọi, tìm trên máy chủ,
+ * không phân biệt dấu. Khách: hội thoại mình là thành viên; nhân viên: danh sách chat của mình + nhóm khách mình tham gia.
+ */
+export function connectSearchProvider(api: MessageActionsApi): ChatSearchProvider {
+  return {
+    messages: async (query, before) => {
+      const page = await api.search(query, before, 20);
+      return {
+        rows: page.hits.map((hit) => ({
+          key: hit.message.id, conversationId: hit.conversation.id, messageId: hit.message.id, title: hit.conversation.title,
+          senderId: hit.message.senderId, senderName: hit.message.senderName, body: messageExcerpt(hit.message), createdAt: hit.message.createdAt,
+        })),
+        hasMore: page.hasMore,
+        next: page.nextBefore,
+      };
+    },
+    files: async (query) => {
+      const page = await api.searchFiles(query, 30);
+      return {
+        rows: page.hits.map((hit) => ({
+          key: hit.attachment.id, conversationId: hit.conversation.id, messageId: hit.messageId, title: hit.conversation.title,
+          senderId: hit.senderId, senderName: hit.senderName, fileName: hit.attachment.fileName, sizeBytes: hit.attachment.sizeBytes, createdAt: hit.createdAt,
+        })),
+        hasMore: page.hasMore,
+      };
+    },
+  };
+}
+
+/** Các mục tìm đăng ký thêm (vd. "Đơn hàng" của W4) ở tab "Tất cả" của ô tìm phía khách; gõ từ 2 ký tự, chờ 0,3 giây. */
+export function ConnectSearchExtras({ query }: { query: string }) {
+  const extra = useSections();
+  const [more, setMore] = useState<Record<string, readonly ConnectSearchItem[]>>({});
+  const text = query.trim();
+  const enough = text.length >= CONNECT_SEARCH_MIN_LENGTH;
+  useEffect(() => {
+    if (!enough || extra.length === 0) {
+      setMore({});
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      for (const section of extra) {
+        void section
+          .search(text, controller.signal)
+          .then((items) => !controller.signal.aborted && setMore((current) => ({ ...current, [section.key]: items })))
+          .catch(() => undefined);
+      }
+    }, DEBOUNCE_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [enough, extra, text]);
+  if (!enough) return null;
+  return (
+    <>
+      {extra.map((section) =>
+        (more[section.key] ?? []).length > 0 ? (
+          <section key={section.key} aria-label={section.title}>
+            <div className={mx.sectionTitle}>{section.title}</div>
+            {(more[section.key] ?? []).map((item) => (
+              <button key={item.id} type="button" className={mx.hit} onClick={item.onOpen}>
+                <span className={mx.hitTitle}>{item.title}{item.meta ? <span>{item.meta}</span> : null}</span>
+                {item.subtitle ? <span className={mx.hitBody}>{item.subtitle}</span> : null}
+              </button>
+            ))}
+          </section>
+        ) : null,
+      )}
+    </>
   );
 }

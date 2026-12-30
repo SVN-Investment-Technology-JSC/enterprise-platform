@@ -5,7 +5,7 @@ import { AtSign, BellOff, Bookmark, CheckCheck, MoreHorizontal, Pin, Settings, U
 import { AppIcon, toast } from '@enterprise-platform/shared-ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ChatListSegment } from './chat-list-segment';
-import { mergeChatRows, type ChatListActions, type ChatListItem, type ChatListViewer } from './chat-list-source';
+import { mergeChatRows, type ChatListActions, type ChatListItem, type ChatListSearch, type ChatListViewer } from './chat-list-source';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat-model';
@@ -21,7 +21,7 @@ import type { MenuItemSpec } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { requestMessageJump } from './message-jump';
 import { ChatSavedMessagesDialog } from './saved-messages';
-import { ChatGlobalSearchResults, ChatMyGroupsDialog, ChatSearchSectionHead, ChatSearchTabs, isGlobalSearchQuery, type ChatSearchTab } from './global-search';
+import { ChatGlobalSearchResults, ChatMyGroupsDialog, ChatSearchSectionHead, ChatSearchTabs, isGlobalSearchQuery, type ChatSearchProvider, type ChatSearchTab } from './global-search';
 import { ChatSearchBox } from './chat-search-box';
 import { rankByName } from './name-rank';
 import { AliasDialog } from './alias-dialog';
@@ -126,6 +126,8 @@ export function ConversationList({
     readonly viewer?: ChatListViewer;
     /** Ảnh ở dòng do nguồn vẽ (ảnh nhóm khách thật); `null` thì ảnh mặc định. */
     readonly renderAvatar?: (item: ChatListItem, size: number) => ReactNode;
+    /** Tìm tin / tệp của nguồn: có thì ô tìm của tab Khách hàng y như tab Nội bộ (Tất cả · Liên hệ · Tin nhắn · File). */
+    readonly search?: ChatListSearch;
   };
   /** Tab con Nội bộ / Khách hàng (chỉ có nghĩa khi có `external`): tab đang chọn, đổi tab, số chưa đọc của từng tab. */
   segments?: {
@@ -210,7 +212,7 @@ export function ConversationList({
   // Tab con: chỉ khi có nguồn ngoài. Tab Khách hàng: chỉ hội thoại khách; tab Nội bộ: không còn khách chen vào.
   const segment: ChatListSegment | null = external && segments ? segments.active : null;
   const customersOnly = segment === 'customers';
-  const searching = !customersOnly && isGlobalSearchQuery(query);
+  const searching = (!customersOnly || Boolean(external?.search)) && isGlobalSearchQuery(query);
   // Hội thoại ngoài (khách): khớp tên khi tìm, xếp theo thời gian (không có tab con thì xếp chung với hội thoại nội bộ; đang tìm thì nối sau kết quả nội bộ).
   const externalNeedle = fold(query.trim());
   const rows = mergeChatRows(
@@ -402,6 +404,42 @@ export function ConversationList({
     setActiveId(conversationId);
     requestMessageJump(conversationId, messageId);
   };
+  // Tab Khách hàng: kết quả của nguồn, tên và ảnh theo dòng của danh sách (tên gợi nhớ của khách); bấm thì xin khung khách cuộn tới tin rồi mở cuộc.
+  const externalRef = useRef(external);
+  externalRef.current = external;
+  const externalSearch = external?.search;
+  const externalProvider = useMemo<ChatSearchProvider | undefined>(() => {
+    if (!externalSearch) return undefined;
+    const decorate = <T extends { readonly conversationId: string; readonly title: string }>(row: T): T & { readonly avatar?: ReactNode } => {
+      const source = externalRef.current;
+      const item = source?.items.find((candidate) => candidate.id === row.conversationId);
+      if (!item) return row;
+      const avatar =
+        source?.renderAvatar?.(item, 34) ??
+        (item.kind === 'group' ? (
+          <ConversationAvatar conversation={{ id: item.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={34} />
+        ) : (
+          <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={34} />
+        ));
+      return { ...row, title: item.title, avatar };
+    };
+    return {
+      messages: async (q, before) => {
+        const page = await externalSearch.messages(q, before);
+        return { ...page, rows: page.rows.map(decorate) };
+      },
+      files: async (q) => {
+        const page = await externalSearch.files(q);
+        return { ...page, rows: page.rows.map((row) => ({ ...row, title: decorate(row).title })) };
+      },
+    };
+  }, [externalSearch]);
+  const openExternalFound = (conversationId: string, messageId: string) => {
+    externalSearch?.focus(conversationId, messageId);
+    external?.onOpen(conversationId);
+  };
+  const foundProvider = customersOnly ? externalProvider : undefined;
+  const onFound = customersOnly ? openExternalFound : openFound;
 
   const peerOf = (conversation: ChatConversationView) =>
     people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
@@ -641,13 +679,13 @@ export function ConversationList({
           </ChatSearchSectionHead>
         ) : null}
         {searching && (searchTab === 'all' || searchTab === 'messages') ? (
-          <ChatGlobalSearchResults kind="messages" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('messages')} onOpen={openFound} source={searchSource} />
+          <ChatGlobalSearchResults key={`messages:${segment ?? ''}`} kind="messages" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('messages')} onOpen={onFound} source={searchSource} provider={foundProvider} />
         ) : null}
         {searching && (searchTab === 'all' || searchTab === 'files') ? (
-          <ChatGlobalSearchResults kind="files" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('files')} onOpen={openFound} source={searchSource} />
+          <ChatGlobalSearchResults key={`files:${segment ?? ''}`} kind="files" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('files')} onOpen={onFound} source={searchSource} provider={foundProvider} />
         ) : null}
         {customersOnly ? (
-          rows.length === 0 ? (
+          rows.length === 0 && (!searching || searchTab === 'contacts') ? (
             <p className={styles.emptyList}>{externalNeedle ? 'Không tìm thấy' : 'Chưa có khách'}</p>
           ) : null
         ) : loaded && rows.length === 0 && others.length === 0 && (!searching || searchTab === 'contacts') ? (
