@@ -2,7 +2,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread } from './connect-thread';
-import { ConnectMessageMenu } from './message-menu';
+import { useConnectMessageMenu, type MessageMenuConfig } from './message-menu';
+import { MessageBubble } from '@enterprise-platform/feature-chat';
 
 jest.mock('./connect-realtime', () => ({
   CUSTOMER_TYPING_TTL_MS: 5_000,
@@ -57,26 +58,28 @@ function backend(messages: unknown[]): jest.Mocked<ConnectBackend> {
 const menuLabels = () => within(screen.getByRole('menu', { name: 'Thao tác với tin nhắn' })).getAllByRole('menuitem').map((item) => item.children[1]?.textContent ?? '');
 const bubbleOf = (text: string) => screen.getByText(text).closest('[data-message-id]') as HTMLElement;
 
-describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () => {
+describe('Menu tin ở cổng khách: menu dùng chung của chat (chuẩn thao tác chat, mục 2)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
   });
 
-  it('chuột phải vào tin của mình: đúng thứ tự mục như mẫu (+ sao chép), hàng cảm xúc; tin quá 15 phút thì "Thu hồi với mọi người" tắt kèm ghi chú', async () => {
+  it('chuột phải vào tin của mình: đúng thứ tự chuẩn, hàng cảm xúc; tin quá 15 phút thì "Thu hồi" mờ kèm "Quá hạn" và dòng ghi hạn', async () => {
     render(<ConnectThread backend={backend([msg({ id: 'm1', senderId: 'cus-1', senderType: 'customer', senderName: 'Anh Nam', body: 'Cho mình xin hoá đơn VAT nhé.' })])} conversation={conversation()} meId="cus-1" tenantName="Công ty A" forwardTargets={[conversation(), { ...(conversation() as object), id: 'c2' } as never]} />);
     await screen.findByText('Cho mình xin hoá đơn VAT nhé.');
     fireEvent.contextMenu(bubbleOf('Cho mình xin hoá đơn VAT nhé.'), { clientX: 120, clientY: 200 });
-    expect(menuLabels()).toEqual(['Trả lời', 'Lưu tin nhắn', 'Ghim', 'Chuyển tiếp', 'Đánh dấu chưa đọc', 'Sao chép', 'Xoá với tôi', 'Thu hồi với mọi người']);
+    expect(menuLabels()).toEqual(['Trả lời', 'Chuyển tiếp', 'Sao chép', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Đánh dấu chưa đọc', 'Thu hồi', 'Xoá chỉ ở phía tôi']);
     const menu = screen.getByRole('menu', { name: 'Thao tác với tin nhắn' });
     expect(within(menu).getByRole('group', { name: 'Thả cảm xúc' })).toBeTruthy();
-    const recall = within(menu).getByRole('menuitem', { name: /Thu hồi với mọi người/ }) as HTMLButtonElement;
+    const recall = within(menu).getByRole('menuitem', { name: /Thu hồi/ }) as HTMLButtonElement;
     expect(recall.disabled).toBe(true);
+    expect(recall.textContent).toContain('Quá hạn');
     expect(within(menu).getByText('Thu hồi trong 15 phút sau khi gửi.')).toBeTruthy();
-    // Hai mục xoá màu đỏ.
-    expect(within(menu).getByRole('menuitem', { name: /Xoá với tôi/ }).className).toContain('danger');
-    // Tin cũ của mình vẫn có "giờ ✔✔ Đã xem" trong bong bóng.
-    expect(screen.getByText(/^\d{2}:\d{2} ✔✔ Đã xem$/)).toBeTruthy();
+    // Hai mục cuối màu đỏ.
+    expect(within(menu).getByRole('menuitem', { name: /Xoá chỉ ở phía tôi/ }).className).toContain('danger');
+    // Tin cuối của mình: dòng "Đã xem" dưới bong bóng, không có dấu ✔.
+    expect(screen.getByText('Đã xem')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/✔/);
     // Esc đóng menu.
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
@@ -94,7 +97,7 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
       await screen.findByText('Ảnh công trình');
       const second = bubbleOf('Ảnh công trình').querySelector('[data-attachment-id="a2"]') as HTMLElement;
       fireEvent.contextMenu(second, { clientX: 10, clientY: 10 });
-      expect(menuLabels()).toEqual(['Trả lời ảnh này', 'Lưu tin nhắn', 'Ghim', 'Đánh dấu chưa đọc', 'Sao chép', 'Tải xuống', 'Tải xuống tất cả (2 tệp)', 'Xoá với tôi']);
+      expect(menuLabels()).toEqual(['Trả lời ảnh này', 'Sao chép', 'Tải xuống', 'Tải xuống tất cả (2 tệp)', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Đánh dấu chưa đọc', 'Xoá chỉ ở phía tôi']);
       fireEvent.click(screen.getByRole('menuitem', { name: /^Tải xuống$/ }));
       await waitFor(() => expect(b.attachmentUrl).toHaveBeenCalledWith('a2'));
       expect(b.attachmentUrl).not.toHaveBeenCalledWith('a1');
@@ -111,12 +114,12 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     }
   });
 
-  it('tin của người khác: không có Thu hồi/Sửa; ⭐ Lưu tin nhắn gọi API rồi tải lại, tin đã lưu hiện "Bỏ lưu tin nhắn"', async () => {
+  it('tin của người khác: không có Thu hồi/Sửa; Lưu tin nhắn gọi API rồi tải lại, tin đã lưu hiện "Bỏ lưu tin nhắn"', async () => {
     const b = backend([msg({ id: 'm1', body: 'Đơn SO-1042 đã xuất kho.' })]);
     render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);
     await screen.findByText('Đơn SO-1042 đã xuất kho.');
     fireEvent.contextMenu(bubbleOf('Đơn SO-1042 đã xuất kho.'), { clientX: 10, clientY: 10 });
-    expect(menuLabels()).toEqual(['Trả lời', 'Lưu tin nhắn', 'Ghim', 'Đánh dấu chưa đọc', 'Sao chép', 'Xoá với tôi']);
+    expect(menuLabels()).toEqual(['Trả lời', 'Sao chép', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Đánh dấu chưa đọc', 'Xoá chỉ ở phía tôi']);
     const first = await b.page.mock.results[0].value;
     b.page.mockResolvedValue({ ...first, messages: [msg({ id: 'm1', body: 'Đơn SO-1042 đã xuất kho.', saved: true })] });
     const calls = b.page.mock.calls.length;
@@ -131,7 +134,7 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     await waitFor(() => expect(mockApi.save).toHaveBeenCalledWith('m1', false));
   });
 
-  it('thu hồi trong hạn: hỏi lại rồi thu hồi; xoá với tôi: hỏi lại rồi gọi API; tin thu hồi hiện "Tin nhắn đã bị thu hồi"', async () => {
+  it('thu hồi trong hạn: hỏi lại rồi thu hồi; xoá chỉ ở phía tôi: hỏi lại rồi gọi API; tin thu hồi hiện "Tin nhắn đã được thu hồi" và menu chỉ còn Xoá chỉ ở phía tôi', async () => {
     const b = backend([
       msg({ id: 'm1', senderId: 'cus-1', senderType: 'customer', senderName: 'Anh Nam', body: 'Gửi nhầm', createdAt: recent() }),
       msg({ id: 'm2', senderId: 'staff-1', body: '', isDeleted: true }),
@@ -139,21 +142,26 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     const onBack = jest.fn();
     render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" onBack={onBack} />);
     await screen.findByText('Gửi nhầm');
-    expect(screen.getByText('Tin nhắn đã bị thu hồi')).toBeTruthy();
+    expect(screen.getByText('Tin nhắn đã được thu hồi')).toBeTruthy();
     await waitFor(() => expect(mockApi.settings).toHaveBeenCalled());
+    fireEvent.contextMenu(screen.getByText('Tin nhắn đã được thu hồi'), { clientX: 10, clientY: 10 });
+    expect(menuLabels()).toEqual(['Xoá chỉ ở phía tôi']);
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     fireEvent.contextMenu(bubbleOf('Gửi nhầm'), { clientX: 10, clientY: 10 });
     // Tin mới gửi: sửa được và thu hồi được.
     expect(menuLabels()).toContain('Sửa tin');
-    fireEvent.click(screen.getByRole('menuitem', { name: /Thu hồi với mọi người/ }));
-    const confirm = screen.getByRole('dialog', { name: 'Thu hồi với mọi người?' });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Thu hồi/ }));
+    const confirm = screen.getByRole('dialog', { name: 'Thu hồi tin nhắn?' });
     fireEvent.click(within(confirm).getByRole('button', { name: 'Thu hồi' }));
     await waitFor(() => expect(b.recall).toHaveBeenCalledWith('m1'));
 
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.contextMenu(bubbleOf('Gửi nhầm'), { clientX: 10, clientY: 10 });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Xoá với tôi/ }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xoá với tôi?' })).getByRole('button', { name: 'Xoá với tôi' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Xoá chỉ ở phía tôi/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xoá tin nhắn ở phía bạn?' })).getByRole('button', { name: 'Xoá' }));
     await waitFor(() => expect(mockApi.hide).toHaveBeenCalledWith('m1'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     // Đánh dấu chưa đọc từ tin: gọi API, đóng khung chat (như đánh dấu chưa đọc ở danh sách).
     fireEvent.contextMenu(bubbleOf('Gửi nhầm'), { clientX: 10, clientY: 10 });
@@ -192,26 +200,64 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
   });
 });
 
-describe('Menu tin: Đặt làm ảnh nhóm', () => {
-  const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
-  const base = (message: unknown, extra: Record<string, unknown> = {}) => ({
-    message: message as never, mine: false, pinned: false, myReaction: null, canReact: true, canReply: true, canPin: true, canForward: false, editable: false, recallable: false, recallWindowMinutes: 15, ...extra,
+/** Khung chat thu nhỏ dùng menu của Connect (như khung chat nhân viên / khách). */
+function ConnectHarness({ messages, config }: { messages: readonly unknown[]; config: Partial<MessageMenuConfig> }) {
+  const menu = useConnectMessageMenu({
+    kind: 'staff',
+    meId: 'staff-1',
+    canPost: true,
+    canPin: true,
+    canForward: true,
+    pinnedIds: new Set(),
+    onReply: jest.fn(),
+    onEdit: jest.fn(),
+    onForward: jest.fn(),
+    onPin: jest.fn(),
+    onReact: jest.fn(),
+    onRecall: jest.fn(async () => undefined),
+    onChanged: jest.fn(),
+    onError: jest.fn(),
+    ...config,
   });
-  const handlers = (onSetGroupAvatar = jest.fn()) => ({
-    onReact: jest.fn(), onReply: jest.fn(), onSave: jest.fn(), onPin: jest.fn(), onForward: jest.fn(), onMarkUnread: jest.fn(), onCopy: jest.fn(), onEdit: jest.fn(), onHide: jest.fn(), onRecall: jest.fn(), onClose: jest.fn(), onSetGroupAvatar,
+  return (
+    <>
+      {(messages as Array<Record<string, unknown>>).map((m) => (
+        <MessageBubble key={m.id as string} message={m as never} me="staff-1" mine={m.senderId === 'staff-1'} first last showSender nameOf={() => 'An'} onReact={jest.fn()} onOpenMenu={menu.open as never} renderAttachments={(view) => <span>{view.attachments.map((a) => <button key={a.id} type="button" data-attachment-id={a.id}>{a.fileName}</button>)}</span>} />
+      ))}
+      {menu.element}
+    </>
+  );
+}
+
+describe('Menu tin của Connect = menu của chat nội bộ (cùng khả năng → cùng mục, cùng thứ tự)', () => {
+  it('tin chữ của mình, đủ khả năng (trả lời, chuyển tiếp, ghim, nhắc hẹn): đúng chuỗi mục của khung chat nội bộ', async () => {
+    render(<ConnectHarness messages={[msg({ id: 'm1', body: 'Báo giá', createdAt: recent() })]} config={{ onRemind: jest.fn() }} />);
+    fireEvent.contextMenu(screen.getByText('Báo giá'), { clientX: 10, clientY: 10 });
+    // Cùng chuỗi với ThreadView (thread-view.spec.tsx): mục, chữ và thứ tự giống hệt.
+    expect(menuLabels()).toEqual(['Trả lời', 'Chuyển tiếp', 'Sao chép', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Nhắc hẹn', 'Đánh dấu chưa đọc', 'Sửa tin', 'Thu hồi', 'Xoá chỉ ở phía tôi']);
   });
 
-  it('mở trên một ảnh của album (hoặc tin một ảnh): có mục, bấm đặt đúng ảnh đó; tin chữ hoặc không được phép thì không có', () => {
-    const set = jest.fn();
-    const album = msg({ id: 'm1', body: '', attachments: [photo('a1'), photo('a2')] });
-    const view = render(<ConnectMessageMenu anchor={{ x: 10, y: 10, attachmentId: 'a2' }} items={base(album, { canSetGroupAvatar: true })} handlers={handlers(set)} />);
-    fireEvent.click(screen.getByRole('menuitem', { name: /Đặt làm ảnh nhóm/ }));
-    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: 'a2' }));
+  it('mục riêng của chat khách (Biến thành…, Gỡ tin) đứng sau Đặt làm ảnh nhóm, trước vạch đỏ; nhóm đã giải tán: ẩn cảm xúc, Trả lời, Ghim, Nhắc hẹn, Sửa tin, Thu hồi', async () => {
+    const photo = { id: 'a1', fileName: 'a1.jpg', contentType: 'image/jpeg', sizeBytes: 10, isImage: true };
+    const extraItems = () => [{ id: 'work', label: 'Biến thành…' }, { id: 'moderate', label: 'Gỡ tin', danger: true }];
+    const view = render(<ConnectHarness messages={[msg({ id: 'm1', senderId: 'cus-1', body: 'Ảnh lỗi', attachments: [photo] })]} config={{ extraItems, onSetGroupAvatar: jest.fn(), onDownloadAttachment: jest.fn() }} />);
+    fireEvent.contextMenu(screen.getByText('Ảnh lỗi'), { clientX: 10, clientY: 10 });
+    expect(menuLabels()).toEqual(['Trả lời', 'Chuyển tiếp', 'Sao chép', 'Tải xuống', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Đánh dấu chưa đọc', 'Đặt làm ảnh nhóm', 'Biến thành…', 'Gỡ tin', 'Xoá chỉ ở phía tôi']);
     view.unmount();
-    const textOnly = render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm2', body: 'Chào' }), { canSetGroupAvatar: true })} handlers={handlers()} />);
-    expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
-    textOnly.unmount();
-    render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm3', body: '', attachments: [photo('a3')] }))} handlers={handlers()} />);
+    render(<ConnectHarness messages={[msg({ id: 'm2', senderId: 'staff-1', body: 'Chào cả nhóm', createdAt: recent() })]} config={{ readOnly: true, extraItems, onRemind: jest.fn() }} />);
+    fireEvent.contextMenu(screen.getByText('Chào cả nhóm'), { clientX: 10, clientY: 10 });
+    expect(menuLabels()).toEqual(['Chuyển tiếp', 'Sao chép', 'Lưu tin nhắn', 'Đánh dấu chưa đọc', 'Xoá chỉ ở phía tôi']);
+    expect(within(screen.getByRole('menu', { name: 'Thao tác với tin nhắn' })).queryByRole('group', { name: 'Thả cảm xúc' })).toBeNull();
+  });
+
+  it('Đặt làm ảnh nhóm: mở trên một ảnh của album đặt đúng ảnh đó; tin chữ thì không có', () => {
+    const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+    const set = jest.fn();
+    render(<ConnectHarness messages={[msg({ id: 'm1', body: '', attachments: [photo('a1'), photo('a2')] }), msg({ id: 'm2', body: 'Chào' })]} config={{ onSetGroupAvatar: set }} />);
+    fireEvent.contextMenu(screen.getByText('a2.jpg'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Đặt làm ảnh nhóm/ }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: 'm1' }), expect.objectContaining({ id: 'a2' }));
+    fireEvent.contextMenu(screen.getByText('Chào'), { clientX: 10, clientY: 10 });
     expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
   });
 });

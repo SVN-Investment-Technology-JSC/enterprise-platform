@@ -341,7 +341,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
   it('tệp đính kèm: chặn loại lạ, quá dung lượng, chưa tải xong, của người khác', async () => {
     const direct = await chat.openDirect(binh, ids.chi);
     await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.exe', contentType: 'application/x-msdownload', sizeBytes: 5 }), 400);
-    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 101 * 1024 * 1024 }), 400);
+    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 201 * 1024 * 1024 }), 400);
     await rejects(chat.initiateAttachment(an, { conversationId: direct.id, fileName: 'a.png', contentType: 'image/png', sizeBytes: 5 }), 404);
     const upload = await chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'anh.png', contentType: 'image/png', sizeBytes: 5 });
     await rejects(chat.completeAttachment(binh, upload.attachment.id), 409);

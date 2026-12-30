@@ -137,8 +137,6 @@ describe('Bộ khung chat (chat-kit) cho nơi dùng ngoài chat nội bộ', () 
         nameOf={(id) => (id === 'me' ? 'Bạn' : 'Hồ Thọ')}
         status={{ kind: 'seen', readers: ['staff-1'] }}
         onReply={jest.fn()}
-        onEdit={jest.fn()}
-        onRecall={jest.fn()}
         onReact={jest.fn()}
         renderAvatar={() => <span />}
         renderReaderAvatar={(id) => <span data-testid={`reader-${id}`} />}

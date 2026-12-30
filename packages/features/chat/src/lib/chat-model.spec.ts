@@ -16,6 +16,7 @@ import {
   mergeMessages,
   namePastedFile,
   previewText,
+  shortTime,
   splitBody,
   suggestPeople,
   systemText,
@@ -342,5 +343,29 @@ describe('composerSegments (tô xanh tên được nhắc trong ô soạn)', () 
   it('ghép lại đúng nội dung gốc, kể cả xuống dòng', () => {
     const text = 'Dòng 1 @An\n\nDòng 3';
     expect(composerSegments(text, picked, false).map((s) => s.text).join('')).toBe(text);
+  });
+});
+
+describe('giờ trong danh sách chat (khớp mốc ngày trong khung chat)', () => {
+  // Thứ Tư 30/12/2026 15:36 giờ máy.
+  const now = new Date(2026, 11, 30, 15, 36);
+  const at = (d: number, h = 15, m = 20) => new Date(2026, 11, d, h, m).toISOString();
+
+  it('hôm nay giờ:phút; hôm qua "Hôm qua" như mốc ngày trong khung chat', () => {
+    expect(shortTime(at(30, 9, 5), now)).toBe('09:05');
+    expect(shortTime(at(29), now)).toBe('Hôm qua');
+    expect(dayLabel(at(29), now)).toBe('Hôm qua');
+    // Hôm qua dù chưa đủ 24 giờ (23:59 hôm qua) hay hơn 24 giờ (00:01 hôm qua).
+    expect(shortTime(at(29, 23, 59), now)).toBe('Hôm qua');
+    expect(shortTime(at(29, 0, 1), now)).toBe('Hôm qua');
+  });
+
+  it('2–6 ngày trước: thứ; đúng 7 ngày lịch trở lên: ngày/tháng (không trùng thứ với hôm nay)', () => {
+    expect(shortTime(at(28), now)).toBe('T2');
+    expect(shortTime(at(27), now)).toBe('CN');
+    expect(shortTime(at(24), now)).toBe('T5');
+    expect(shortTime(at(23, 16, 0), now)).toBe('23/12');
+    expect(shortTime(null, now)).toBe('');
+    expect(shortTime('rác', now)).toBe('');
   });
 });

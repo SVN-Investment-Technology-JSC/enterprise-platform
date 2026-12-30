@@ -11,7 +11,7 @@ export type ChatObjectOpener = (key: string, options: { readonly signal?: AbortS
 export const CHAT_DEDUP_INLINE_MAX_BYTES = 8 * 1024 * 1024;
 /** Hạn đọc kho khi tính ngay; quá hạn thì báo xong như thường và tính ở nền. */
 export const CHAT_DEDUP_INLINE_TIMEOUT_MS = 4_000;
-/** Hạn đọc kho khi tính ở nền (tệp tới 100 MB qua đường tới NAS). */
+/** Hạn đọc kho khi tính ở nền (tệp tới 200 MB qua đường tới NAS). */
 export const CHAT_DEDUP_BACKGROUND_TIMEOUT_MS = 10 * 60_000;
 /** Số tệp chờ tính ở nền tối đa của một tiến trình; quá thì bỏ (tệp giữ hash rỗng, script dọn tính sau). */
 export const CHAT_DEDUP_QUEUE_MAX = 200;

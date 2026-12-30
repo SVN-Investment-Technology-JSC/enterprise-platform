@@ -12,12 +12,15 @@ import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
 import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialogs';
+import { LeaveSilentOption } from './leave-silent-option';
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
 import { ConversationMenu } from './conversation-menu';
 import type { MenuItemSpec } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
+import { requestMessageJump } from './message-jump';
+import { ChatSavedMessagesDialog } from './saved-messages';
 import { ChatSearchBox } from './chat-search-box';
 import { rankByName } from './name-rank';
 import { AliasDialog } from './alias-dialog';
@@ -127,12 +130,15 @@ export function ConversationList({
     readonly unread: Readonly<Record<ChatListSegment, number>>;
   };
 }) {
-  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
+  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
   const drafts = useDraftTexts(me.userId, 'chat');
   const presence = usePresence();
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
+  const [leaving, setLeaving] = useState<ChatConversationView | null>(null);
+  const [leaveSilently, setLeaveSilently] = useState(false);
+  const [dissolving, setDissolving] = useState<ChatConversationView | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
@@ -156,6 +162,7 @@ export function ConversationList({
     return () => observer.disconnect();
   }, []);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  const [savedOpen, setSavedOpen] = useState(false);
 
   // Chat 1-1 hiện tên gợi nhớ của mình nếu có; nhóm và cuộc chung luôn là tên nhóm.
   const titleOf = (conversation: ChatConversationView) =>
@@ -270,6 +277,7 @@ export function ConversationList({
       onClearHistory: actions.clearHistory ? () => setExternalDialog({ type: 'clear', item }) : undefined,
       onLeave: group && !item.dissolved && actions.leave ? () => setExternalDialog({ type: 'leave', item }) : undefined,
       onDissolve: group && !item.dissolved && item.myRole === 'owner' && actions.dissolve ? () => setExternalDialog({ type: 'dissolve', item }) : undefined,
+      ...(actions.menuExtras ? { extraItems: actions.menuExtras(item) } : {}),
     });
   };
   // Xong một thao tác qua hộp thoại: sửa tạm mục rồi xin nguồn tải lại.
@@ -301,6 +309,15 @@ export function ConversationList({
       onUnmute: () => void setConversationPrefs(conversation.id, { muted: false }),
       onHide: () => void setConversationPrefs(conversation.id, { hidden: true }),
       onDelete: () => setDeleting(conversation),
+      // Nhóm thường (không phải nhóm chung công ty): Rời nhóm; trưởng nhóm thêm Giải tán nhóm (như khung thông tin nhóm).
+      onLeave:
+        conversation.kind === 'group' && !conversation.companyWide && conversation.myRole !== null
+          ? () => {
+              setLeaveSilently(false);
+              setLeaving(conversation);
+            }
+          : undefined,
+      onDissolve: conversation.kind === 'group' && !conversation.companyWide && conversation.myRole === 'owner' ? () => setDissolving(conversation) : undefined,
     });
 
   // Đánh dấu đã đọc tất cả của tab đang xem (Khách hàng: của nguồn; Nội bộ: chat nội bộ). Nhiều cuộc thì hỏi lại cho chắc; một cuộc thì làm luôn.
@@ -321,7 +338,10 @@ export function ConversationList({
   if (onOpenSettings) commonMenuItems.push({ id: 'settings', label: 'Cài đặt chat', onSelect: onOpenSettings });
   const sourceTakesMenu = segment !== 'internal' && Boolean(external?.renderToolbar);
   const sourceMenuItems = sourceTakesMenu ? commonMenuItems : [];
-  const ownMenuItems = sourceTakesMenu ? [] : commonMenuItems;
+  // Tab Nội bộ: "Tin nhắn đã lưu" của chat nội bộ đứng đầu menu ⋯ (tab Khách hàng có mục cùng tên của nguồn).
+  const ownMenuItems: MenuItemSpec[] = sourceTakesMenu
+    ? []
+    : [...(customersOnly ? [] : [{ id: 'saved-messages', label: 'Tin nhắn đã lưu', onSelect: () => setSavedOpen(true) }]), ...commonMenuItems];
 
   const peerOf = (conversation: ChatConversationView) =>
     people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
@@ -570,6 +590,18 @@ export function ConversationList({
           onClose={() => setRenaming(null)}
         />
       ) : null}
+      {savedOpen ? (
+        <ChatSavedMessagesDialog
+          me={me.userId}
+          nameOf={nameOf}
+          onOpen={(conversationId, messageId) => {
+            segments?.onChange('internal');
+            setActiveId(conversationId);
+            requestMessageJump(conversationId, messageId);
+          }}
+          onClose={() => setSavedOpen(false)}
+        />
+      ) : null}
       {renamingGroup ? (
         <AliasDialog
           realName={renamingGroup.title ?? ''}
@@ -607,6 +639,41 @@ export function ConversationList({
           description="Toàn bộ tin nhắn của cuộc trò chuyện này sẽ bị xoá khỏi tài khoản của bạn và cuộc trò chuyện biến khỏi danh sách. Những người khác vẫn thấy đủ tin nhắn. Hành động này không hoàn tác được."
           onConfirm={() => deleteConversation(deleting.id)}
           onClose={() => setDeleting(null)}
+        />
+      ) : null}
+      {leaving ? (
+        <DeleteConversationDialog
+          title="Rời nhóm?"
+          name={titleOf(leaving)}
+          description={
+            leaving.myRole === 'owner'
+              ? 'Bạn là trưởng nhóm: quyền trưởng nhóm sẽ chuyển cho phó nhóm (hoặc người vào nhóm sớm nhất). Người trong nhóm có thể thêm bạn lại.'
+              : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
+          }
+          extra={<LeaveSilentOption checked={leaveSilently} onChange={setLeaveSilently} />}
+          confirmLabel="Rời nhóm"
+          busyLabel="Đang rời…"
+          errorFallback="Không rời nhóm được."
+          onConfirm={async () => {
+            await chatApi.leave(leaving.id, { silent: leaveSilently });
+            remove(leaving.id);
+          }}
+          onClose={() => setLeaving(null)}
+        />
+      ) : null}
+      {dissolving ? (
+        <DeleteConversationDialog
+          title="Giải tán nhóm?"
+          name={titleOf(dissolving)}
+          description="Mọi thành viên sẽ rời nhóm và không mở lại được. Hành động này không hoàn tác được."
+          confirmLabel="Giải tán nhóm"
+          busyLabel="Đang giải tán…"
+          errorFallback="Không giải tán được nhóm."
+          onConfirm={async () => {
+            await chatApi.dissolveGroup(dissolving.id);
+            remove(dissolving.id);
+          }}
+          onClose={() => setDissolving(null)}
         />
       ) : null}
       {addingToGroup ? (

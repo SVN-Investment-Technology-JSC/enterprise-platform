@@ -50,7 +50,8 @@ export const CHAT_PAGE_SIZE = 30;
 export const CHAT_MAX_PAGE_SIZE = 100;
 export const CHAT_MAX_GROUP_MEMBERS = 200;
 export const CHAT_MAX_ATTACHMENTS_PER_MESSAGE = 10;
-export const CHAT_MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+/** Trần dung lượng một tệp (giao diện chặn trước theo số này). Máy chủ có thể hạ thấp hơn bằng `CHAT_MAX_FILE_MB` (không vượt trần). */
+export const CHAT_MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 /** Ảnh đại diện nhóm (tải từ máy hoặc chọn từ ảnh đã gửi): PNG/JPEG/WebP/GIF, tối đa 5 MB. */
 export const CHAT_GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 /** Tin "đã nhận", "đã xem" chỉ phát tín hiệu cho nhóm nhỏ; cuộc chung toàn công ty xem lại khi mở. */
@@ -58,6 +59,7 @@ export const CHAT_RECEIPT_SIGNAL_MAX_MEMBERS = 50;
 
 export const CHAT_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 export const CHAT_VIDEO_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/x-m4v'] as const;
+export const CHAT_AUDIO_CONTENT_TYPES = ['audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/mpeg', 'audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav'] as const;
 export const CHAT_ALLOWED_CONTENT_TYPES = [
   ...CHAT_IMAGE_CONTENT_TYPES,
   'application/pdf',
@@ -78,6 +80,8 @@ export const CHAT_ALLOWED_CONTENT_TYPES = [
   // Ảnh HEIC/HEIF gốc của iPhone: app tự đổi sang JPEG trước khi gửi; còn sót (máy cũ, tệp từ Files) thì vẫn gửi được như tệp.
   'image/heic',
   'image/heif',
+  // Ghi âm (app gửi `audio/mp4`, trình duyệt `audio/webm`/`audio/ogg`) và tệp âm thanh thường.
+  ...CHAT_AUDIO_CONTENT_TYPES,
 ] as const;
 
 export function isChatImageType(contentType: string): boolean {
@@ -302,6 +306,11 @@ export interface ChatMessageView {
   readonly location?: ChatLocationMeta | null;
   /** Tin nhãn dán: id trong `CHAT_STICKERS` (contracts-chat-stickers); `body` là chữ dự phòng `[Nhãn dán]`. Vắng ở tin thường và ở máy chủ cũ. */
   readonly sticker?: string;
+  /**
+   * Người xem đã "Lưu tin nhắn" này (xem {@link ChatSavedMessagePage}); chỉ của riêng người xem, người khác không thấy. Máy chủ chỉ gửi `true`:
+   * vắng = chưa lưu (hoặc máy chủ cũ / tenant chưa chạy migration 0095). Giống `ConnectMessageView.saved` của ERP Connect.
+   */
+  readonly saved?: boolean;
   readonly clientId: string | null;
   readonly isEdited: boolean;
   readonly isDeleted: boolean;
@@ -599,6 +608,82 @@ export interface ChatUnreadSummary {
   readonly unreadTotal: number;
 }
 
+/* ------------------------- Thao tác tin nhắn theo từng người (migration core 0095) ------------------------- */
+/*
+ * Như Zalo, cùng nghĩa với thao tác tin nhắn của ERP Connect (`connect-message-actions.ts`). Mọi thao tác chỉ đổi dữ liệu của CHÍNH người gọi
+ * (id lấy từ phiên), người khác không biết; xong thì máy chủ phát `prefs.changed` (chỉ tới chính người đó) để các thiết bị khác tải lại.
+ * Tin của cuộc người gọi không vào được (không là thành viên, đã rời nhóm) hoặc không còn thấy (trước mốc "Xoá lịch sử", đã "Xoá chỉ ở phía tôi")
+ * trả 404 như không tồn tại. Tenant chưa chạy migration 0095: đọc như chưa lưu/ẩn gì, lưu và ẩn trả 503.
+ *
+ *  - `POST {CHAT_API_ROOT}/messages/:id/hide` → 204. "Xoá chỉ ở phía tôi": tin biến mất khỏi trang tin, tìm kiếm, tin ghim, mục chia sẻ và số chưa
+ *    đọc của người gọi (mọi thiết bị); tin cuối ở danh sách cuộc của người gọi lùi về tin gần nhất chưa ẩn (`lastMessageAt` vẫn là giờ tin mới
+ *    nhất của cuộc, dùng để xếp). Được với mọi tin người gọi đang thấy (của mình hay của người khác, cả tin đã thu hồi, tin hệ thống); gọi lại
+ *    là không đổi gì. Tin đã lưu thì bỏ lưu luôn.
+ *  - `PUT {CHAT_API_ROOT}/messages/:id/save` → {@link ChatSaveMessageResponse}; `DELETE .../save` → cùng kiểu (`saved: false`). Chỉ lưu được tin chữ
+ *    (kể cả tin kèm tệp, nhãn dán, vị trí) chưa thu hồi (tin đã thu hồi: 409; tin hệ thống/cuộc gọi: 400); tối đa {@link CHAT_SAVED_MESSAGES_MAX} tin
+ *    mỗi người (vượt: 409). Lưu lại tin đã lưu thì giữ nguyên thời điểm lưu.
+ *  - `GET {CHAT_API_ROOT}/saved-messages?conversationId=&before=&limit=` → {@link ChatSavedMessagePage}.
+ *  - `POST {CHAT_API_ROOT}/messages/:id/unread` → {@link ChatMarkUnreadResponse}. "Đánh dấu chưa đọc từ tin này".
+ */
+
+/** Số tin đã lưu tối đa của mỗi người (tin đã bị thu hồi không tính). */
+export const CHAT_SAVED_MESSAGES_MAX = 1000;
+/** Số tin mỗi trang "Tin nhắn đã lưu" khi không gửi `limit` (tối đa `CHAT_MAX_PAGE_SIZE`). */
+export const CHAT_SAVED_PAGE_SIZE = 30;
+
+/** Kết quả `PUT/DELETE messages/:id/save`. */
+export interface ChatSaveMessageResponse {
+  readonly messageId: string;
+  readonly saved: boolean;
+  /** Thời điểm lưu (ISO); null khi vừa bỏ lưu. */
+  readonly savedAt: string | null;
+}
+
+/** Tham số của `GET saved-messages`. */
+export interface ChatSavedMessagesQuery {
+  /** Chỉ tin đã lưu của một cuộc (phải vào được cuộc đó, không thì 404). Vắng = mọi cuộc. */
+  readonly conversationId?: string;
+  /** `nextBefore` của trang trước (chuỗi mờ, không tự dựng). */
+  readonly before?: string | null;
+  /** Mặc định {@link CHAT_SAVED_PAGE_SIZE}, tối đa `CHAT_MAX_PAGE_SIZE`. */
+  readonly limit?: number;
+}
+
+/** Một tin trong "Tin nhắn đã lưu". */
+export interface ChatSavedMessage {
+  /** Như ở trang tin (đã giải mã), luôn có `saved: true`. */
+  readonly message: ChatMessageView;
+  readonly conversationId: string;
+  readonly conversationKind: ChatConversationKind;
+  /** Tên nhóm / tên cuộc chung; 1-1 là null (giao diện dùng tên của `peerUserId`, như `ChatConversationView.title`). */
+  readonly conversationTitle: string | null;
+  /** 1-1: người còn lại; nhóm và cuộc chung: null. */
+  readonly peerUserId: string | null;
+  readonly savedAt: string;
+}
+
+/**
+ * Trang "Tin nhắn đã lưu", MỚI LƯU TRƯỚC. Chỉ gồm tin người gọi còn mở được trong cuộc: bỏ tin đã thu hồi (dòng lưu vẫn giữ nhưng không hiện,
+ * không tính vào hạn mức), tin trước mốc "Xoá lịch sử" của người gọi, tin ở cuộc người gọi đã rời.
+ */
+export interface ChatSavedMessagePage {
+  readonly items: readonly ChatSavedMessage[];
+  readonly hasMore: boolean;
+  /** Truyền lại làm `before` để lấy trang kế; null = hết. */
+  readonly nextBefore: string | null;
+}
+
+/**
+ * Kết quả "Đánh dấu chưa đọc từ tin này": mốc đã đọc của CHÍNH người gọi lùi về ngay trước tin đó (chỉ lùi, không tiến) và cuộc bật
+ * `markedUnread` như `PATCH conversations/:id { markedUnread: true }`. Mở/đọc lại cuộc (`POST conversations/:id/read`) là hết.
+ * Mốc đọc này cũng là mốc "đã xem" người khác thấy (`ChatMemberView.lastReadAt`), nên tin từ đó trở đi hiện lại "Đã nhận" với họ cho tới khi đọc lại.
+ */
+export interface ChatMarkUnreadResponse {
+  readonly conversationId: string;
+  /** Số tin chưa đọc của người gọi sau khi đánh dấu (tin của chính mình, tin hệ thống không tính; tối đa như `unreadCount`). */
+  readonly unreadCount: number;
+}
+
 /* -------------------------------- Yêu cầu --------------------------------- */
 
 /** Vị trí gửi kèm tin (`SendChatMessageRequest.location`). */
@@ -652,10 +737,25 @@ export function chatLocationMapLink(lat: number, lng: number): string {
  */
 export interface ChatSettings {
   readonly hideReadReceipts: boolean;
+  /**
+   * "Ẩn trạng thái hoạt động": bật thì đồng nghiệp và khách không thấy mình đang trực tuyến hay "hoạt động lúc …" (ảnh chụp `GET /api/realtime/v1/presence`
+   * và tín hiệu `core.presence.changed` bỏ mình; chat với khách cũng bỏ). Không đối ứng: vẫn thấy người khác. Máy chủ cũ không có trường này: coi là `false`.
+   */
+  readonly hidePresence: boolean;
 }
 
+/** Chỉ gửi trường muốn đổi (bản app cũ chỉ gửi `hideReadReceipts`: cài đặt còn lại giữ nguyên). Phải có ít nhất một trường. */
 export interface UpdateChatSettingsRequest {
-  readonly hideReadReceipts: boolean;
+  readonly hideReadReceipts?: boolean;
+  readonly hidePresence?: boolean;
+}
+
+/** Sự kiện tích hợp: một người vừa bật/tắt "Ẩn trạng thái hoạt động" (realtime-api làm mới danh sách ẩn và báo đồng nghiệp). */
+export const CORE_PRESENCE_PRIVACY_CHANGED_EVENT = 'core.presence.privacy-changed';
+
+export interface CorePresencePrivacyChangedPayload {
+  readonly userId: string;
+  readonly hidden: boolean;
 }
 
 export interface SendChatMessageRequest {

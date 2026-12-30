@@ -330,7 +330,7 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { pinned: true }));
     expect(screen.getAllByLabelText('Đã ghim').length).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
-    expect(menuLabels()).toEqual(['Ghim hội thoại', 'Đánh dấu đã đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại', 'Rời nhóm', 'Giải tán nhóm']);
+    expect(menuLabels()).toEqual(['Ghim hội thoại', 'Đánh dấu đã đọc', 'Đổi tên nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Giải tán nhóm', 'Xoá hội thoại']);
   });
 
   it('chuột phải: Tắt thông báo có hạn (menu con 1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại)', async () => {
@@ -339,8 +339,8 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     await screen.findByText('Hồ Thọ: Em gửi báo giá');
     fireEvent.contextMenu(screen.getAllByRole('listitem')[0], { clientX: 30, clientY: 40 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    expect(await screen.findByRole('menuitem', { name: 'Trong 4 giờ' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    expect(await screen.findByRole('menuitem', { name: '4 giờ' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: '1 giờ' }));
     await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: expect.any(String) }));
     const until = (customerApi.updateConversation.mock.calls[0] as unknown as [string, { mutedUntil: string }])[1].mutedUntil;
     expect(Math.abs(Date.parse(until) - Date.now() - 3_600_000)).toBeLessThan(60_000);

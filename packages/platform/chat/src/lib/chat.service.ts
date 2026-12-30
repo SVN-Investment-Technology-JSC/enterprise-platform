@@ -15,6 +15,8 @@ import {
   CHAT_MAX_TITLE_LENGTH,
   CHAT_PAGE_SIZE,
   CHAT_RECEIPT_SIGNAL_MAX_MEMBERS,
+  CHAT_SAVED_MESSAGES_MAX,
+  CHAT_SAVED_PAGE_SIZE,
   CHAT_SEARCH_MAX_LENGTH,
   CHAT_SEARCH_PAGE_SIZE,
   CHAT_SHARED_KINDS,
@@ -30,12 +32,15 @@ import {
   type ChatLocationTrailResponse,
   type ChatConversationList,
   type ChatConversationView,
+  type ChatMarkUnreadResponse,
   type ChatMessagePage,
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
   type ChatSettings,
   type ChatReadAllResponse,
+  type ChatSaveMessageResponse,
+  type ChatSavedMessagePage,
   type ChatSharedItem,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -75,7 +80,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent, writePresencePrivacyChanged } from './chat-events.js';
 import {
   CHAT_DEDUP_BACKGROUND_TIMEOUT_MS,
   CHAT_DEDUP_INLINE_MAX_BYTES,
@@ -272,6 +277,15 @@ function sharedCursor(value: unknown): SharedCursor {
   return { messageId: match[1].toLowerCase(), index: Number(match[2]) };
 }
 
+const SAVED_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** Mốc phân trang "Tin nhắn đã lưu" (`nextBefore`): `<thời điểm lưu ISO, mili giây>_<id tin>`. */
+function savedCursor(value: unknown): store.SavedCursor {
+  const match = typeof value === 'string' ? SAVED_CURSOR.exec(value) : null;
+  if (!match || !Number.isFinite(Date.parse(match[1]))) throw new BadRequestException('Mốc phân trang không hợp lệ.');
+  return { savedAt: match[1], messageId: match[2].toLowerCase() };
+}
+
 function storageSafe(name: string): string {
   return name.normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'file';
 }
@@ -284,6 +298,13 @@ function storageName(name: string, encrypting: boolean): string {
   if (!encrypting) return storageSafe(name);
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1];
   return ext ? `file.${ext.toLowerCase()}` : 'file';
+}
+
+/** Dung lượng tối đa một tệp: `CHAT_MAX_FILE_MB` (env, MB) nếu hợp lệ, không vượt trần `CHAT_MAX_ATTACHMENT_BYTES` của giao diện. */
+export function chatMaxAttachmentBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const mb = Number(env['CHAT_MAX_FILE_MB']);
+  if (!Number.isFinite(mb) || mb <= 0) return CHAT_MAX_ATTACHMENT_BYTES;
+  return Math.min(Math.floor(mb * 1024 * 1024), CHAT_MAX_ATTACHMENT_BYTES);
 }
 
 /**
@@ -306,6 +327,8 @@ export class ChatService {
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
   /** Tenant đã chạy migration 0049 (cài đặt chat theo người) chưa; xem `settingsReady`. */
   private readonly settingsTable = new Map<string, { ready: boolean; checkedAt: number }>();
+  /** Tenant đã chạy migration 0095 (lưu tin, xoá ở phía tôi) chưa; xem `actionsReady`. */
+  private readonly actionsTables = new Map<string, { ready: boolean; checkedAt: number }>();
   /**
    * Tính năng lưu trữ mà từng tenant đã có (migration 0029: khoá chống gửi trùng tạm, cột has_link; 0069: cột reply_to_attachment_id);
    * xem `storageFeatures`.
@@ -331,7 +354,7 @@ export class ChatService {
     /** Gọi Google Static Maps (thay được khi thử nghiệm). */
     private readonly staticMapFetch: (url: string, init: { signal: AbortSignal }) => Promise<Response> = (url, init) => fetch(url, init),
   ) {
-    this.groups = new ChatGroupService(databases, now, newId);
+    this.groups = new ChatGroupService(databases, now, newId, (db, tenantId) => this.actionsReady(db, tenantId));
   }
 
   /** Quản lý nhóm kiểu Zalo (vai trò, thiết lập, liên kết mời, ghi chú, bình chọn). */
@@ -345,12 +368,15 @@ export class ChatService {
    */
   async conversations(principal: TenantUserPrincipal): Promise<ChatConversationList> {
     await this.markDeliveredAndSignal(principal, null);
-    const items = (await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId)).map((view) => withManage(principal, view));
+    const pool = await this.databases.pool(principal.tenantId);
+    const hides = await this.actionsReady(pool, principal.tenantId);
+    const items = (await store.listConversations(pool, principal.userId, undefined, { hides })).map((view) => withManage(principal, view));
     return { items, unreadTotal: unreadTotal(items) };
   }
 
   async unread(principal: TenantUserPrincipal): Promise<ChatUnreadSummary> {
-    const items = await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId);
+    const pool = await this.databases.pool(principal.tenantId);
+    const items = await store.listConversations(pool, principal.userId, undefined, { hides: await this.actionsReady(pool, principal.tenantId) });
     return { unreadTotal: unreadTotal(items) };
   }
 
@@ -360,7 +386,7 @@ export class ChatService {
     await this.requireAccess(pool, principal, id);
     // Giao diện chỉ làm mới đúng cuộc có tín hiệu (không tải cả danh sách), nên "đã nhận" của cuộc này ghi ở đây.
     await this.markDeliveredAndSignal(principal, id);
-    const [view] = await store.listConversations(pool, principal.userId, id);
+    const [view] = await store.listConversations(pool, principal.userId, id, { hides: await this.actionsReady(pool, principal.tenantId) });
     if (!view) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     return withManage(principal, view);
   }
@@ -695,12 +721,13 @@ export class ChatService {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
+    const viewer = await this.viewerOf(pool, principal);
     const [page, members, views, pins] = await Promise.all([
-      store.listMessages(pool, id, before, limit, clearedAt, principal.userId),
+      store.listMessages(pool, id, before, limit, clearedAt, principal.userId, viewer.actions),
       store.memberWatermarks(pool, id, access.conversation.kind, { viewerId: principal.userId, hideReceipts: await this.settingsReady(pool, principal.tenantId) }),
-      store.listConversations(pool, principal.userId, id),
+      store.listConversations(pool, principal.userId, id, { hides: viewer.actions }),
       // Tin ghim chỉ cần ở trang mới nhất (trang cũ hơn chỉ là cuộn lại quá khứ).
-      before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt),
+      before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt, viewer),
     ]);
     if (!views[0]) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     return { conversation: withManage(principal, views[0]), messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
@@ -725,7 +752,7 @@ export class ChatService {
     const before = options.before ? uuid(options.before, 'Mốc phân trang') : null;
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
-    return store.searchMessages(pool, id, query, before, CHAT_SEARCH_PAGE_SIZE, access.member?.clearedAt ?? null);
+    return store.searchMessages(pool, id, query, before, CHAT_SEARCH_PAGE_SIZE, access.member?.clearedAt ?? null, await this.viewerOf(pool, principal));
   }
 
   /** Ghim một tin (chữ, chưa thu hồi) ở đầu cuộc, tối đa `CHAT_MAX_PINS` tin; ghim lại tin đã ghim là không đổi gì. */
@@ -769,7 +796,7 @@ export class ChatService {
   private async pinList(principal: TenantUserPrincipal, conversationId: string): Promise<ChatPinList> {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, conversationId);
-    return { pins: await store.listPins(pool, conversationId, access.member?.clearedAt ?? null) };
+    return { pins: await store.listPins(pool, conversationId, access.member?.clearedAt ?? null, await this.viewerOf(pool, principal)) };
   }
 
   /**
@@ -865,8 +892,10 @@ export class ChatService {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
-    if (kind === 'link') return this.sharedLinks(pool, principal.tenantId, id, clearedAt, before, limit);
-    const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, after, limit });
+    // Tệp/liên kết của tin người xem đã "Xoá chỉ ở phía tôi" không hiện với riêng họ.
+    const hiddenFor = (await this.actionsReady(pool, principal.tenantId)) ? principal.userId : null;
+    if (kind === 'link') return this.sharedLinks(pool, principal.tenantId, id, clearedAt, before, limit, hiddenFor);
+    const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, after, limit, hiddenFor });
     const lastKey = page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null;
     // `after`: trang cũ đến mới, mốc kế tiếp là `nextAfter`; ngược lại mới đến cũ với `nextBefore`.
     return after
@@ -874,29 +903,173 @@ export class ChatService {
       : { items: page.items, hasMore: page.hasMore, nextBefore: lastKey };
   }
 
+  /* ------------------------ Thao tác tin theo từng người (migration 0095) ------------------------ */
+
+  /**
+   * "Xoá chỉ ở phía tôi" (như Zalo): tin biến mất với riêng người gọi trên mọi thiết bị (trang tin, tìm kiếm, tin ghim, mục chia sẻ, chưa đọc,
+   * tin cuối ở danh sách cuộc); người khác vẫn thấy đủ. Được với mọi tin người gọi đang thấy (của mình hay người khác, cả tin đã thu hồi, tin hệ
+   * thống); gọi lại không đổi gì. Tin đã lưu thì bỏ lưu luôn. Phát `prefs.changed` cho chính người gọi. Chưa có bảng (migration 0095): 503.
+   */
+  async hideMessage(principal: TenantUserPrincipal, messageId: string): Promise<void> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      if (!(await this.actionsReady(db, principal.tenantId))) throw prefsUnavailable();
+      const { message } = await this.visibleMessage(db, principal, id, { ignoreHidden: true });
+      if (await store.hideMessage(db, { userId: principal.userId, messageId: id, conversationId: message.conversationId })) {
+        await this.signalSelf(db, principal, message.conversationId);
+      }
+    });
+  }
+
+  /**
+   * "Lưu tin nhắn" (`on`) / bỏ lưu, chỉ của riêng người gọi. Lưu: tin chữ (kể cả kèm tệp, nhãn dán, vị trí) người gọi đang thấy, chưa thu hồi (409),
+   * tối đa `CHAT_SAVED_MESSAGES_MAX` tin mỗi người (409); lưu lại tin đã lưu giữ nguyên thời điểm. Bỏ lưu: chỉ cần còn vào được cuộc (bỏ được cả
+   * tin đã thu hồi). Có đổi thì phát `prefs.changed` cho chính người gọi. Chưa có bảng (migration 0095): 503.
+   */
+  async saveMessage(principal: TenantUserPrincipal, messageId: string, on: boolean): Promise<ChatSaveMessageResponse> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      if (!(await this.actionsReady(db, principal.tenantId))) throw prefsUnavailable();
+      if (!on) {
+        const { message } = await this.messageAccess(db, principal, id);
+        if (await store.unsaveMessage(db, principal.userId, id)) await this.signalSelf(db, principal, message.conversationId);
+        return { messageId: id, saved: false, savedAt: null };
+      }
+      const { message } = await this.visibleMessage(db, principal, id);
+      if (message.isDeleted) throw new ConflictException('Tin nhắn đã được thu hồi.');
+      if (message.kind !== 'text') throw new BadRequestException('Không lưu được tin này.');
+      const existing = await store.savedAtOf(db, principal.userId, id);
+      if (existing) return { messageId: id, saved: true, savedAt: existing };
+      if ((await store.countSavedMessages(db, principal.userId)) >= CHAT_SAVED_MESSAGES_MAX) {
+        throw new ConflictException(`Bạn đã lưu tối đa ${CHAT_SAVED_MESSAGES_MAX} tin nhắn. Hãy bỏ lưu bớt tin cũ rồi thử lại.`);
+      }
+      const savedAt = await store.saveMessage(db, { userId: principal.userId, messageId: id, conversationId: message.conversationId });
+      await this.signalSelf(db, principal, message.conversationId);
+      return { messageId: id, saved: true, savedAt };
+    });
+  }
+
+  /**
+   * "Tin nhắn đã lưu" của người gọi, mới lưu trước (`conversationId`: chỉ một cuộc, phải vào được cuộc đó). Tin trả về giải mã như trang tin.
+   * Tin đã thu hồi, tin trước mốc "Xoá lịch sử", tin ở cuộc đã rời không hiện. Chưa có bảng (migration 0095): trang rỗng.
+   */
+  async savedMessages(
+    principal: TenantUserPrincipal,
+    query: { readonly conversationId?: unknown; readonly before?: unknown; readonly limit?: unknown } = {},
+  ): Promise<ChatSavedMessagePage> {
+    const given = (value: unknown) => value !== undefined && value !== null && value !== '';
+    const conversationId = given(query.conversationId) ? uuid(query.conversationId, 'Mã cuộc trò chuyện') : null;
+    const before = given(query.before) ? savedCursor(query.before) : null;
+    const limit = pageLimit(query.limit, CHAT_SAVED_PAGE_SIZE);
+    const pool = await this.databases.pool(principal.tenantId);
+    if (conversationId) await this.requireAccess(pool, principal, conversationId);
+    if (!(await this.actionsReady(pool, principal.tenantId))) return { items: [], hasMore: false, nextBefore: null };
+    const page = await store.listSavedMessages(pool, principal.userId, { conversationId, before, limit });
+    const refs = await store.conversationRefs(pool, page.items.map((item) => item.conversationId), principal.userId);
+    return {
+      items: page.items.map((item) => {
+        const ref = refs.get(item.conversationId);
+        return {
+          message: item.message,
+          conversationId: item.conversationId,
+          conversationKind: ref?.kind ?? 'direct',
+          conversationTitle: ref?.title ?? null,
+          peerUserId: ref?.peerUserId ?? null,
+          savedAt: item.savedAt,
+        };
+      }),
+      hasMore: page.hasMore,
+      nextBefore: page.hasMore && page.last ? `${page.last.savedAt}_${page.last.messageId}` : null,
+    };
+  }
+
+  /**
+   * "Đánh dấu chưa đọc từ tin này": mốc đã đọc của CHÍNH người gọi lùi về ngay trước tin (chỉ lùi) và bật dấu "chưa đọc" của cuộc như
+   * `PATCH conversations/:id { markedUnread: true }`; mở/đọc lại cuộc là hết. Trả số chưa đọc mới (tin của mình không tính). Phát `prefs.changed`
+   * cho chính người gọi. Mốc đọc cũng là mốc "đã xem" người khác thấy, nên tin từ đó hiện lại "Đã nhận" với họ cho tới khi đọc lại.
+   */
+  async markUnreadFrom(principal: TenantUserPrincipal, messageId: string): Promise<ChatMarkUnreadResponse> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    const conversationId = await this.databases.transaction(principal.tenantId, async (db) => {
+      const { message, access } = await this.visibleMessage(db, principal, id);
+      if (!(await this.prefsReady(db, principal.tenantId))) throw prefsUnavailable();
+      if (access.conversation.kind === 'company') await store.ensureMemberRow(db, message.conversationId, principal.userId);
+      await store.markUnreadFrom(db, message.conversationId, principal.userId, id);
+      await this.signalSelf(db, principal, message.conversationId);
+      return message.conversationId;
+    });
+    const pool = await this.databases.pool(principal.tenantId);
+    const [view] = await store.listConversations(pool, principal.userId, conversationId, { hides: await this.actionsReady(pool, principal.tenantId) });
+    return { conversationId, unreadCount: view?.unreadCount ?? 0 };
+  }
+
+  /** Tin có thật và người gọi vào được cuộc của nó; không thì 404 cùng một câu (không lộ tin có tồn tại hay không). */
+  private async messageAccess(db: ChatDb, principal: TenantUserPrincipal, messageId: string): Promise<{ message: store.MessageRecord; access: Access }> {
+    const message = await store.findMessage(db, messageId);
+    if (!message) throw new NotFoundException('Không tìm thấy tin nhắn.');
+    try {
+      return { message, access: await this.requireAccess(db, principal, message.conversationId) };
+    } catch (error) {
+      if (error instanceof NotFoundException) throw new NotFoundException('Không tìm thấy tin nhắn.');
+      throw error;
+    }
+  }
+
+  /**
+   * Tin người gọi đang THẤY: như {@link messageAccess}, thêm đúng `audience`, sau mốc "Xoá lịch sử" của mình và (trừ khi `ignoreHidden`) chưa bị
+   * mình "Xoá chỉ ở phía tôi". Không thấy: 404.
+   */
+  private async visibleMessage(
+    db: ChatDb,
+    principal: TenantUserPrincipal,
+    messageId: string,
+    options: { readonly ignoreHidden?: boolean } = {},
+  ): Promise<{ message: store.MessageRecord; access: Access }> {
+    const found = await this.messageAccess(db, principal, messageId);
+    const viewer = options.ignoreHidden ? { userId: principal.userId, actions: false } : await this.viewerOf(db, principal);
+    if (!(await store.isMessageVisible(db, messageId, viewer, found.access.member?.clearedAt ?? null))) throw new NotFoundException('Không tìm thấy tin nhắn.');
+    return found;
+  }
+
   /* ------------------------------ Cài đặt chat của người dùng ------------------------------ */
 
   /** Cài đặt của chính người gọi (bảng chưa có thì mặc định: không ẩn). */
   async getSettings(principal: TenantUserPrincipal): Promise<ChatSettings> {
     const pool = await this.databases.pool(principal.tenantId);
-    if (!(await this.settingsReady(pool, principal.tenantId))) return { hideReadReceipts: false };
+    if (!(await this.settingsReady(pool, principal.tenantId))) return { hideReadReceipts: false, hidePresence: false };
     return store.readUserSettings(pool, principal.userId);
   }
 
   /**
-   * Đổi cài đặt của chính người gọi (id lấy từ phiên, không nhận từ client). Phát `prefs.changed` cho các thiết bị khác của họ; người khác không
-   * được báo gì. Chưa có bảng (migration 0049) thì 503 như các tuỳ chọn khác.
+   * Đổi cài đặt của chính người gọi (id lấy từ phiên, không nhận từ client). Chỉ đổi trường được gửi (bản app cũ chỉ gửi `hideReadReceipts`). Phát `prefs.changed`
+   * cho các thiết bị khác của họ; đổi "Ẩn trạng thái hoạt động" thì phát thêm `core.presence.privacy-changed` để realtime-api báo đồng nghiệp. Chưa có bảng
+   * (migration 0049) thì 503 như các tuỳ chọn khác; chưa có cột của 0094 mà đổi trạng thái hoạt động: 503.
    */
   async updateSettings(principal: TenantUserPrincipal, input: UpdateChatSettingsRequest): Promise<ChatSettings> {
-    if (typeof input?.hideReadReceipts !== 'boolean') throw new BadRequestException('Cài đặt không hợp lệ.');
-    const hideReadReceipts = input.hideReadReceipts;
-    await this.databases.transaction(principal.tenantId, async (db) => {
+    const receipts = input?.hideReadReceipts;
+    const presence = input?.hidePresence;
+    if ((receipts !== undefined && typeof receipts !== 'boolean') || (presence !== undefined && typeof presence !== 'boolean') || (receipts === undefined && presence === undefined)) {
+      throw new BadRequestException('Cài đặt không hợp lệ.');
+    }
+    return this.databases.transaction(principal.tenantId, async (db) => {
       if (!(await this.settingsReady(db, principal.tenantId))) throw prefsUnavailable();
-      await store.writeUserSettings(db, principal.userId, { hideReadReceipts });
+      const withPresence = await store.hasHidePresenceColumn(db);
+      if (presence !== undefined && !withPresence) throw prefsUnavailable();
+      // Khoá dòng của người này (nếu có) để hai thiết bị đổi cùng lúc không ghi đè nhau.
+      await db.query(`SELECT 1 FROM chat_schema.user_settings WHERE user_id = $1 FOR UPDATE`, [principal.userId]);
+      const current = await store.readUserSettings(db, principal.userId);
+      const next: ChatSettings = { hideReadReceipts: receipts ?? current.hideReadReceipts, hidePresence: presence ?? current.hidePresence };
+      await store.writeUserSettings(db, principal.userId, next, withPresence);
       // Đồng bộ các thiết bị khác của chính người này: cài đặt không thuộc cuộc nào (như tên gợi nhớ) nên dùng mã mốc cố định.
       await this.signalSelf(db, principal, CHAT_SELF_SIGNAL_CONVERSATION_ID);
+      if (next.hidePresence !== current.hidePresence) await writePresencePrivacyChanged(db, principal.tenantId, principal.userId, next.hidePresence, this.newId);
+      return next;
     });
-    return { hideReadReceipts };
+  }
+
+  /** Người đã bật "Ẩn trạng thái hoạt động" của một doanh nghiệp (realtime-api đọc cùng luật ở `PostgresPresenceHidden`). */
+  async presenceHiddenUserIds(tenantId: string): Promise<string[]> {
+    return store.presenceHiddenUserIds(await this.databases.pool(tenantId));
   }
 
   /** Người dùng đã xem tới tin `messageId` (giao diện gọi khi cuộc đang mở và cửa sổ đang hiện). */
@@ -1208,8 +1381,9 @@ export class ChatService {
     if (!isChatAllowedType(contentType)) throw new BadRequestException('Loại tệp này không gửi được qua chat.');
     const sizeBytes = Number(input?.sizeBytes);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new BadRequestException('Dung lượng tệp không hợp lệ.');
-    if (sizeBytes > CHAT_MAX_ATTACHMENT_BYTES) {
-      throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB.`);
+    const maxBytes = chatMaxAttachmentBytes();
+    if (sizeBytes > maxBytes) {
+      throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(maxBytes / 1024 / 1024)} MB.`);
     }
     const attachmentId = this.newId();
     const encrypting = (await messageCipher(await this.databases.pool(principal.tenantId))).encrypting;
@@ -1424,6 +1598,7 @@ export class ChatService {
     clearedAt: string | null,
     before: SharedCursor | null,
     limit: number,
+    hiddenFor: string | null = null,
   ): Promise<ChatSharedPage> {
     const items: ChatSharedItem[] = [];
     let cursor = before?.messageId ?? null;
@@ -1437,6 +1612,7 @@ export class ChatService {
         inclusive,
         limit: LINK_SCAN_BATCH,
         hasLink: (await this.storageFeatures(db, tenantId)).hasLink,
+        hiddenFor,
       });
       for (const message of batch) {
         extractLinks(message.body).forEach((url, index) => {
@@ -1710,6 +1886,20 @@ export class ChatService {
     return ready;
   }
 
+  /** Tenant đã chạy migration 0095 (bảng `saved_messages` + `message_hides`) chưa: có rồi thì nhớ mãi, chưa có thì hỏi lại sau mỗi phút. */
+  private async actionsReady(db: ChatDb, tenantId: string): Promise<boolean> {
+    const known = this.actionsTables.get(tenantId);
+    if (known && (known.ready || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.ready;
+    const ready = await store.hasMessageActionTables(db);
+    this.actionsTables.set(tenantId, { ready, checkedAt: this.now().getTime() });
+    return ready;
+  }
+
+  /** Người gọi với tư cách người xem danh sách tin (lọc tin đã ẩn, đánh dấu tin đã lưu khi tenant đã có bảng 0095). */
+  private async viewerOf(db: ChatDb, principal: TenantUserPrincipal): Promise<store.MessageViewer> {
+    return { userId: principal.userId, actions: await this.actionsReady(db, principal.tenantId) };
+  }
+
   /** Người này đã bật "Ẩn trạng thái đã xem"? (bảng chưa có thì không). */
   private async hidesReceipts(db: ChatDb, tenantId: string, userId: string): Promise<boolean> {
     return (await this.settingsReady(db, tenantId)) && (await store.readUserSettings(db, userId)).hideReadReceipts;
@@ -1791,8 +1981,10 @@ export class ChatService {
     );
   }
 
+  /** Tin vừa thao tác, trả cho chính người gọi (kèm `saved` của họ để giao diện thay tin không làm mất dấu đã lưu). */
   private async loadMessage(principal: TenantUserPrincipal, messageId: string): Promise<ChatMessageView> {
-    const message = await store.loadMessageView(await this.databases.pool(principal.tenantId), messageId);
+    const pool = await this.databases.pool(principal.tenantId);
+    const message = await store.loadMessageView(pool, messageId, await this.viewerOf(pool, principal));
     if (!message) throw new NotFoundException('Không tìm thấy tin nhắn.');
     return message;
   }

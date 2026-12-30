@@ -457,6 +457,48 @@ export class ChatController {
     return this.chat.react(principal, id, body?.reaction ?? null);
   }
 
+  /* ---- Thao tác tin theo từng người (migration 0095; hợp đồng ở contracts-chat, mục "Thao tác tin nhắn theo từng người") ---- */
+
+  /** "Xoá chỉ ở phía tôi": tin chỉ ẩn với người gọi (mọi thiết bị), người khác vẫn thấy. */
+  @Post('messages/:id/hide')
+  @HttpCode(204)
+  async hide(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    await this.chat.hideMessage(await this.writer(request), id);
+  }
+
+  /** "Lưu tin nhắn" (chỉ người gọi thấy). */
+  @Put('messages/:id/save')
+  async save(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.saveMessage(await this.writer(request), id, true);
+  }
+
+  /** Bỏ lưu tin nhắn. */
+  @Delete('messages/:id/save')
+  async unsave(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.saveMessage(await this.writer(request), id, false);
+  }
+
+  /** "Đánh dấu chưa đọc từ tin này" (chỉ phía người gọi). */
+  @Post('messages/:id/unread')
+  @HttpCode(200)
+  async unreadFrom(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.markUnreadFrom(await this.writer(request), id);
+  }
+
+  /** "Tin nhắn đã lưu" của người gọi, mới lưu trước; `before` là `nextBefore` của trang trước. */
+  @Get('saved-messages')
+  @Header('Cache-Control', 'no-store')
+  async savedMessages(
+    @Req() request: Request,
+    @Query('conversationId') conversationId?: string | string[],
+    @Query('before') before?: string | string[],
+    @Query('limit') limit?: string | string[],
+  ) {
+    // Tham số lặp (`?before=a&before=b`) Express đưa vào dạng mảng; chỉ lấy giá trị đầu.
+    const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+    return this.chat.savedMessages(await this.access.principal(request), { conversationId: first(conversationId), before: first(before), limit: first(limit) });
+  }
+
   @Post('attachments/uploads')
   async initiate(@Req() request: Request, @Body() body: InitiateChatAttachmentRequest) {
     const principal = await this.writer(request);

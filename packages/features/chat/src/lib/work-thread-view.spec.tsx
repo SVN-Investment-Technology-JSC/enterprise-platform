@@ -163,7 +163,7 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     expect(await screen.findByText(/Cảm ơn/)).toBeTruthy();
   });
 
-  it('chỉ tin của mình có nút Xoá; Sửa chỉ trong 15 phút', async () => {
+  it('menu tin (menu dùng chung): chỉ tin của mình có Thu hồi; Sửa tin chỉ trong 15 phút', async () => {
     api.thread.mockResolvedValue({
       messages: [
         message({ id: 'o1', body: 'Tin của người khác' }),
@@ -174,30 +174,39 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     });
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     await screen.findByText('Tin của người khác');
-    const row = (text: string) => screen.getByText(text).closest('[data-message-id]') as HTMLElement;
-    expect(within(row('Tin của người khác')).queryByRole('button', { name: 'Xoá tin' })).toBeNull();
-    expect(within(row('Tin mới của tôi')).getByRole('button', { name: 'Sửa tin' })).toBeTruthy();
-    expect(within(row('Tin mới của tôi')).getByRole('button', { name: 'Xoá tin' })).toBeTruthy();
-    expect(within(row('Tin cũ của tôi')).queryByRole('button', { name: 'Sửa tin' })).toBeNull();
-    expect(within(row('Tin cũ của tôi')).getByRole('button', { name: 'Xoá tin' })).toBeTruthy();
+    const labels = (text: string) => {
+      fireEvent.contextMenu(screen.getByText(text), { clientX: 10, clientY: 10 });
+      const items = within(screen.getByRole('menu', { name: 'Thao tác với tin nhắn' })).getAllByRole('menuitem').map((item) => item.children[1]?.textContent);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      return items;
+    };
+    expect(labels('Tin của người khác')).not.toContain('Thu hồi');
+    expect(labels('Tin mới của tôi')).toEqual(expect.arrayContaining(['Sửa tin', 'Thu hồi']));
+    expect(labels('Tin cũ của tôi')).not.toContain('Sửa tin');
+    expect(labels('Tin cũ của tôi')).toContain('Thu hồi');
+    // Không có Lưu / Xoá chỉ ở phía tôi / Đánh dấu chưa đọc (trao đổi công việc chưa có các thao tác này).
+    expect(labels('Tin của người khác')).toEqual(['Trả lời', 'Chuyển tiếp', 'Sao chép', 'Ghim tin nhắn', 'Nhắc hẹn']);
   });
 
   it('xoá tin: sau khi xác nhận tin biến mất ngay khỏi khung', async () => {
     api.remove.mockResolvedValue(message({ id: 'a2', isDeleted: true }));
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     await screen.findByText('Em gửi rồi');
-    fireEvent.click(screen.getByRole('button', { name: 'Xoá tin' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xoá' }));
+    fireEvent.contextMenu(screen.getByText('Em gửi rồi'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Thu hồi/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Thu hồi tin nhắn?' })).getByRole('button', { name: 'Thu hồi' }));
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith('a2'));
     await waitFor(() => expect(screen.queryByText('Em gửi rồi')).toBeNull());
-    expect(document.body.textContent).not.toMatch(/thu hồi/i);
+    // Xoá là biến mất luôn: không để lại dòng "đã thu hồi".
+    expect(document.body.textContent).not.toMatch(/đã được thu hồi|đã thu hồi/i);
   });
 
   it('sửa tin của mình: nạp nội dung vào ô soạn, lưu gọi API sửa và hiện (đã sửa)', async () => {
     api.edit.mockResolvedValue(message({ id: 'a2', body: 'Em gửi lại rồi', createdBy: ME, createdAt: minutesAgo(2), isEdited: true }));
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     await screen.findByText('Em gửi rồi');
-    fireEvent.click(screen.getByRole('button', { name: 'Sửa tin' }));
+    fireEvent.contextMenu(screen.getByText('Em gửi rồi'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Sửa tin/ }));
     const box = screen.getByLabelText('Nhập tin nhắn trao đổi công việc') as HTMLTextAreaElement;
     expect(box.value).toBe('Em gửi rồi');
     fireEvent.change(box, { target: { value: 'Em gửi lại rồi' } });

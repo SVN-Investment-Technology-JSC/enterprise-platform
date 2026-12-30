@@ -2,7 +2,6 @@
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { useFileDrop } from '@enterprise-platform/shared-ui';
-import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { ArrowDown, ArrowLeft, BellOff, MoreHorizontal, Pin } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type TouchEvent, type UIEventHandler } from 'react';
 import { fileIcon, ImageReplyButton, useFittedImage } from './attachments';
@@ -130,11 +129,9 @@ export function ChatConversationItem({
   const rowMenu = menu
     ? {
         onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
-          if (isContextMenuRootActive()) {
-            addContextMenuSection(event, () => ({ id: 'conversation', title, items: [...menu()] }));
-            return;
-          }
+          // Chuột phải luôn là menu RIÊNG của cuộc trò chuyện (chuẩn thao tác chat mục 4), không góp vào menu chung của ERP.
           event.preventDefault();
+          event.stopPropagation();
           // Phím Menu / Shift+F10 sinh sự kiện không có toạ độ chuột: mở ngay dưới dòng.
           if (event.clientX === 0 && event.clientY === 0) {
             const rect = root.current?.getBoundingClientRect();

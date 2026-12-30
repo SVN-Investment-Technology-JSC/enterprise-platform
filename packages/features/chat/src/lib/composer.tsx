@@ -140,6 +140,9 @@ export interface ComposerProps {
   readonly attachDisabledReason?: string | null;
   /** Loại tệp nút "Gửi ảnh" cho chọn (mặc định PNG, JPEG, WebP, GIF). */
   readonly imageAccept?: string;
+  /** Tên hội thoại cho gợi ý ô nhập "Nhập tin nhắn tới {tên hội thoại}" (chuẩn thao tác chat, mục 5); đang sửa thì "Sửa tin nhắn…". */
+  readonly conversationTitle?: string;
+  /** Thay gợi ý ô nhập (chỉ dùng khi không có tên hội thoại). */
   readonly placeholder?: string;
   readonly ariaLabel?: string;
   /**
@@ -178,6 +181,14 @@ export interface ComposerProps {
 }
 
 let keySeed = 0;
+
+/** Gợi ý ô nhập ở mọi khung chat: "Nhập tin nhắn tới {tên hội thoại}"; đang sửa tin: "Sửa tin nhắn…". */
+export function composerPlaceholder(conversationTitle: string | undefined, editing: boolean, fallback?: string): string {
+  if (editing) return 'Sửa tin nhắn…';
+  const title = conversationTitle?.trim();
+  if (title) return `Nhập tin nhắn tới ${title}`;
+  return fallback ?? 'Nhập tin nhắn…';
+}
 
 /**
  * Tệp chờ gửi (File) không lưu bền được, nhưng giữ trong bộ nhớ theo từng cuộc trò chuyện để đổi khung chat trong CÙNG phiên
@@ -1151,7 +1162,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             rows={2}
             value={text}
             maxLength={CHAT_MAX_BODY_LENGTH}
-            placeholder={props.placeholder ?? 'Nhập tin nhắn hoặc dán ảnh... (Shift+Enter xuống dòng)'}
+            placeholder={composerPlaceholder(props.conversationTitle, Boolean(editing), props.placeholder)}
             aria-label={props.ariaLabel ?? 'Nội dung tin nhắn'}
             onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
             onKeyDown={onKeyDown}

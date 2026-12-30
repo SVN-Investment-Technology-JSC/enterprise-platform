@@ -15,8 +15,8 @@ const make = (): { items: MenuItemSpec[]; picked: jest.Mock; muted: jest.Mock } 
         id: 'mute',
         label: 'Tắt thông báo',
         children: [
-          { id: 'm1', label: 'Trong 1 giờ', onSelect: muted },
-          { id: 'm2', label: 'Cho đến khi mở lại', onSelect: muted },
+          { id: 'm1', label: '1 giờ', onSelect: muted },
+          { id: 'm2', label: 'Cho đến khi bật lại', onSelect: muted },
         ],
       },
       { id: 'del', label: 'Xoá hội thoại', danger: true, separatorBefore: true, onSelect: jest.fn() },
@@ -55,10 +55,10 @@ describe('ConversationMenu', () => {
     render(<ConversationMenu x={10} y={10} items={items} label="Tuỳ chọn" onClose={onClose} />);
     const parent = screen.getByRole('menuitem', { name: 'Tắt thông báo' });
     fireEvent.keyDown(parent, { key: 'ArrowRight' });
-    const sub = screen.getByRole('menuitem', { name: 'Trong 1 giờ' });
+    const sub = screen.getByRole('menuitem', { name: '1 giờ' });
     expect(document.activeElement).toBe(sub);
     fireEvent.keyDown(sub, { key: 'ArrowLeft' });
-    expect(screen.queryByRole('menuitem', { name: 'Trong 1 giờ' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '1 giờ' })).toBeNull();
     expect(document.activeElement).toBe(parent);
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -68,7 +68,7 @@ describe('ConversationMenu', () => {
     const onClose = jest.fn();
     render(<ConversationMenu x={10} y={10} items={items} label="Tuỳ chọn" onClose={onClose} />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect(muted).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalled();
   });
@@ -91,9 +91,9 @@ describe('ConversationMenu', () => {
     const onClose = jest.fn();
     render(<ConversationMenu x={10} y={10} items={items} label="Tuỳ chọn" onClose={onClose} />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: '1 giờ' }), { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.queryByRole('menuitem', { name: 'Trong 1 giờ' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '1 giờ' })).toBeNull();
   });
 
   it('dịch vào trong khi toạ độ sát mép màn hình', () => {

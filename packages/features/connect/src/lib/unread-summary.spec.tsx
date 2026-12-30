@@ -12,6 +12,8 @@ const mockRender = jest.fn((props: { subject: string; notes: ReadonlyArray<{ by:
 ));
 let mockEnabled = true;
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  // Ghi âm dùng chung thật (nút + dòng trạng thái).
+  ...(jest.requireActual('../../../chat/src/lib/voice-record') as Record<string, unknown>),
   ...jest.requireActual('@enterprise-platform/feature-chat'),
   useChatUnreadRenderer: () => (mockEnabled ? mockRender : undefined),
 }));

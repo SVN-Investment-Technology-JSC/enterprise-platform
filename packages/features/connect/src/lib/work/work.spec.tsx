@@ -11,6 +11,8 @@ import { WorkTicketSection } from './work-ticket';
 
 jest.mock('@enterprise-platform/shared-ui', () => ({ authFetch: jest.fn() }));
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  // Ghi âm dùng chung thật (nút + dòng trạng thái).
+  ...(jest.requireActual('../../../../chat/src/lib/voice-record') as Record<string, unknown>),
   ChatInfoSection: ({ title, children }: { title: string; children: unknown }) => (
     <section aria-label={title}>
       <h3>{title}</h3>

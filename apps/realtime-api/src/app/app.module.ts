@@ -25,7 +25,7 @@ import { HttpConnectDirectory, memoConnectRecipients, RealtimeConnect } from './
 import { RealtimeConnectCallsController } from './realtime-connect-calls.controller';
 import { RealtimeConnectPartnerCallsController } from './realtime-connect-partner-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
-import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
+import { PostgresPresenceHidden, RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
 import { HttpProcedureAccessClient, RealtimeProcedureRooms } from './realtime-procedure-rooms';
 import { HttpSocialGroupAccessClient, RealtimeSocialRooms } from './realtime-social-rooms';
@@ -253,11 +253,19 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     {
       // Trạng thái trực tuyến dùng chung giữa các replica, giữ trong Valkey.
       provide: RealtimePresence,
-      inject: [REALTIME_REDIS_CLIENT],
-      useFactory: (redis: ReturnType<typeof createClient>) =>
+      inject: [REALTIME_REDIS_CLIENT, REALTIME_STORE_REGISTRY],
+      useFactory: (redis: ReturnType<typeof createClient>, stores: PostgresRealtimeStoreRegistry) =>
         new RealtimePresence(
           new RedisPresenceStore(redis),
           featureFlag(process.env.REALTIME_PRESENCE_ENABLED, true),
+          Date.now,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          // "Ẩn trạng thái hoạt động" (core 0094): đọc thẳng DB công ty, nhớ tạm 60 giây; đổi cài đặt thì sự kiện `core.presence.privacy-changed` xoá bản nhớ.
+          new PostgresPresenceHidden((tenantId) => stores.poolFor(tenantId)),
         ),
     },
     {
@@ -373,12 +381,13 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     },
     {
       provide: RealtimeDeliveryHandler,
-      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery, REALTIME_STORE_REGISTRY],
+      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery, REALTIME_STORE_REGISTRY, RealtimePresence],
       useFactory: (
         gateway: RealtimeGateway,
         platform: ReturnType<typeof createPostgresPool>,
         assistant: RealtimeAssistantDelivery,
         stores: PostgresRealtimeStoreRegistry,
+        presence: RealtimePresence,
       ) => {
         // ERP Connect: tín hiệu tới nhân viên chỉ đi tới người thấy được hội thoại (đọc thẳng DB của công ty, nhớ tạm danh sách người có quyền).
         const audience = new ConnectStaffAudience((tenantId) => stores.poolFor(tenantId));
@@ -394,6 +403,8 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
           (tenantId, conversationId) => audience.forConversation(tenantId, conversationId),
           // Người được báo tin (cùng luật thông báo đẩy): tín hiệu tới họ mang `alert`; cùng bộ nhớ tạm với trợ lý nên mỗi tin chỉ tính một lần.
           connectRecipientsFor(stores),
+          undefined,
+          presence,
         );
       },
     },

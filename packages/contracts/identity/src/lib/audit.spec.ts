@@ -47,7 +47,8 @@ describe('nhật ký hoạt động: chọn request cần ghi', () => {
   it('GET thường không ghi; GET xuất / tải / xem dữ liệu nhạy cảm thì ghi', () => {
     expect(classifyAuditRequest('GET', '/api/workspace/v1/projects').record).toBe(false);
     expect(classifyAuditRequest('GET', '/api/hrm/v1/timesheets/export?month=2026-12')).toEqual({ record: true, category: 'export' });
-    expect(classifyAuditRequest('GET', '/api/platform/v1/chat/attachments/x/url')).toEqual({ record: true, category: 'download' });
+    expect(classifyAuditRequest('GET', '/api/platform/v1/chat/attachments/x/url')).toEqual({ record: true, category: 'view' });
+    expect(auditHttpLabel('view', '/api/platform/v1/chat/attachments/:id/url')).toBe('Xem tệp đính kèm');
     expect(classifyAuditRequest('GET', '/api/hrm/v1/payslips/x')).toEqual({ record: true, category: 'view' });
     expect(classifyAuditRequest('GET', '/api/hrm/v1/employees/x/identity-cards')).toEqual({ record: true, category: 'view' });
     expect(classifyAuditRequest('GET', '/api/shared/v1/files/x/download')).toEqual({ record: true, category: 'download' });
@@ -68,6 +69,15 @@ describe('nhật ký hoạt động: nhãn tiếng Việt và đối tượng', 
   it('dựng nhãn từ mẫu đường dẫn', () => {
     expect(auditHttpLabel('update', '/api/hrm/v1/leave-requests/:id/approve')).toBe('Duyệt đơn nghỉ phép');
     expect(auditHttpLabel('delete', '/api/workspace/v1/tasks/:id')).toBe('Xoá công việc');
+    // Thao tác trên một tin (chat nội bộ và chat khách): ẩn, lưu/bỏ lưu, đánh dấu chưa đọc, ghim/bỏ ghim, cảm xúc.
+    expect(auditHttpLabel('create', '/api/platform/v1/chat/messages/:id/hide')).toBe('Ẩn tin nhắn');
+    expect(auditHttpLabel('update', '/api/platform/v1/chat/messages/:id/save')).toBe('Lưu tin nhắn');
+    expect(auditHttpLabel('delete', '/api/platform/v1/chat/messages/:id/save')).toBe('Bỏ lưu tin nhắn');
+    expect(auditHttpLabel('create', '/api/platform/v1/chat/messages/:id/unread')).toBe('Đánh dấu chưa đọc tin nhắn');
+    expect(auditHttpLabel('update', '/api/platform/v1/chat/messages/:id/pin')).toBe('Ghim tin nhắn');
+    expect(auditHttpLabel('delete', '/api/platform/v1/chat/messages/:id/pin')).toBe('Bỏ ghim tin nhắn');
+    expect(auditHttpLabel('update', '/api/platform/v1/chat/messages/:id/reaction')).toBe('Thả cảm xúc tin nhắn');
+    expect(auditHttpLabel('create', '/api/platform/v1/connect/chat/messages/:id/hide')).toBe('Ẩn tin nhắn');
     expect(auditHttpLabel('create', '/api/workspace/v1/projects')).toBe('Tạo dự án');
     expect(auditHttpLabel('export', '/api/hrm/v1/payroll/export')).toBe('Xuất bảng lương');
     expect(auditHttpLabel('create', '/api/platform/v1/chat/conversations/:id/messages')).toBe('Gửi tin cuộc trò chuyện');

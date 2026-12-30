@@ -258,7 +258,7 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(menu()).toEqual(['Xem chi tiết dự án', 'Ghim dự án', 'Đánh dấu đã đọc cả dự án', 'Tắt thông báo dự án']);
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán').closest('[role="listitem"]') as HTMLElement, { clientX: 1, clientY: 1 });
-    expect(menu()).toEqual(['Xem chi tiết công việc', 'Ghim hội thoại', 'Đánh dấu đã đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(menu()).toEqual(['Ghim hội thoại', 'Đánh dấu đã đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xem chi tiết công việc', 'Xoá hội thoại']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết công việc' }));
     expect(mockOpenDetail).toHaveBeenCalledWith('w1');
   });
@@ -286,7 +286,7 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { pinned: true });
     fireEvent.contextMenu(head(), { clientX: 1, clientY: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo dự án' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { muted: true, mutedUntil: null });
     fireEvent.contextMenu(head(), { clientX: 1, clientY: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Bật thông báo dự án' }));
@@ -325,10 +325,10 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   };
   const names = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
-  it('chuột phải mở menu đủ 6 mục (Xem chi tiết ở đầu; không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
+  it('chuột phải mở menu đủ 6 mục (Xem chi tiết là mục riêng sau Ẩn trò chuyện; không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
     await mount();
     openMenu('CV292 · Tạm ứng dầu');
-    expect(names()).toEqual(['Xem chi tiết công việc', 'Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xem chi tiết công việc', 'Xoá hội thoại']);
   });
 
   it('nút "…" cũng mở menu và không mở luồng', async () => {
@@ -358,14 +358,14 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { hidden: true });
   });
 
-  it('tắt thông báo mở menu con với 4 lựa chọn; "Cho đến khi mở lại" là vô thời hạn', async () => {
+  it('tắt thông báo mở menu con với 4 lựa chọn; "Cho đến khi bật lại" là vô thời hạn', async () => {
     await mount();
     openMenu('CV292 · Tạm ứng dầu');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
     expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual(
-      expect.arrayContaining(['Trong 1 giờ', 'Trong 4 giờ', 'Cho đến 8:00 sáng mai', 'Cho đến khi mở lại']),
+      expect.arrayContaining(['1 giờ', '4 giờ', 'Đến 8 giờ sáng', 'Cho đến khi bật lại']),
     );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { muted: true, mutedUntil: null });
   });
 

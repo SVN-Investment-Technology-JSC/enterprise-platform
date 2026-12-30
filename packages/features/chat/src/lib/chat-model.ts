@@ -380,13 +380,20 @@ export function previewText(
 }
 
 /** Giờ ở danh sách: hôm nay "08:30", trong tuần "Th 3", cũ hơn "12/10". */
+/**
+ * Giờ trong danh sách chat, cùng cách gọi với mốc ngày trong khung chat (`dayLabel`): hôm nay "09:42", hôm qua "Hôm qua", 2–6 ngày trước "T2".."CN",
+ * cũ hơn "dd/MM". Tính theo NGÀY LỊCH (không theo số giờ) để tin thứ Tư tuần trước không hiện "T4" trùng với hôm nay.
+ */
 export function shortTime(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return '';
   const date = new Date(iso);
-  const sameDay = date.toDateString() === now.toDateString();
-  if (sameDay) return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-  const days = (now.getTime() - date.getTime()) / 86_400_000;
-  if (days < 7) return ['CN', 'Th 2', 'Th 3', 'Th 4', 'Th 5', 'Th 6', 'Th 7'][date.getDay()];
+  if (Number.isNaN(date.getTime())) return '';
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const that = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((today.getTime() - that.getTime()) / 86_400_000);
+  if (days <= 0) return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  if (days === 1) return 'Hôm qua';
+  if (days < 7) return date.getDay() === 0 ? 'CN' : `T${date.getDay() + 1}`;
   return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 

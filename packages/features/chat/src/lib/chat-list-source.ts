@@ -77,6 +77,8 @@ export interface ChatListActions {
   readonly leave?: (id: string) => Promise<void>;
   /** Giải tán nhóm (chỉ trưởng nhóm). */
   readonly dissolve?: (id: string) => Promise<void>;
+  /** Mục riêng của nguồn cho một dòng (nhân viên với khách: chuyển phụ trách, chia sẻ, thông tin khách…): đứng sau "Ẩn trò chuyện", trước vạch đỏ. */
+  readonly menuExtras?: (item: ChatListItem) => readonly MenuItemSpec[];
   /** Hộp "Thêm vào nhóm" của nguồn cho mục 1-1 có `canAddToGroup`. */
   readonly AddToGroup?: ComponentType<{
     readonly item: ChatListItem;

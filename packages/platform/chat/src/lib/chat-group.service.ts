@@ -66,6 +66,8 @@ export class ChatGroupService {
     private readonly databases: ChatDatabases,
     private readonly now: () => Date = () => new Date(),
     private readonly newId: () => string = randomUUID,
+    /** Tenant đã có bảng "Xoá chỉ ở phía tôi" (migration 0095): tin cuối của cuộc trả về bỏ tin người xem đã ẩn (`ChatService.actionsReady`). */
+    private readonly hidesReady: (db: ChatDb, tenantId: string) => Promise<boolean> = async () => false,
   ) {}
 
   /* ------------------------------ Thông tin nhóm ------------------------------ */
@@ -525,7 +527,7 @@ export class ChatGroupService {
 
   private async view(principal: TenantUserPrincipal, conversationId: string): Promise<ChatConversationView | null> {
     const pool = await this.databases.pool(principal.tenantId);
-    const [view] = await store.listConversations(pool, principal.userId, conversationId);
+    const [view] = await store.listConversations(pool, principal.userId, conversationId, { hides: await this.hidesReady(pool, principal.tenantId) });
     return view ?? null;
   }
 

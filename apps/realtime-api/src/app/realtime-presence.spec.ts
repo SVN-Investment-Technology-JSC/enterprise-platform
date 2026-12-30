@@ -1,6 +1,6 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { PresenceSnapshot, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
-import { DESKTOP_CALL_SOCKET_PREFIX, LOOKING_TTL_MS, RealtimePresence, type PresenceEntry, type PresenceStore } from './realtime-presence';
+import { DESKTOP_CALL_SOCKET_PREFIX, LOOKING_TTL_MS, PostgresPresenceHidden, RealtimePresence, type PresenceEntry, type PresenceHiddenSource, type PresenceStore } from './realtime-presence';
 
 /** Kho giả trong bộ nhớ, cùng ngữ nghĩa "mục có hạn" như Valkey. */
 class MemoryPresenceStore implements PresenceStore {
@@ -65,7 +65,7 @@ class MemoryPresenceStore implements PresenceStore {
   }
 }
 
-function setup() {
+function setup(hiddenUsers?: PresenceHiddenSource) {
   let clock = Date.parse('2026-10-23T08:00:00.000Z');
   const timers: { at: number; run: () => void }[] = [];
   const store = new MemoryPresenceStore();
@@ -82,6 +82,7 @@ function setup() {
       return 0 as unknown as ReturnType<typeof setTimeout>;
     }) as never,
     (() => 0 as unknown as ReturnType<typeof setInterval>) as never,
+    hiddenUsers,
   );
   presence.attach(async (tenantId, event) => {
     emitted.push({ tenantId, event });
@@ -252,5 +253,87 @@ describe('RealtimePresence', () => {
     await presence.connected(user('user-a'), 'socket-1');
     await advance(91_000);
     expect((await presence.snapshot('tenant-a')).online).toEqual([]);
+  });
+});
+
+describe('RealtimePresence: ẩn trạng thái hoạt động', () => {
+  const hiddenSet = (ids: string[]) => {
+    const users = new Set(ids);
+    const source: PresenceHiddenSource & { invalidated: string[] } = {
+      invalidated: [],
+      hidden: async () => users,
+      invalidate: (tenantId) => source.invalidated.push(tenantId),
+    };
+    return { users, source };
+  };
+
+  it('người đã ẩn: không báo vào/rời mạng, không có trong ảnh chụp (cả "lần cuối"); người khác vẫn như cũ', async () => {
+    const { source } = hiddenSet(['user-b']);
+    const { presence, emitted, advance } = setup(source);
+    await presence.connected(user('user-a'), 's-a');
+    await presence.connected(user('user-b'), 's-b');
+    expect(emitted.map((e) => e.event.userId)).toEqual(['user-a']);
+    expect((await presence.snapshot('tenant-a')).online).toEqual(['user-a']);
+    await presence.disconnected('s-b');
+    await advance(9_000);
+    expect(emitted.map((e) => e.event.userId)).toEqual(['user-a']);
+    expect((await presence.snapshot('tenant-a')).lastSeen).toEqual({});
+    expect(await presence.isHidden('tenant-a', 'USER-B')).toBe(true);
+    // Vẫn tính trực tuyến cho việc nội bộ (đổ chuông, trợ lý), chỉ ẩn với người khác.
+    await presence.connected(user('user-b'), 's-b2');
+    expect(await presence.isOnline('tenant-a', 'user-b')).toBe(true);
+  });
+
+  it('bật ẩn: báo ngay như vừa rời mạng (không "lần cuối"); tắt ẩn: báo trạng thái thật; luôn xoá bản nhớ tạm', async () => {
+    const { users, source } = hiddenSet([]);
+    const { presence, emitted } = setup(source);
+    await presence.connected(user('user-c'), 's-c');
+    emitted.length = 0;
+    users.add('user-c');
+    await presence.privacyChanged('tenant-a', 'user-c', true);
+    expect(emitted.map((e) => e.event.data)).toEqual([{ userId: 'user-c', online: false, lastSeenAt: null }]);
+    expect((await presence.snapshot('tenant-a')).online).toEqual([]);
+    users.delete('user-c');
+    await presence.privacyChanged('tenant-a', 'user-c', false);
+    expect(emitted.map((e) => e.event.data)[1]).toEqual({ userId: 'user-c', online: true, lastSeenAt: null });
+    expect(source.invalidated).toEqual(['tenant-a', 'tenant-a']);
+  });
+
+  it('không gian khách ERP Connect không bị danh sách ẩn của nhân viên chặn', async () => {
+    const { source } = hiddenSet(['cust-1']);
+    const { presence, emitted } = setup(source);
+    await presence.track('connect:tenant-a', 'cust-1', 'k1');
+    expect(emitted).toHaveLength(1);
+  });
+});
+
+describe('PostgresPresenceHidden', () => {
+  it('đọc người bật ẩn, nhớ tạm, xoá nhớ khi đổi; chưa có cột thì rỗng; lỗi DB dùng bản cũ', async () => {
+    let clock = 0;
+    let ready = true;
+    let fail = false;
+    let reads = 0;
+    const pool = {
+      query: async (sql: string) => {
+        if (fail) throw new Error('db down');
+        if (sql.includes('information_schema')) return { rows: [{ ready }] };
+        reads += 1;
+        return { rows: [{ user_id: 'AAAA-1' }] };
+      },
+    };
+    const source = new PostgresPresenceHidden(async () => pool as never, 60_000, () => clock);
+    expect([...(await source.hidden('t'))]).toEqual(['aaaa-1']);
+    await source.hidden('t');
+    expect(reads).toBe(1);
+    source.invalidate('t');
+    await source.hidden('t');
+    expect(reads).toBe(2);
+    clock += 61_000;
+    fail = true;
+    expect([...(await source.hidden('t'))]).toEqual(['aaaa-1']);
+    fail = false;
+    ready = false;
+    source.invalidate('t');
+    expect([...(await source.hidden('t'))]).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import {
   type ChatReaction,
   type ChatReplyAttachment,
 } from '@enterprise-platform/contracts-chat';
-import { CONNECT_AUTO_DELETED_TEXT, CONNECT_MODERATED_TEXT, CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   chatDayLabel,
   ChatDateDivider,
@@ -32,6 +32,7 @@ import {
   ImageLightbox,
   LocationBackendProvider,
   MessageBubble,
+  MessagePressZone,
   PinnedBar,
   ThreadSearch,
   showOriginalPreviewAction,
@@ -40,15 +41,20 @@ import {
   reminderTitleFromMessage,
   maskLongNumbers,
   useChatUnreadRenderer,
+  useVoiceRecorder,
+  UserAvatar,
+  VoiceRecordButton,
+  VoiceRecordingStatus,
   type ComposerHandle,
   type ComposerSubmit,
   type ChatBoardApi,
+  type DeliveryStatus,
   type ImageGallery,
   type ReminderDraft,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { sendRealtime, subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Lock, MessageSquareX, Star } from 'lucide-react';
+import { ArrowLeft, Lock, MessageSquareX, Star, Zap } from 'lucide-react';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createGroupApi, staffApi, type ConnectBackend } from './connect-api';
 import { Attachment, downloadConnectFile } from './attachment';
@@ -69,24 +75,18 @@ import { retainViewing } from './viewing';
 import { bumpCustomerListItem, sentPreview } from './list-bump';
 import { useStickToBottom } from '@enterprise-platform/feature-chat/stick-to-bottom';
 import { ComposerTriggerZone } from './composer-trigger';
-import mx from './message-actions.module.css';
-import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { useConnectMessageMenu } from './message-menu';
 import { connectReminderAdapter } from './connect-reminders';
 import { CONNECT_UNREAD_SUMMARY_MIN, loadConnectUnread } from './unread-summary';
 import rx from './ui.module.css';
 import { ReasonDialog, useCanModerate } from './moderation';
-import { connectBubbleReceipt } from './message-receipt';
+import { connectDeliveryStatus } from './message-receipt';
 import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
 import { useThreadWork } from './work/work-thread';
 import { useConnectLocation } from './connect-location';
 
-/** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
-const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
-/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
-const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
-/** Tin bị quản trị gỡ (kiểm duyệt). */
-const MODERATED = { mine: CONNECT_MODERATED_TEXT, theirs: CONNECT_MODERATED_TEXT } as const;
+/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin nhắn đã tự xoá". */
 const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -488,6 +488,14 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     }
   };
   const submit = (value: ComposerSubmit) => send(value);
+  // Ghi âm (docs/chat-thao-tac-chuan.md §5): như chat nội bộ, tệp âm thanh gửi qua cùng hàng chờ gửi.
+  const voice = useVoiceRecorder(
+    async (file) => {
+      const attachment = await upload(file);
+      await send({ body: '', mentions: [], attachments: [attachment], replyTo: null });
+    },
+    (message) => setError(message),
+  );
   const saveEdit = async (message: ChatMessageView, body: string, mentions: string[]) => {
     if (backend.kind === 'staff') await staffApi.editMessage(message.id, body, mentions);
     else await backend.edit(message.id, body);
@@ -740,23 +748,29 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     onMarkedUnread: () => changedRef.current?.(),
     onError: (text) => setError(text),
     onDownloadAttachment: download,
+    ...(reminderAdapter ? { onRemind: (message: ConnectMessageView) => setReminderDraft({ title: reminderTitleFromMessage(message.body || 'Tin nhắn'), messageId: message.id }) } : {}),
     ...(canSetAvatar ? { onSetGroupAvatar: (_message: ConnectMessageView, attachment: ChatAttachmentView) => void setGroupAvatar(attachment).catch(() => undefined) } : {}),
-    // "⚡ Biến thành…" (W5) nằm trong menu nhấn giữ của W2 (menu riêng của bong bóng không còn mở khi có `onOpenMenu`).
+    // Mục riêng của chat khách: "Biến thành…" (W5), "Gỡ tin" (kiểm duyệt).
     extraItems: (message) => [
-      ...work.menuItems(message),
-      ...(reminderAdapter && !dissolved && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
-        ? [{ id: 'remind', label: 'Nhắc về tin này', onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(message.body || 'Tin nhắn'), messageId: message.id }) }]
-        : []),
+      ...work.menuItems(message).map((item) => ({ id: item.id, label: item.label, icon: <Zap />, onSelect: item.onSelect })),
       ...(canModerate && message.senderType === 'customer' && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
         ? [{ id: 'moderate', label: 'Gỡ tin', danger: true, icon: <ConnectIcon slot="connect.moderate.remove" icon={MessageSquareX} size={16} />, onSelect: () => setRemoving(message) }]
         : []),
     ],
   });
-  const longPress = useLongPress((id, anchor) => {
+  const openByLongPress = (id: string, anchor: { x: number; y: number; attachmentId?: string }) => {
     if (id.startsWith('pending:')) return;
     const target = messages.find((m) => m.id === id);
     if (target) menu.open(asShown(target), anchor);
-  });
+  };
+  // Trạng thái chỉ dưới tin CUỐI của mình (như chat nội bộ); tin đang gửi / gửi lỗi có dòng riêng.
+  const lastOwnId = [...messages].reverse().find((m) => m.senderId === meId && m.kind !== 'system' && m.kind !== 'call' && !isErpCardMessage(m))?.id;
+  const statusOf = (m: ConnectMessageView): DeliveryStatus | undefined => {
+    const sending = pending.find((item) => item.view.id === m.id);
+    if (sending) return { kind: sending.state === 'failed' ? 'failed' : 'sending' };
+    if (m.id !== lastOwnId || m.isDeleted) return undefined;
+    return connectDeliveryStatus(m, data?.members ?? [], meId);
+  };
   // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong thì cuộn tới tin (tải lùi nếu cần).
   const focused = useRef('');
   useEffect(() => {
@@ -841,33 +855,20 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         showSender={!mine && (isGroup || backend.kind === 'staff')}
         nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
         mentionNameOf={mentionNameOf}
-        receipt={mine && !sending ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-        {...(sending ? { status: { kind: sending.state === 'failed' ? 'failed' : 'sending' } as const } : {})}
+        status={statusOf(m)}
         {...(sending?.state === 'failed' ? { onRetry: () => void send(sending.request, sending.clientId) } : {})}
-        recalledText={m.moderated ? MODERATED : m.autoDeleted ? AUTO_DELETED : RECALLED}
-        canRemove={false}
+        {...(m.moderated ? { removedKind: 'moderated' as const } : m.autoDeleted ? { removedKind: 'autoDeleted' as const } : {})}
         onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}
         readOnly={dissolved}
-        onReply={(message, attachmentId) => startReply(message, attachmentId)}
-        onEdit={(message) => {
-          setReplyTo(null);
-          setReplyAttachment(null);
-          setEditing(message);
-        }}
+        {...(canPost ? { onReply: (message: ChatMessageView, attachmentId?: string) => startReply(message, attachmentId) } : {})}
         onJump={(id, attachmentId) => jumpOrReport(id, attachmentId)}
         replyThumbUrl={thumbUrl}
-        replyPerAttachment
-        onRecall={(message) => void guard(() => backend.recall(message.id))}
         onReact={(message, reaction: ChatReaction | null) => void guard(() => backend.react(message.id, reaction))}
-        onPin={canPin ? (message, pin) => void guard(() => backend.pin(message.id, pin)) : undefined}
-        onCopy={(message) => void navigator.clipboard?.writeText(message.body)}
         onForward={(message) => setForwarding(message as ConnectMessageView)}
-        onDownloadAttachment={download}
         {...(groupSender ? { onOpenDirect: openMemberDirect } : {})}
-        editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
-        extraMenuItems={work.menuItems}
         renderAvatar={(id) => (customerIds.has(id) ? <Avatar seed={id} name={nameOf(id)} size={30} /> : undefined)}
+        renderReaderAvatar={(id) => (customerIds.has(id) ? <Avatar seed={id} name={nameOf(id)} size={16} /> : <UserAvatar userId={id} size={16} />)}
         renderAttachments={(message, pending) => {
           const images = message.attachments.filter((a) => a.isImage);
           const media = message.attachments.filter((a) => !a.isImage && /^(audio|video)\//.test(a.contentType ?? ''));
@@ -969,17 +970,19 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {loadingOlder ? <ChatThreadNotice>Đang tải tin cũ hơn…</ChatThreadNotice> : null}
         {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
-        <div className={mx.pressZone} {...longPress}>
+        <MessagePressZone onLongPress={openByLongPress}>
         {messages.flatMap((m, index) => {
           const prev = messages[index - 1];
           // Vạch ngày giữa các tin (như chat nội bộ).
           return !prev || !sameDay(prev.createdAt, m.createdAt) ? [<ChatDateDivider key={`d-${m.id}`}>{chatDayLabel(m.createdAt)}</ChatDateDivider>, row(m, index)] : [row(m, index)];
         })}
-        </div>
+        </MessagePressZone>
       </div>
       {unseenBelow ? <ChatJumpLatest onClick={jumpToBottom} /> : null}
       <ChatThreadStatus error={error} onDismiss={() => setError(undefined)}>
-        {typingNames.length > 0 ? (
+        {voice.recording ? (
+          <VoiceRecordingStatus seconds={voice.seconds} />
+        ) : typingNames.length > 0 ? (
           <>
             <ChatTypingDots />
             <span>{typingNames.length === 1 ? `${typingNames[0]} đang nhập…` : `${typingNames.slice(0, 2).join(', ')}${typingNames.length > 2 ? ` và ${typingNames.length - 2} người khác` : ''} đang nhập…`}</span>
@@ -1034,7 +1037,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
             }
           }}
           extraTools={<ErpRefButton />}
-          placeholder="Trả lời khách…"
+          trailingTools={<VoiceRecordButton voice={voice} disabled={Boolean(editing)} />}
+          conversationTitle={title}
           ariaLabel="Nhập tin nhắn"
         />
         </ComposerTriggerZone>

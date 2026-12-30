@@ -1,4 +1,5 @@
 import './global.css';
+import type { Viewport } from 'next';
 import { Be_Vietnam_Pro } from 'next/font/google';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +13,12 @@ const fontSans = Be_Vietnam_Pro({
   variable: '--font-sans',
   display: 'swap',
 });
+
+/**
+ * Bàn phím ảo trên điện thoại/máy tính bảng CO trang lại (không đè lên): khung chat co theo nên ô soạn và tin mới nhất luôn nằm trên bàn phím
+ * (Chrome Android; Safari tự đẩy trang). Giữ `width=device-width, initial-scale=1` như mặc định của Next.
+ */
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, interactiveWidget: 'resizes-content' };
 
 export const metadata = {
   title: 'SVN ERP',

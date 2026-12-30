@@ -271,7 +271,8 @@ const SENSITIVE_GET: ReadonlyArray<{ readonly pattern: RegExp; readonly category
   { pattern: /\/(export|exports|xuat|excel|xlsx|csv|print|in-an|report-file)(\/|$|\.|\?)/i, category: 'export' },
   { pattern: /\.(xlsx|csv|pdf|docx|zip)(\?|$)/i, category: 'export' },
   { pattern: /\/(download|downloads|tai-ve|raw|original)(\/|$|\?)/i, category: 'download' },
-  { pattern: /\/(attachments?|files?|documents?)\/[^/]+\/(url|signed-url|content|preview)(\/|$|\?)/i, category: 'download' },
+  // Lấy link để hiện ảnh/xem tệp (chat gọi mỗi lần hiện ảnh): ghi là Xem, không tính vào cảnh báo tải hàng loạt.
+  { pattern: /\/(attachments?|files?|documents?)\/[^/]+\/(url|signed-url|content|preview)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/(salar(y|ies)|payroll|payslips?|luong|phieu-luong|compensation)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/(identity-cards?|cccd|cmnd|passports?|bank-accounts?|tax-codes?)(\/|$|\?)/i, category: 'view' },
   { pattern: /\/audit\/(events|archives)(\/|$|\?)/i, category: 'view' },
@@ -378,11 +379,21 @@ const ACTION_VERBS: Readonly<Record<string, string>> = {
   send: 'Gửi',
   messages: 'Gửi tin',
   comments: 'Bình luận',
+  hide: 'Ẩn',
+  save: 'Lưu',
+  unread: 'Đánh dấu chưa đọc',
+  reaction: 'Thả cảm xúc',
   'check-in': 'Chấm công vào',
   'check-out': 'Chấm công ra',
   checkin: 'Chấm công vào',
   checkout: 'Chấm công ra',
 };
+
+/** DELETE vào đoạn động từ = bỏ thao tác đó (DELETE …/save là bỏ lưu, không phải "lưu"). */
+const UNDO_VERBS: Readonly<Record<string, string>> = { pin: 'Bỏ ghim', save: 'Bỏ lưu', reaction: 'Bỏ cảm xúc', hide: 'Bỏ ẩn' };
+
+/** Danh từ chỉ dùng khi đứng GIỮA đường dẫn (đứng cuối thì là động từ: POST …/messages = gửi tin). */
+const INNER_NOUNS: Readonly<Record<string, string>> = { messages: 'tin nhắn' };
 
 /** Động từ ở đoạn cuối nhưng bản chất là tạo bản ghi mới (POST …/comments tạo bình luận). */
 const CREATE_VERBS = new Set(['messages', 'comments', 'reactions', 'invitations', 'shares', 'uploads', 'upload', 'imports', 'import', 'reply', 'clone', 'duplicate', 'copy']);
@@ -556,13 +567,14 @@ export function auditHttpLabel(category: AuditCategory, route: string): string {
   let verb = CATEGORY_VERB[category];
   let nounSegments = segments;
   if (last && ACTION_VERBS[last] && segments.length > 1 && !RESOURCE_NOUNS[last]) {
-    verb = CREATE_VERBS.has(last) && category === 'create' ? ACTION_VERBS[last] ?? verb : ACTION_VERBS[last] ?? verb;
+    verb = category === 'delete' && UNDO_VERBS[last] ? UNDO_VERBS[last] : ACTION_VERBS[last] ?? verb;
     nounSegments = segments.slice(0, -1);
   } else if (last && ACTION_VERBS[last] && segments.length === 1) {
     verb = ACTION_VERBS[last] ?? verb;
   }
-  const nounSlug = [...nounSegments].reverse().find((seg) => RESOURCE_NOUNS[seg] !== undefined) ?? nounSegments[nounSegments.length - 1];
-  const noun = nounSlug ? (RESOURCE_NOUNS[nounSlug] ?? humanize(nounSlug)) : '';
+  const nounOf = (seg: string): string | undefined => RESOURCE_NOUNS[seg] ?? INNER_NOUNS[seg];
+  const nounSlug = [...nounSegments].reverse().find((seg) => nounOf(seg) !== undefined) ?? nounSegments[nounSegments.length - 1];
+  const noun = nounSlug ? (nounOf(nounSlug) ?? humanize(nounSlug)) : '';
   return `${verb}${noun ? ` ${noun}` : ''}`.slice(0, 300);
 }
 

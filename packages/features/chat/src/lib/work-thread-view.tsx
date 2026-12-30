@@ -2,7 +2,7 @@
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus, type DraggedDocument } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ExternalLink, ListTodo, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
 import { useChat } from './chat-context';
@@ -18,6 +18,7 @@ import { ForwardDialog } from './forward-dialog';
 import { flashMessage } from './jump-to-message';
 import { useStickToBottom } from './stick-to-bottom';
 import { MessageBubble } from './message-bubble';
+import { MessagePressZone, useMessageActionMenu, type MessageMenuAnchor } from './message-action-menu';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
 import { ThreadSearch, type SearchPage } from './thread-search';
@@ -273,6 +274,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const views = useMemo(() => messages.map(toThreadMessage), [messages]);
   const allViews = useMemo(() => [...views, ...pending.map((entry) => entry.view)], [views, pending]);
   const items = useMemo(() => threadItems(allViews), [allViews]);
+  const lastItemKey = allViews.length > 0 ? (allViews[allViews.length - 1].clientId ?? allViews[allViews.length - 1].id) : '';
 
   // Giữ vị trí khi chèn tin cũ lên trên; tự cuộn xuống khi có tin mới mà đang ở cuối.
   useLayoutEffect(() => {
@@ -287,7 +289,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       element.scrollTop = element.scrollHeight;
       setUnseenBelow(false);
     } else setUnseenBelow(true);
-  }, [items.length]);
+    // Theo mã tin cuối (không chỉ số tin): tin mới tới đúng lúc một tin khác bị ẩn/thu hồi (số tin không đổi) vẫn cuộn xuống.
+  }, [items.length, lastItemKey]);
 
   /** Tải trang tin cũ hơn; `false` khi lỗi (màn xem ảnh dựa vào đó để không tự thử lại mãi). */
   const loadOlder = useCallback(async (): Promise<boolean> => {
@@ -496,7 +499,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
 
   /**
    * Chuyển tiếp sang chat nội bộ kèm tệp: trình duyệt tải tài liệu của dự án về rồi tải lên chat nội bộ (xem `forwardWorkMessage`).
-   * Tệp không chuyển được (quá 100 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
+   * Tệp không chuyển được (quá 200 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
    */
   const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
     const source = item ? workItemQualifiedLabel(item) : 'trao đổi công việc';
@@ -524,6 +527,41 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   // Trao đổi công việc không có tên gợi nhớ: luôn hiện tên công việc thật.
   const title = item ? workItemLabel(item) : 'Trao đổi công việc';
   const subtitle = item ? `${item.projectCode} · ${item.projectName}` : '';
+  // Menu thao tác tin dùng chung (chuột phải, nút "⋯", Shift+F10, nhấn giữ). Xoá tin của trao đổi công việc là xoá với mọi người (mục "Thu hồi").
+  const menu = useMessageActionMenu<ChatMessageView>({
+    meId: myId,
+    editWindowMinutes: WORK_CHAT_EDIT_WINDOW_MINUTES,
+    replyPerAttachment: false,
+    isPinned: (target) => pins.some((pin) => pin.message.id === target.id),
+    onReact: (target, reaction) => void react(target, reaction),
+    onReply: (target) => {
+      setEditing(null);
+      setReplyTo(target);
+    },
+    onForward: setForwarding,
+    onCopy: (target) => void copyMessageBody(target.body),
+    onDownloadAttachment: downloadWorkAttachment,
+    onPin: (target, pin) => void pinMessage(target, pin),
+    onRemind: (target) => setReminderDraft({ title: reminderTitleFromMessage(target.body || 'Tin nhắn'), messageId: target.id }),
+    onEdit: (target) => {
+      setReplyTo(null);
+      setEditing(target);
+    },
+    ...(createTask
+      ? {
+          extraItems: (target: ChatMessageView) =>
+            target.kind === 'text' && target.body && !target.sticker
+              ? [{ id: 'task', label: 'Tạo việc', icon: <ListTodo />, onSelect: () => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)) }]
+              : [],
+        }
+      : {}),
+    onRecall: remove,
+    onError: (text) => setError(text),
+  });
+  const openByLongPress = (messageId: string, point: MessageMenuAnchor) => {
+    const target = allViews.find((message) => message.id === messageId);
+    if (target) menu.open(target, point);
+  };
   void tick;
 
   return (
@@ -597,6 +635,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
             </div>
           ) : null}
           <WorkGalleryContext.Provider value={gallerySource}>
+            <MessagePressZone onLongPress={openByLongPress}>
             {items.map((entry) => {
               if (entry.kind === 'date') return <div key={entry.key} className={styles.dateDivider}>{entry.label}</div>;
               if (entry.kind === 'system' || entry.kind === 'call') return null;
@@ -615,8 +654,6 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                   nameOf={nameOf}
                   mentionNameOf={mentionNameOf}
                   status={statusOf(message)}
-                  deleteMode="delete"
-                  editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
                   renderAttachments={(target) => (
                     <WorkMessageAttachments
                       documentIds={target.attachments.map((attachment) => attachment.id)}
@@ -628,35 +665,17 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                     setEditing(null);
                     setReplyTo(target);
                   }}
-                  onEdit={(target) => {
-                    setReplyTo(null);
-                    setEditing(target);
-                  }}
-                  onRecall={(target) => void remove(target).catch(() => undefined)}
                   onReact={(target, reaction) => void react(target, reaction)}
                   onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
                   onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
-                  onCopy={(target) => void copyMessageBody(target.body)}
                   onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
-                  onDownloadAttachment={downloadWorkAttachment}
                   onForward={setForwarding}
-                  onPin={(target, pin) => void pinMessage(target, pin)}
-                  onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
+                  onOpenMenu={menu.open}
                   pinned={pins.some((pin) => pin.message.id === message.id)}
-                  extraMenuItems={(target) =>
-                    target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')
-                      ? [
-                          {
-                            id: 'remind',
-                            label: 'Nhắc về tin này',
-                            onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
-                          },
-                        ]
-                      : []
-                  }
                 />
               );
             })}
+            </MessagePressZone>
           </WorkGalleryContext.Provider>
         </div>
 
@@ -709,7 +728,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           maxFiles={WORK_CHAT_MAX_ATTACHMENTS}
           attachDisabledReason={item ? null : NO_PROJECT_REASON}
           imageAccept="image/png,image/jpeg,image/webp"
-          placeholder="Nhập tin nhắn, gõ @ để nhắc tên, dán ảnh... (Shift+Enter xuống dòng)"
+          conversationTitle={title}
           ariaLabel="Nhập tin nhắn trao đổi công việc"
           blockSendOnFileError
           onDiscardUpload={(attachment) => discardWorkUploads([attachment.id])}
@@ -722,6 +741,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           }}
         />
       </section>
+
+      {menu.element}
 
       {forwarding ? (
         <ForwardDialog
