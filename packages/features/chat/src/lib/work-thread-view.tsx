@@ -274,6 +274,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const views = useMemo(() => messages.map(toThreadMessage), [messages]);
   const allViews = useMemo(() => [...views, ...pending.map((entry) => entry.view)], [views, pending]);
   const items = useMemo(() => threadItems(allViews), [allViews]);
+  const lastItemKey = allViews.length > 0 ? (allViews[allViews.length - 1].clientId ?? allViews[allViews.length - 1].id) : '';
 
   // Giữ vị trí khi chèn tin cũ lên trên; tự cuộn xuống khi có tin mới mà đang ở cuối.
   useLayoutEffect(() => {
@@ -288,7 +289,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       element.scrollTop = element.scrollHeight;
       setUnseenBelow(false);
     } else setUnseenBelow(true);
-  }, [items.length]);
+    // Theo mã tin cuối (không chỉ số tin): tin mới tới đúng lúc một tin khác bị ẩn/thu hồi (số tin không đổi) vẫn cuộn xuống.
+  }, [items.length, lastItemKey]);
 
   /** Tải trang tin cũ hơn; `false` khi lỗi (màn xem ảnh dựa vào đó để không tự thử lại mãi). */
   const loadOlder = useCallback(async (): Promise<boolean> => {

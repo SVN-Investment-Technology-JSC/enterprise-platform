@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, type MutableRefObject, type Re
 
 /** Sau khi nhảy tới một tin (tin ghim, tìm, "Xem tin nhắn gốc"): chừng này không tự kéo về cuối, để cuộn mượt tới tin đó không bị giật lại. */
 const HOLD_AFTER_JUMP_MS = 1500;
+/** Bàn phím ảo trượt lên mất ~250–600 ms: kéo lại về cuối vài lần trong khoảng đó. */
+const KEYBOARD_PIN_DELAYS_MS = [0, 120, 260, 450, 700];
 
 export interface StickToBottom {
   /** Kéo xuống cuối ngay nếu đang ở cuối (sau khi dựng lại khung, đổi cỡ...). */
@@ -47,6 +49,24 @@ export function useStickToBottom(scroller: RefObject<HTMLElement | null>, atBott
     element.addEventListener('load', onMediaLoad, true);
     element.addEventListener('loadedmetadata', onMediaLoad, true);
     window.addEventListener('resize', pin);
+    // Bàn phím ảo (điện thoại/máy tính bảng): khung nhìn thấy được đổi cỡ từ từ trong lúc bàn phím trượt lên. Bấm vào ô soạn khi đang ở cuối thì
+    // bám cuối suốt lúc đó (cờ "đang ở cuối" chốt NGAY lúc bấm, trước khi khung thấp lại), để tin mới nhất không bị bàn phím che.
+    const viewport = typeof window !== 'undefined' ? window.visualViewport : null;
+    viewport?.addEventListener('resize', pinSoon);
+    let keyboardTimers: ReturnType<typeof setTimeout>[] = [];
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !atBottom.current) return;
+      if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target.isContentEditable)) return;
+      keyboardTimers.forEach(clearTimeout);
+      keyboardTimers = KEYBOARD_PIN_DELAYS_MS.map((delay) =>
+        setTimeout(() => {
+          atBottom.current = true;
+          pin();
+        }, delay),
+      );
+    };
+    document.addEventListener('focusin', onFocusIn);
     let resize: ResizeObserver | undefined;
     let children: MutationObserver | undefined;
     if (typeof ResizeObserver !== 'undefined') {
@@ -76,11 +96,14 @@ export function useStickToBottom(scroller: RefObject<HTMLElement | null>, atBott
       element.removeEventListener('load', onMediaLoad, true);
       element.removeEventListener('loadedmetadata', onMediaLoad, true);
       window.removeEventListener('resize', pin);
+      viewport?.removeEventListener('resize', pinSoon);
+      document.removeEventListener('focusin', onFocusIn);
+      keyboardTimers.forEach(clearTimeout);
       if (typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(frame);
       resize?.disconnect();
       children?.disconnect();
     };
-  }, [pin, scroller]);
+  }, [atBottom, pin, scroller]);
   return useMemo(() => ({ pin, hold }), [pin, hold]);
 }
 

@@ -432,6 +432,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setPending((current) => current.filter((item) => !flushed.has(item.clientId)));
   }, [pending]);
   const items = useMemo(() => threadItems(allMessages), [allMessages]);
+  const lastItemKey = allMessages.length > 0 ? (allMessages[allMessages.length - 1].clientId ?? allMessages[allMessages.length - 1].id) : '';
   // Tin đang được trả lời: nháp khôi phục chỉ giữ mã + chữ của tin; tin đã có trong dải tin thì dùng bản đầy đủ (có ảnh cho khung trả lời).
   const replyMessage = useMemo(() => (replyTo ? (messages.find((message) => message.id === replyTo.id) ?? replyTo) : null), [messages, replyTo]);
 
@@ -448,7 +449,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       element.scrollTop = element.scrollHeight;
       setUnseenBelow(false);
     } else setUnseenBelow(true);
-  }, [items.length]);
+    // Theo mã tin cuối (không chỉ số tin): tin mới tới đúng lúc một tin khác bị ẩn/thu hồi (số tin không đổi) vẫn cuộn xuống.
+  }, [items.length, lastItemKey]);
 
   const onScroll = () => {
     const element = scroller.current;

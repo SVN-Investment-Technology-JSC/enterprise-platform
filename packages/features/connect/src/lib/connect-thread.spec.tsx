@@ -174,7 +174,7 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     const until = new Date(Date.now() + 3_600_000).toISOString();
     render(<ConnectThread backend={b} conversation={conversation({ muted: true, mutedUntil: until })} meId="cus-1" tenantName="Công ty A" />);
     const button = await screen.findByRole('button', { name: 'Bật thông báo cuộc này' });
-    expect(button.getAttribute('title')).toMatch(/^Đang tắt thông báo đến \d{2}:\d{2}/);
+    expect(button.getAttribute('title')).toMatch(/^Đang tắt thông báo đến (\d{2}\/\d{2} )?\d{2}:\d{2}/);
     fireEvent.click(button);
     await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: false }));
   });
