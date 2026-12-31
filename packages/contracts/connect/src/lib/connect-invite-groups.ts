@@ -541,7 +541,16 @@ export function eventReminderLabel(minutes: readonly number[]): string | null {
  * báo cáo spam, nhắc sự kiện. Người nhận tính sẵn (`recipientUserIds`) hoặc theo quyền (`recipientPermissions`).
  */
 export const CONNECT_STAFF_NOTICE_EVENT = 'connect.staff.notice';
-export type ConnectStaffNoticeKind = 'group_created' | 'colleague_request' | 'member_report' | 'event_reminder' | 'event_created' | 'add_people_request' | 'reminder';
+export type ConnectStaffNoticeKind =
+  | 'group_created'
+  | 'colleague_request'
+  | 'member_report'
+  | 'event_reminder'
+  | 'event_created'
+  | 'add_people_request'
+  | 'reminder'
+  /** Đồng nghiệp (cùng công ty) đang là khách của doanh nghiệp khác mời mình vào một nhóm ở đó (cầu nối tài khoản ERP); `deepLink` = trang nhận lời mời. */
+  | 'partner_group_invite';
 export interface ConnectStaffNoticePayload {
   readonly conversationId: string;
   readonly kind: ConnectStaffNoticeKind;

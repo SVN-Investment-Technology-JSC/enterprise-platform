@@ -1,12 +1,14 @@
 'use client';
 
 import { CONNECT_INVITE_VIA_LABELS, type ConnectConversationView, type ConnectCustomerDirectorySetting, type ConnectDirectoryOptions, type ConnectGroupMeta, type ConnectInviteGroupSettings, type ConnectMemberReportView, type StaffCustomerInviteTrace } from '@enterprise-platform/contracts-connect';
-import { Calendar, Link2, Users } from 'lucide-react';
+import { Calendar, Link2, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { currentCustomerApiBridge } from './connect-api';
 import { useW3Refresh } from './w3-parts';
 import { GroupCalendarSheet } from './group-events';
 import { GroupInviteLinkSheet } from './group-invite-link';
 import { GroupMemberTreeSheet } from './group-member-tree';
+import { PartnerColleagueInviteSheet } from './partner-group-invite';
 import { groupW3Api, shortName, staffW3Api, type ConnectSide } from './w3-api';
 import { dayMonth, errorText, sideClass, W3Avatar, W3Check, W3Sheet } from './w3-parts';
 import w3 from './w3.module.css';
@@ -27,7 +29,9 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
   const api = useMemo(() => groupW3Api(side), [side]);
   const [meta, setMeta] = useState<ConnectGroupMeta>();
   const [reports, setReports] = useState<ConnectMemberReportView[]>([]);
-  const [open, setOpen] = useState<'tree' | 'invite' | 'calendar' | null>(null);
+  const [open, setOpen] = useState<'tree' | 'invite' | 'colleagues' | 'calendar' | null>(null);
+  // Người dùng ERP đang là khách của doanh nghiệp khác (cầu nối): mời được đồng nghiệp trong danh bạ ERP công ty mình.
+  const partnerTenant = side === 'customer' ? currentCustomerApiBridge() : null;
   const [error, setError] = useState<string>();
   const load = useCallback(() => {
     api.meta(conversation.id).then((value) => { setMeta(value); setError(undefined); }).catch((cause: unknown) => setError(errorText(cause, 'Không tải được thông tin nhóm.')));
@@ -53,6 +57,7 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
       <div className={w3.list}>
         <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('tree')}><Users size={16} aria-hidden="true" /> <span className={w3.rowMain}>Thành viên &amp; cây người mời</span>›</button>
         {meta?.canInvite ? <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('invite')}><Link2 size={16} aria-hidden="true" /> <span className={w3.rowMain}>Mời vào nhóm (QR / link)</span>›</button> : null}
+        {meta?.canInvite && partnerTenant && !dissolved ? <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('colleagues')}><UserPlus size={16} aria-hidden="true" /> <span className={w3.rowMain}>Mời đồng nghiệp</span>›</button> : null}
         <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('calendar')}><Calendar size={16} aria-hidden="true" /> <span className={w3.rowMain}>Lịch nhóm &amp; sự kiện</span>›</button>
       </div>
       {meta?.canManage && !dissolved ? (
@@ -78,6 +83,7 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
       {error ? <p className={w3.err} role="alert">{error}</p> : null}
       {open === 'tree' ? <GroupMemberTreeSheet side={side} conversationId={conversation.id} meId={meId} onClose={() => setOpen(null)} onChanged={onChanged} /> : null}
       {open === 'invite' ? <GroupInviteLinkSheet side={side} conversationId={conversation.id} groupTitle={title} portalOrigin={portalOrigin} meName={meName} onClose={() => setOpen(null)} /> : null}
+      {open === 'colleagues' && partnerTenant ? <PartnerColleagueInviteSheet tenantCode={partnerTenant} conversationId={conversation.id} onClose={() => setOpen(null)} /> : null}
       {open === 'calendar' ? <GroupCalendarSheet side={side} conversationId={conversation.id} groupTitle={title} canCreate={canCreateEvent} onClose={() => setOpen(null)} /> : null}
     </div>
   );

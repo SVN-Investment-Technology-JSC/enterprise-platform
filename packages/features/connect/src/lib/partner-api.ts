@@ -2,6 +2,9 @@ import {
   CONNECT_PARTNER_API_ROOT,
   type ConnectConversationView,
   type PartnerConversationsResponse,
+  type PartnerGroupInviteBody,
+  type PartnerGroupInviteOptions,
+  type PartnerGroupInviteResponse,
   type PartnerInvitePreview,
   type PartnerJoinBody,
   type PartnerJoinResponse,
@@ -82,6 +85,11 @@ export const partnerApi = {
     return result;
   },
   conversation: (tenantCode: string, conversationId: string) => partnerJson<ConnectConversationView>(tenantCode, `/chat/conversations/${encodeURIComponent(conversationId)}`),
+  /** Đồng nghiệp công ty mình để mời vào một nhóm của doanh nghiệp `tenantCode` (kèm trạng thái với nhóm). */
+  groupInviteOptions: (tenantCode: string, conversationId: string) =>
+    call<PartnerGroupInviteOptions>(`/group-invite-options?${new URLSearchParams({ tenantCode, conversationId })}`),
+  /** Mời đồng nghiệp vào nhóm: máy chủ tạo link nhóm và báo chuông từng người ở ERP của mình. */
+  groupInvite: (body: PartnerGroupInviteBody) => call<PartnerGroupInviteResponse>('/group-invite', 'POST', body),
 };
 
 /** Chỉ cho kiểm thử. */

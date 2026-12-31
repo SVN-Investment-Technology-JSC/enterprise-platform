@@ -2,6 +2,8 @@ import { CONNECT_ACCOUNT_ERRORS, CONNECT_PARTNER_ERRORS } from '@enterprise-plat
 import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
 import { customerViewer } from './connect-customer.service.js';
 import { ConnectErpLinks } from './connect-erp-links.js';
+import { ConnectInviteGroups } from './connect-invite-groups.service.js';
+import { ConnectPartnerGroupInvites, PARTNER_GROUP_INVITE_AUDIT } from './connect-partner-invite.service.js';
 import { ConnectPartnerBridge, type PartnerStaff } from './connect-partner.service.js';
 import type { StaffPrincipal } from './connect-staff.service.js';
 
@@ -142,5 +144,53 @@ integration('ERP Connect: tài khoản ERP làm khách của doanh nghiệp khá
     h.limits.features.set(`${b.id}:feature.connect`, true);
     h.limits.features.set(`${a.id}:feature.connect`, false);
     expect(await bridge.rooms(a.id, vy.userId)).toEqual([]);
+  });
+  it('mời đồng nghiệp ERP vào nhóm của B: chỉ khi được mời, danh bạ công ty mình + trạng thái, link nhóm + chuông ở ERP A, người được mời nhận → chờ duyệt', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const invites = new ConnectPartnerGroupInvites(bridge, new ConnectInviteGroups(h.databases, h.chat, h.rates), h.databases, h.platform, h.platformPool);
+    const tho = await partnerStaff(a, 'Hồ Thọ Mời');
+    const lan = await partnerStaff(a, 'Lê Lan Được Mời');
+    const ngoai = await partnerStaff(a, 'Người Ngoài Nhóm');
+    const tho0 = await bridge.join(tho, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code }, CTX(freshIp()));
+    await bridge.join(ngoai, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code }, CTX(freshIp()));
+    const group = await h.staff.createGroup(b.staff.manager, { title: 'Dự án kho Bình Dương', customerIds: [tho0.customerId] });
+
+    // Thành viên thường, nhóm chưa cho thành viên mời: không mời được, không lộ danh bạ.
+    const closed = await invites.options(tho, b.slug, group.id, CTX(freshIp()));
+    expect(closed).toMatchObject({ canInvite: false, colleagues: [], groupTitle: 'Dự án kho Bình Dương', tenantName: b.name });
+    await rejects(invites.invite(tho, { tenantCode: b.slug, conversationId: group.id, userIds: [lan.userId] }, CTX(freshIp())), 403);
+    // Người A là khách của B nhưng không ở trong nhóm: 404 như mọi nhóm mình không tham gia.
+    await rejects(invites.options(ngoai, b.slug, group.id, CTX(freshIp())), 404);
+
+    await b.pool.query(`UPDATE connect_schema.conversations SET group_settings = group_settings || '{"membersInvite": true}'::jsonb WHERE id = $1`, [group.id]);
+    const open = await invites.options(tho, b.slug, group.id, CTX(freshIp()));
+    expect(open).toMatchObject({ canInvite: true, requireApproval: true });
+    expect(open.colleagues.find((c) => c.userId === lan.userId)).toMatchObject({ displayName: 'Lê Lan Được Mời', status: 'available' });
+    expect(open.colleagues.find((c) => c.userId === tho.userId)).toBeUndefined();
+
+    const ghost = '99999999-9999-4999-8999-999999999999';
+    const sent = await invites.invite(tho, { tenantCode: b.slug, conversationId: group.id, userIds: [lan.userId, ghost, tho.userId] }, CTX(freshIp()));
+    expect(sent).toMatchObject({ invited: 1, skipped: 1, requireApproval: true });
+    expect(sent.expiresAt).toBeTruthy();
+
+    // Chuông ở ERP A cho đúng người được mời, mở trang nhận lời mời của link nhóm vừa tạo.
+    const outbox = await a.pool.query<{ payload: { payload: { kind: string; recipientUserIds: string[]; deepLink: string; actorUserId: string } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'connect.staff.notice' ORDER BY occurred_at DESC LIMIT 1`,
+    );
+    const notice = outbox.rows[0].payload.payload;
+    expect(notice).toMatchObject({ kind: 'partner_group_invite', recipientUserIds: [lan.userId], actorUserId: tho.userId });
+    const match = new RegExp(`^/connect/nhan-loi-moi#${b.slug}/nhom/([A-Za-z0-9_-]+)$`).exec(notice.deepLink);
+    expect(match).not.toBeNull();
+    const audit = await b.pool.query(`SELECT detail FROM connect_schema.audit_logs WHERE action = $1 AND target_id = $2`, [PARTNER_GROUP_INVITE_AUDIT, group.id]);
+    expect(audit.rows[0].detail).toMatchObject({ partnerTenantId: a.id, userIds: [lan.userId] });
+    expect((await invites.options(tho, b.slug, group.id, CTX(freshIp()))).colleagues.find((c) => c.userId === lan.userId)?.status).toBe('invited');
+
+    // Người được mời tự nhận bằng tài khoản ERP: link của thành viên thường luôn phải chờ trưởng/phó duyệt.
+    const joined = await bridge.join(lan, { tenantCode: b.slug, invitationCode: (match as RegExpExecArray)[1] }, CTX(freshIp()));
+    expect(joined).toMatchObject({ pending: true, pendingKind: 'group', conversationId: null });
+    expect((await invites.options(tho, b.slug, group.id, CTX(freshIp()))).colleagues.find((c) => c.userId === lan.userId)?.status).toBe('pending');
+    // Mời lại người đang chờ duyệt: bỏ qua, không tạo link mới.
+    expect(await invites.invite(tho, { tenantCode: b.slug, conversationId: group.id, userIds: [lan.userId] }, CTX(freshIp()))).toMatchObject({ invited: 0, skipped: 1 });
   });
 });

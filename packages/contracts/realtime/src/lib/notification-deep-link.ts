@@ -5,6 +5,9 @@ export function notificationDeepLink(value: string | undefined): string | undefi
   try { url = new URL(value, base); } catch { return undefined; }
   if (url.origin !== base) return undefined;
   const path = url.pathname;
+  // Trang nhận lời mời ERP Connect bằng tài khoản ERP (`/connect/nhan-loi-moi#<mã-dn>/<moi|chung|nhom>/<mã>`): giữ nguyên phần `#`. Phải đứng trước luật
+  // `/connect/<id>` bên dưới (luật đó sẽ đọc nhầm `nhan-loi-moi` là mã hội thoại).
+  if (path === '/connect/nhan-loi-moi') return url.search ? undefined : `${path}${url.hash}`;
   const routes: readonly [RegExp, (id: string) => string][] = [
     [/^\/procedures\/instances\/([^/]+)$/, (id) => `/modules/procedure#workspace/${id}`],
     [/^\/workspace\/work-items\/([^/]+)$/, (id) => `/modules/workspace#my-work/work-item/${id}`],

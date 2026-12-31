@@ -178,6 +178,26 @@ Hợp đồng: `packages/contracts/connect/src/lib/connect-erp-link-admin.ts`. K
 Thu hồi: `ConnectPartnerBridge.revokeLink` (liên kết `revoked_at`, phiên cầu nối ở mọi doanh nghiệp bị thu hồi) + nhật ký nền tảng `identity.erp-unlink.admin`
 (`byUserId`). Tài khoản khách và hội thoại ở doanh nghiệp kia giữ nguyên; người đó mở lại link mời khi đang đăng nhập ERP thì tạo liên kết MỚI (danh tính mới).
 
+### 3.8. Mời đồng nghiệp ERP vào nhóm của doanh nghiệp mình đang là khách (31/12)
+
+Người dùng ERP công ty A đang là khách của B (cầu nối) mở thông tin một NHÓM của B › "Mời đồng nghiệp" → chọn người trong danh bạ ERP của A. Máy chủ tạo MỘT link nhóm có
+truy vết (đúng luật link nhóm: trưởng/phó luôn được, thành viên thường khi nhóm bật "Thành viên tạo mã mời" và người vào LUÔN chờ trưởng/phó duyệt; hạn 7 ngày; số lượt =
+số người mời được; giới hạn tốc độ `group-link`) rồi báo chuông từng người ở ERP A: `connect.staff.notice` kind `partner_group_invite`, tiêu đề "Lời mời vào nhóm", nội dung
+"<tên> mời bạn vào nhóm "<nhóm>" của <B>.", `deepLink` = `/connect/nhan-loi-moi#<mã B>/nhom/<mã>` (trang nhận lời mời 3.1). Người được mời tự bấm nhận bằng tài khoản ERP
+(`partner/preview` → `partner/join`); không ai bị đưa vào doanh nghiệp khác khi chưa đồng ý. Nhật ký B: `connect_schema.audit_logs` action `group.erp-invite`
+(`detail { partnerTenantId, inviterUserId, userIds, invitationId }`). Hợp đồng: `packages/contracts/connect/src/lib/connect-partner.ts`; dịch vụ: `connect-partner-invite.service.ts`.
+Hai route RIÊNG một đoạn (không có đường sau mã, bộ định tuyến cầu nối không bắt):
+
+| Route | Thân / truy vấn → phản hồi | Lỗi |
+|---|---|---|
+| `GET partner/group-invite-options?tenantCode=&conversationId=` | → `PartnerGroupInviteOptions { canInvite, requireApproval, groupTitle, tenantName, companyName, colleagues: [{ userId, displayName, jobTitle, unitName, status }] }`; `colleagues` rỗng khi `canInvite` = false; không gồm chính mình; tối đa 1000 người đang hoạt động | 400 mã nhóm; 404 chưa là khách của B / không ở trong nhóm; 409 không phải nhóm |
+| `POST partner/group-invite` (CSRF) | `PartnerGroupInviteBody { tenantCode, conversationId, userIds (1..20) }` → `PartnerGroupInviteResponse { invited, skipped, requireApproval, expiresAt }` | 400 chưa chọn / quá 20; 403 không được mời; 404 như trên; 429 |
+
+`status`: `available` (mời được), `invited` (đã mời, link còn dùng được — vẫn mời lại được), `pending` (đã nhận lời mời, chờ duyệt), `member` (đã trong nhóm). Người `member`/
+`pending`/không còn hoạt động gửi lên thì bị bỏ qua (`skipped`). Danh sách thông báo hợp lệ: `notificationDeepLink` giữ nguyên `/connect/nhan-loi-moi#…` (trước luật `/connect/<id>`).
+Trợ lý máy tính: thông báo có link này mở trình duyệt (trang nhận lời mời của web), không cần bản trợ lý mới. Mobile: bấm thông báo mở luồng nhận lời mời có sẵn
+(`kConnectPartnerAcceptPath`).
+
 ## 4. Đợt 3: khách tạo nhóm biết thêm ai
 
 - `invite_group_settings` (jsonb, không migration): `customerSeesOwner` (mặc định `true`), `customerDirectory { unitIds, userIds }` (mặc định rỗng; phòng ban tính cả nhánh).

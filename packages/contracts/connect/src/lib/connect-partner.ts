@@ -112,6 +112,63 @@ export interface PartnerInvitePreview {
   readonly displayName: string;
 }
 
+/* ------------------------- Mời đồng nghiệp ERP vào nhóm của doanh nghiệp mình đang là khách ------------------------- */
+
+/**
+ * Người dùng ERP công ty A đang là khách của doanh nghiệp B (cầu nối) CHỌN đồng nghiệp trong danh bạ ERP của A để mời vào một NHÓM của B. Máy chủ tạo một link nhóm có
+ * truy vết (đúng luật link nhóm: trưởng/phó nhóm luôn được; thành viên thường khi nhóm bật `membersInvite` và người vào LUÔN phải chờ trưởng/phó duyệt) rồi báo chuông
+ * từng người được mời ở ERP A (`connect.staff.notice` kind `partner_group_invite`, mở `/connect/nhan-loi-moi#<mã B>/nhom/<mã>`). Người được mời tự bấm nhận bằng tài
+ * khoản ERP của mình như mọi lời mời. Hai route RIÊNG của cầu nối (thẻ nhân viên A, CSRF khi ghi).
+ */
+export const PARTNER_GROUP_INVITE_MAX = 20;
+/** Hạn của link nhóm dùng cho lời mời đồng nghiệp ERP (giờ). */
+export const PARTNER_GROUP_INVITE_HOURS = 24 * 7;
+
+/** `available`: mời được; `invited`: đã được mời, lời mời còn hạn; `pending`: đã nhận lời mời, chờ trưởng/phó nhóm duyệt; `member`: đã trong nhóm. */
+export type PartnerColleagueStatus = 'available' | 'invited' | 'pending' | 'member';
+
+export interface PartnerColleagueOption {
+  readonly userId: string;
+  readonly displayName: string;
+  readonly jobTitle: string | null;
+  readonly unitName: string | null;
+  readonly status: PartnerColleagueStatus;
+}
+
+/** GET `partner/group-invite-options?tenantCode=&conversationId=`: đồng nghiệp đang hoạt động trong công ty của mình (trừ chính mình), kèm trạng thái với nhóm. */
+export interface PartnerGroupInviteOptions {
+  /** Mình được mời người vào nhóm này (trưởng/phó, hoặc nhóm bật cho thành viên mời). Không được thì `colleagues` rỗng. */
+  readonly canInvite: boolean;
+  /** Người được mời phải chờ trưởng/phó nhóm duyệt (mình là thành viên thường). */
+  readonly requireApproval: boolean;
+  readonly groupTitle: string;
+  /** Doanh nghiệp B (chủ nhóm). */
+  readonly tenantName: string;
+  /** Công ty của chính mình (danh bạ đồng nghiệp). */
+  readonly companyName: string;
+  readonly colleagues: readonly PartnerColleagueOption[];
+}
+
+/** POST `partner/group-invite`. `userIds`: người dùng ERP của công ty mình, 1..`PARTNER_GROUP_INVITE_MAX`. */
+export interface PartnerGroupInviteBody {
+  readonly tenantCode: string;
+  readonly conversationId: string;
+  readonly userIds: readonly string[];
+}
+
+/** `invited`: số người đã gửi lời mời; `skipped`: người đã trong nhóm / đang chờ duyệt / không còn hoạt động (bỏ qua). */
+export interface PartnerGroupInviteResponse {
+  readonly invited: number;
+  readonly skipped: number;
+  readonly requireApproval: boolean;
+  readonly expiresAt: string | null;
+}
+
+/** Link thông báo mời nhóm gửi người được mời: trang nhận lời mời của ERP. */
+export function partnerGroupInviteLink(tenantCode: string, invitationCode: string): string {
+  return `${CONNECT_PARTNER_ACCEPT_PATH}${partnerAcceptHash(tenantCode, 'nhom', invitationCode)}`;
+}
+
 /** Một doanh nghiệp mình đang là khách (bằng tài khoản ERP), trừ công ty của chính mình. */
 export interface PartnerTenant {
   readonly tenantCode: string;
