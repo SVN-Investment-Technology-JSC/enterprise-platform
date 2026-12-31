@@ -1341,6 +1341,9 @@
     if (!state) return;
     applyAssistantName();
     renderForceUpdate();
+    // Vẽ lại xong thì trả focus cho nút/ô vừa có focus, NHƯNG chỉ khi trang này đang giữ bàn phím (`document.hasFocus()`): app đẩy trạng thái mới cả khi
+    // người dùng đang gõ trong trang chat (WebView khác); gọi `focus()` lúc đó làm WebView2 giành bàn phím khỏi trang chat, con trỏ ô tìm của chat
+    // (Chat / Trao đổi / Khách hàng) nhảy mất giữa chừng (góp ý 31/12).
     var focusedId = document.activeElement && document.activeElement.id;
     var view = currentView();
     if (MODE === 'rail') {
@@ -1350,7 +1353,7 @@
       document.body.classList.toggle('with-side', side);
       if (side) { renderNotif('notification'); }
       renderSwitch();
-      if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
+      if (focusedId && document.hasFocus() && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
       return;
     }
     renderTitle(view);
@@ -1378,7 +1381,7 @@
     }
     renderStatus();
     renderSwitch();
-    if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
+    if (focusedId && document.hasFocus() && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
   }
 
   function renderNotif(categoryId) {
