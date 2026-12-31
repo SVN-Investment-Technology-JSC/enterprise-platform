@@ -177,6 +177,48 @@ export interface AuditEventView {
   readonly detail: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Mã thiết bị đăng nhập: trình duyệt (web, trợ lý máy tính) giữ cookie `ep_did` do máy chủ cấp, app gửi header `x-ep-device` (mã cài đặt). Nhật ký chỉ lưu dấu băm ngắn
+ * (`detail.deviceId`) để nối lần đăng nhập sai với người từng đăng nhập ĐÚNG trên cùng thiết bị.
+ */
+export const LOGIN_DEVICE_COOKIE = 'ep_did';
+export const LOGIN_DEVICE_HEADER = 'x-ep-device';
+/** Mã thiết bị hợp lệ client gửi lên: 16–64 ký tự base64url / UUID. */
+export const LOGIN_DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+/** Thao tác có mục "Lần đăng nhập sai" trong chi tiết nhật ký. */
+export const AUDIT_LOGIN_TRACE_ACTIONS: readonly string[] = [AUDIT_AUTH_ACTIONS.loginFailed, AUDIT_AUTH_ACTIONS.loginBlocked, AUDIT_AUTH_ACTIONS.alertFailedLogins];
+
+/** Một người dùng gắn với thiết bị / mạng của một lần đăng nhập sai. */
+export interface AuditDeviceUser {
+  readonly userId: string;
+  readonly name: string | null;
+  readonly email: string | null;
+  /** Lần gần nhất (đăng nhập đúng trên thiết bị đó, hoặc hoạt động cùng IP + trình duyệt). */
+  readonly lastAt: string;
+  readonly count: number;
+}
+
+export interface AuditLoginAttempt {
+  readonly seq: number;
+  readonly occurredAt: string;
+  readonly action: string;
+  readonly reason: string | null;
+  readonly ip: string | null;
+  readonly device: string | null;
+  readonly userAgent: string | null;
+  /** Lần thử có mã thiết bị (ghi từ khi bật tính năng). */
+  readonly hasDevice: boolean;
+  /** Người từng đăng nhập ĐÚNG trên cùng thiết bị (180 ngày), mới nhất trước. Chắc chắn hơn `sameNetwork`. */
+  readonly deviceUsers: readonly AuditDeviceUser[];
+  /** Chỉ khi không có mã thiết bị: người có hoạt động cùng IP và cùng chuỗi trình duyệt trong ±12 giờ (gợi ý, không chắc chắn). */
+  readonly sameNetwork: readonly AuditDeviceUser[];
+}
+
+/** `GET /api/platform/v1/audit/events/:seq/login-trace`: các lần đăng nhập sai của dòng nhật ký (một lần, hoặc cả cửa sổ của cảnh báo). */
+export interface AuditLoginTrace {
+  readonly attempts: readonly AuditLoginAttempt[];
+}
+
 export interface AuditEventPage {
   readonly items: readonly AuditEventView[];
   /** Con trỏ trang sau (null = hết). */

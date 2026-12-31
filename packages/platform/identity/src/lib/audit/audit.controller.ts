@@ -96,6 +96,13 @@ export class AuditController {
     return this.audit.list(principal.tenantId, query);
   }
 
+  /** Chi tiết dòng đăng nhập sai / cảnh báo đăng nhập sai: từng lần thử và người từng đăng nhập đúng trên cùng thiết bị. */
+  @Get('platform/v1/audit/events/:seq/login-trace')
+  async loginTrace(@Req() request: Request, @Param('seq') seq: string) {
+    const principal = await this.admin(request);
+    return this.audit.loginTrace(principal.tenantId, seq);
+  }
+
   @Get('platform/v1/audit/export')
   async export(@Req() request: Request, @Res() response: Response, @Query() query: Record<string, unknown>) {
     const principal = await this.admin(request);
