@@ -32,6 +32,23 @@ export interface ReservedStock {
   readonly expiresAt: string | null;
 }
 
+/** Phần thiếu của một đơn bán gửi Kho thành đề xuất vật tư. */
+export interface MaterialProposalInput {
+  readonly idempotencyKey: string;
+  readonly sourceType: typeof CRM_ORDER_SOURCE_TYPE;
+  readonly sourceId: string;
+  readonly sourceCode: string;
+  readonly note: string;
+  readonly actorUserId?: string;
+  readonly lines: readonly {
+    readonly materialCode: string;
+    readonly warehouseCode: string;
+    readonly quantity: number;
+    /** Ngày cần hàng YYYY-MM-DD (ngày giao dự kiến của đơn), để người mua biết dòng nào gấp. */
+    readonly neededOn?: string;
+  }[];
+}
+
 export interface IssueRequestLine {
   readonly materialCode: string;
   readonly quantity: number;
@@ -40,7 +57,8 @@ export interface IssueRequestLine {
 
 export interface IssueRequestInput {
   readonly idempotencyKey: string;
-  readonly warehouseCode: string;
+  /** Bỏ trống: Kho nhận vào kho tạm, thủ kho chọn kho xuất (Bán hàng không chọn kho, Q-10). */
+  readonly warehouseCode?: string;
   readonly sourceType: typeof CRM_DELIVERY_SOURCE_TYPE;
   readonly sourceId: string;
   readonly documentDate?: string;
@@ -130,6 +148,10 @@ export interface InventoryClient {
   createIssueReturn(tenantId: string, input: CreateIssueReturnInput): Promise<IssueRequestResult>;
   /** Chứng từ của các đợt giao (tối đa 100 đợt), để đối soát khi lỡ sự kiện. */
   issueRequestStatuses(tenantId: string, deliveryIds: readonly string[]): Promise<IssueRequestStatus[]>;
+  /** Đề xuất vật tư cho phần thiếu khi xác nhận đơn; cùng khoá cùng nội dung trả phiếu đã tạo. Bản giả có thể không có. */
+  createMaterialProposal?(tenantId: string, input: MaterialProposalInput): Promise<{ code: string }>;
+  /** Huỷ đề xuất vật tư còn chờ của một đơn bán (đơn bị huỷ). Bản giả có thể không có. */
+  cancelMaterialProposals?(tenantId: string, sourceId: string, note: string): Promise<void>;
 }
 
 /**

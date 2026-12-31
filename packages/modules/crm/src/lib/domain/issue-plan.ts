@@ -69,14 +69,8 @@ function groupByWarehouse<T>(items: readonly T[], warehouseOf: (item: T) => stri
 
 export function planIssueAll(order: IssuePlanOrder, options: { readonly plannedDate: string }): IssueGroup[] {
   const byId = new Map(order.lines.map((line) => [line.id, line]));
-  const missing = order.lines.filter((line) => isStock(line) && !lineWarehouseCode(line, order.warehouseCode));
-  if (missing.length) {
-    throw new CrmValidationError(
-      'WAREHOUSE_REQUIRED',
-      `Chưa có kho cho ${missing.map((line) => `dòng ${line.lineNo} (${line.materialCode})`).join(', ')}; chọn kho của dòng hoặc kho mặc định của đơn.`,
-    );
-  }
-  const warehouseOf = (orderLineId: string) => lineWarehouseCode(byId.get(orderLineId) ?? {}, order.warehouseCode) as string;
+  // Dòng không có kho (đơn không giữ hàng) vào nhóm kho rỗng: đợt gửi Kho không kèm kho.
+  const warehouseOf = (orderLineId: string) => lineWarehouseCode(byId.get(orderLineId) ?? {}, order.warehouseCode) ?? '';
   const groups: IssueGroup[] = [];
 
   for (const delivery of [...order.deliveries].filter((entry) => entry.status === 'PLANNED').sort((a, b) => a.seq - b.seq)) {
@@ -95,7 +89,7 @@ export function planIssueAll(order: IssuePlanOrder, options: { readonly plannedD
     const byWarehouse = groupByWarehouse(stock, (line) => warehouseOf(line.orderLineId));
     const warehouses = [...byWarehouse.keys()];
     if (warehouses.length <= 1) {
-      groups.push({ ...base, deliveryId: delivery.id, warehouseCode: warehouses[0] ?? null, explicitWarehouse: false, changed: false, lines });
+      groups.push({ ...base, deliveryId: delivery.id, warehouseCode: warehouses[0] || null, explicitWarehouse: false, changed: false, lines });
       continue;
     }
     const service = lines.filter((line) => !isStock(byId.get(line.orderLineId)));
@@ -103,13 +97,13 @@ export function planIssueAll(order: IssuePlanOrder, options: { readonly plannedD
     groups.push({
       ...base,
       deliveryId: delivery.id,
-      warehouseCode: first,
+      warehouseCode: first || null,
       explicitWarehouse: false,
       changed: true,
       lines: [...(byWarehouse.get(first) ?? []), ...service],
     });
     for (const warehouse of rest) {
-      groups.push({ ...base, deliveryId: null, deliveryCode: null, warehouseCode: warehouse, explicitWarehouse: false, changed: true, lines: byWarehouse.get(warehouse) ?? [] });
+      groups.push({ ...base, deliveryId: null, deliveryCode: null, warehouseCode: warehouse || null, explicitWarehouse: false, changed: true, lines: byWarehouse.get(warehouse) ?? [] });
     }
   }
 
@@ -130,7 +124,7 @@ export function planIssueAll(order: IssuePlanOrder, options: { readonly plannedD
   };
   const created: IssueGroup[] = [...groupByWarehouse(remainingStock, (entry) => warehouseOf(entry.line.id))].map(([warehouse, entries]) => ({
     ...fresh,
-    warehouseCode: warehouse,
+    warehouseCode: warehouse || null,
     lines: entries.map((entry) => ({ orderLineId: entry.line.id, quantity: entry.quantity })),
   }));
   if (remainingService.length) {

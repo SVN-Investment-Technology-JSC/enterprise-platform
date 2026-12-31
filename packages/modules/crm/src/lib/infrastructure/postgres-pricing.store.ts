@@ -1209,6 +1209,7 @@ export class PostgresPriceListSyncStore implements PriceListSyncStore {
         updated: updates.length,
         removed: defaultDeletes.length,
         skippedWithoutUnit: input.skippedWithoutUnit,
+        missingPrice: input.materials.filter((material) => material.salePrice === null && material.isActive).length,
         derivedListsUpdated,
         manualPricesRemoved,
         syncedAt,

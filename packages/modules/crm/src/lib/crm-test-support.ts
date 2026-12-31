@@ -2,7 +2,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
-import { lineWarehouseCode, type ContractDetail } from '@enterprise-platform/contracts-crm';
+import { lineWarehouseCode, type ContractDetail, type SalesOrderDetail } from '@enterprise-platform/contracts-crm';
 import type { Pool, PoolClient } from 'pg';
 import { CRM_CONTRACT_SOURCE_TYPE, type InventoryClient } from './application/fulfillment.port.js';
 import { vietnamToday } from './application/pricing.service.js';
@@ -10,6 +10,7 @@ import { reservableContractLines } from './domain/contract.js';
 import { contractReservationExpiry, reservationIdempotencyKey } from './domain/sales-order.js';
 import { CrmDatabase } from './infrastructure/crm.database.js';
 import { PostgresContractStore } from './infrastructure/postgres-contract.store.js';
+import type { SalesOrderStore } from './application/sales-order-store.port.js';
 
 /** Biến môi trường bật integration test: URL quản trị của một PostgreSQL cục bộ dùng xong bỏ. */
 export const CRM_TEST_ADMIN_URL_ENV = 'CRM_TEST_ADMIN_URL';
@@ -166,5 +167,53 @@ export async function confirmContractWithLegacyReservation<T>(
     })),
   });
   await new PostgresContractStore(database).confirm(tenantId, contract.id, contract.revision, reservation, actorId);
+  return read();
+}
+
+/**
+ * Dựng đơn cũ: trước đây xác nhận đơn giữ hàng ở Kho cho từng dòng hàng tồn kho (nguồn ORDER, khoá `crm-order:<id>`).
+ * Nay xác nhận không giữ hàng và tự gửi Kho phiếu yêu cầu xuất, nhưng đơn đã xác nhận theo cách cũ vẫn phải xuất, nhả,
+ * hết hạn, huỷ đúng (Q-13). Hàm giữ qua `inventory` như cách cũ rồi ghi Đã xác nhận kèm phần giữ bằng store, không tự
+ * sinh đợt giao.
+ */
+export async function confirmOrderWithLegacyReservation<T>(
+  store: Pick<SalesOrderStore, 'confirm'>,
+  inventory: InventoryClient,
+  tenantId: string,
+  draft: SalesOrderDetail,
+  actorId: string,
+  read: () => Promise<T>,
+  holdDays = 7,
+): Promise<T> {
+  const stock = draft.lines.filter((line) => line.materialKind !== 'SERVICE');
+  const reserved = await inventory.reserve(tenantId, {
+    idempotencyKey: reservationIdempotencyKey('crm-order', draft.id, 1),
+    sourceType: 'crm_order',
+    sourceId: draft.id,
+    expiresAt: new Date(Date.now() + holdDays * 86_400_000).toISOString(),
+    notes: `Đơn bán ${draft.code}`,
+    lines: stock.map((line) => ({
+      materialCode: line.materialCode,
+      warehouseCode: lineWarehouseCode(line, draft.warehouseCode) as string,
+      quantity: line.quantity,
+    })),
+  });
+  await store.confirm(
+    tenantId,
+    draft.id,
+    draft.revision,
+    draft.status,
+    {
+      expiresAt: reserved.expiresAt,
+      lines: stock.map((line) => ({
+        lineId: line.id,
+        reservationId: reserved.reservationId,
+        reservationCode: reserved.reservationCode,
+        source: 'ORDER' as const,
+        quantity: line.quantity,
+      })),
+    },
+    actorId,
+  );
   return read();
 }

@@ -312,6 +312,8 @@ integration('Bán hàng GĐ7: báo cáo (PostgreSQL)', () => {
     const customerId = (await customers.create(owner, { name: `Công ty Báo Cáo ${randomUUID().slice(0, 6)}`, ownerUserId: owner.userId })).id;
     const draft = await orders.create(owner, { priceListId, customerId, warehouseCode: 'KHO-1', lines });
     let order = await orders.confirm(owner, draft.id, { revision: draft.revision });
+    // Đơn có hàng kho: xác nhận đã tự sinh đợt giao và phiếu yêu cầu xuất; đơn chỉ có dịch vụ thì lập đợt tay.
+    if (order.deliveries.length) return order;
     order = await orders.saveDelivery(owner, order.id, null, {
       revision: order.revision,
       plannedDate: addDays(today, 1),

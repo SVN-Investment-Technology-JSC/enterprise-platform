@@ -109,5 +109,11 @@ export interface ContractStore {
 export interface SalesSettingsStore {
   reservationHoldDays(tenantId: string): Promise<number>;
   contractExpiringDays(tenantId: string): Promise<number>;
-  save(tenantId: string, settings: { reservationHoldDays: number; contractExpiringDays: number }, actorId: string): Promise<void>;
+  /** Cho xác nhận đơn khi tồn không đủ; bản không khai báo (test, cũ) coi là tắt. */
+  allowShortageConfirm?(tenantId: string): Promise<boolean>;
+  save(
+    tenantId: string,
+    settings: { reservationHoldDays: number; contractExpiringDays: number; allowShortageConfirm?: boolean },
+    actorId: string,
+  ): Promise<void>;
 }

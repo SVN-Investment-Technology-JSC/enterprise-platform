@@ -1,11 +1,13 @@
 import {
   CRM_DELIVERY_SOURCE_TYPE,
+  CRM_ORDER_SOURCE_TYPE,
   type CancelIssueRequestInput,
   type CreateIssueReturnInput,
   type InventoryClient,
   type IssueRequestInput,
   type IssueRequestResult,
   type IssueRequestStatus,
+  type MaterialProposalInput,
   type ReserveStockRequest,
   type ReservedStock,
 } from '../application/fulfillment.port.js';
@@ -136,6 +138,16 @@ export class HttpInventoryClient implements InventoryClient {
           sourceLineId: typeof raw?.['sourceLineId'] === 'string' ? (raw['sourceLineId'] as string) : null,
         })),
       }));
+  }
+
+  async createMaterialProposal(tenantId: string, input: MaterialProposalInput): Promise<{ code: string }> {
+    const body = await this.post<{ code?: unknown }>(tenantId, '/v1/internal/material-proposals', input);
+    if (typeof body.code !== 'string') throw inventoryWriteUnavailable();
+    return { code: body.code };
+  }
+
+  async cancelMaterialProposals(tenantId: string, sourceId: string, note: string): Promise<void> {
+    await this.post(tenantId, '/v1/internal/material-proposals/cancel-by-source', { sourceType: CRM_ORDER_SOURCE_TYPE, sourceId, note });
   }
 
   protected post<T>(tenantId: string, path: string, payload: unknown): Promise<T> {

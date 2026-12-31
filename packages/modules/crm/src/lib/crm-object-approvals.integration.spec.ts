@@ -222,7 +222,8 @@ integration('Bán hàng: duyệt hợp đồng, đơn bán theo Quy trình duy�
     expect(contract.approval ?? null).toBeNull();
     expect((await contracts.confirm(nv, contract.id, { revision: contract.revision })).status).toBe('ACTIVE');
     const order = await newOrder();
-    expect((await orders.confirm(nv, order.id, { revision: order.revision })).status).toBe('CONFIRMED');
+    // Xác nhận xong tự gửi Kho phiếu yêu cầu xuất nên đơn sang Đang giao.
+    expect((await orders.confirm(nv, order.id, { revision: order.revision })).status).toBe('DELIVERING');
     await expect(contracts.submitApproval(nv, (await newContract()).id)).rejects.toMatchObject({ code: 'NO_APPROVAL_FLOW' });
   });
 
@@ -349,7 +350,7 @@ integration('Bán hàng: duyệt hợp đồng, đơn bán theo Quy trình duy�
     await applyObjectApprovalResult(handle.database, tenantId, { sourceType: 'crm_order_approval', sourceId: link.id, status: 'completed' });
     const approved = await orders.get(nv, draft.id);
     expect(approved.approval?.status).toBe('APPROVED');
-    expect((await orders.confirm(nv, draft.id, { revision: approved.revision })).status).toBe('CONFIRMED');
+    expect((await orders.confirm(nv, draft.id, { revision: approved.revision })).status).toBe('DELIVERING');
   });
 
   it('luồng cho hợp đồng, đơn nằm cùng danh sách luồng; kiểm sơ đồ theo trường của đối tượng', async () => {

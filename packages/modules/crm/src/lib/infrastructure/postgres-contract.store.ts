@@ -48,6 +48,7 @@ export const CONTRACT_AUDIT_ENTITY = 'contract';
 /** Khoá cấu hình (notification-worker đọc cùng khoá). */
 export const CONTRACT_EXPIRING_SETTING_KEY = 'contract.expiring';
 export const RESERVATION_HOLD_SETTING_KEY = 'reservation.holdDays';
+export const ALLOW_SHORTAGE_SETTING_KEY = 'reservation.allowShortage';
 /** Thao tác ghi vào nhật ký báo giá khi báo giá được gắn vào hợp đồng lập tay. */
 export const QUOTE_LINK_CONTRACT_ACTION = 'link-contract';
 
@@ -475,18 +476,29 @@ export class PostgresSalesSettingsStore implements SalesSettingsStore {
     return parseDays(await this.read(tenantId, CONTRACT_EXPIRING_SETTING_KEY), DEFAULT_CONTRACT_EXPIRING_DAYS);
   }
 
-  async save(tenantId: string, settings: { reservationHoldDays: number; contractExpiringDays: number }, actorId: string): Promise<void> {
+  async allowShortageConfirm(tenantId: string): Promise<boolean> {
+    const value = (await this.read(tenantId, ALLOW_SHORTAGE_SETTING_KEY)) as { enabled?: unknown } | undefined;
+    return value?.enabled === true;
+  }
+
+  async save(
+    tenantId: string,
+    settings: { reservationHoldDays: number; contractExpiringDays: number; allowShortageConfirm?: boolean },
+    actorId: string,
+  ): Promise<void> {
     await this.database.transaction(tenantId, async (client) => {
-      for (const [key, days] of [
-        [RESERVATION_HOLD_SETTING_KEY, settings.reservationHoldDays],
-        [CONTRACT_EXPIRING_SETTING_KEY, settings.contractExpiringDays],
-      ] as const) {
+      const entries: Array<readonly [string, Record<string, unknown>]> = [
+        [RESERVATION_HOLD_SETTING_KEY, { days: settings.reservationHoldDays }],
+        [CONTRACT_EXPIRING_SETTING_KEY, { days: settings.contractExpiringDays }],
+      ];
+      if (settings.allowShortageConfirm !== undefined) entries.push([ALLOW_SHORTAGE_SETTING_KEY, { enabled: settings.allowShortageConfirm }]);
+      for (const [key, value] of entries) {
         await client.query(
           `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
            ON CONFLICT (key) DO UPDATE
              SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
                  updated_at = now(), updated_by = EXCLUDED.updated_by`,
-          [key, JSON.stringify({ days }), actorId],
+          [key, JSON.stringify(value), actorId],
         );
       }
     });

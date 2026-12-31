@@ -25,7 +25,7 @@ import { QuoteConversionService } from './application/quote-conversion.service.j
 import { QuoteService } from './application/quote.service.js';
 import { SalesOrderService } from './application/sales-order.service.js';
 import { vietnamToday } from './application/pricing.service.js';
-import { confirmContractWithLegacyReservation, createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
+import { confirmContractWithLegacyReservation, confirmOrderWithLegacyReservation, createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
 import { seedPriceList } from './crm-test-price-lists.js';
 import { CrmError } from './domain/crm.error.js';
 import { PostgresIntegrationRequests } from './infrastructure/integration-requests.js';
@@ -243,6 +243,19 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     });
   }
 
+  /** Xác nhận theo cách cũ (giữ hàng ở Kho, nguồn ORDER), không tự sinh đợt giao: để kiểm xử lý đơn cũ (Q-13). */
+  const legacyConfirm = (draft: SalesOrderDetail) =>
+    confirmOrderWithLegacyReservation(orderStore, inventory, tenantId, draft, NV, () => orders.get(nv, draft.id));
+
+  /** Rút phiếu yêu cầu xuất tự sinh khi xác nhận: các đợt về Kế hoạch để test sửa, lập đợt tay. */
+  async function recallAutoIssue(order: SalesOrderDetail): Promise<SalesOrderDetail> {
+    let current = order;
+    for (const delivery of order.deliveries.filter((entry) => entry.status === 'REQUESTED')) {
+      current = await orders.cancelIssueRequest(nv, current.id, delivery.id, { revision: current.revision });
+    }
+    return current;
+  }
+
   it('TC-QUO-11/13, TC-ORD-02: chuyển báo giá đúng một lần kể cả gọi song song; đơn trùng dòng, giá, VAT', async () => {
     const quote = await acceptedQuote();
     expect(quote.status).toBe('ACCEPTED');
@@ -268,7 +281,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(contract).toMatchObject({ type: 'SALE', status: 'DRAFT', value: quote.version.totals.totalAmount, quoteCode: quote.code });
     expect((await quotes.get(nv, quote.id)).convertedAt).not.toBeNull();
 
-    // Đơn từ hợp đồng Nháp chưa xác nhận được; xác nhận hợp đồng (không giữ hàng) rồi đơn tự giữ hàng ở kho của đơn.
+    // Đơn từ hợp đồng Nháp chưa xác nhận được; xác nhận hợp đồng (không giữ hàng) rồi đơn xác nhận không giữ hàng, tự gửi Kho phiếu yêu cầu xuất.
     await expect(orders.confirm(nv, order.id, { revision: order.revision })).rejects.toMatchObject({ code: 'CONTRACT_NOT_ACTIVE' });
     inventory.available.set('KHO-Q|QA-KHO-CAP', 10);
     // Dòng hợp đồng lập từ báo giá giữ theo báo giá.
@@ -278,9 +291,14 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(inventory.available.get('KHO-Q|QA-KHO-CAP')).toBe(10);
     const sameWarehouse = await orders.update(nv, order.id, { revision: order.revision, warehouseCode: 'KHO-Q' });
     const confirmed = await orders.confirm(nv, order.id, { revision: sameWarehouse.revision });
-    expect(confirmed.status).toBe('CONFIRMED');
-    expect(confirmed.lines[0]).toMatchObject({ reservationSource: 'ORDER', reservedQuantity: 10 });
-    expect(inventory.available.get('KHO-Q|QA-KHO-CAP')).toBe(0);
+    // Xác nhận không giữ hàng, tự gửi Kho phiếu yêu cầu xuất cho đợt có sẵn (không kèm kho, dịch vụ không gửi).
+    expect(confirmed.status).toBe('DELIVERING');
+    expect(confirmed.lines[0]).toMatchObject({ reservationSource: null, reservationStatus: null, reservedQuantity: 0 });
+    expect(inventory.available.get('KHO-Q|QA-KHO-CAP')).toBe(10);
+    expect(confirmed.deliveries).toHaveLength(1);
+    expect(confirmed.deliveries[0]).toMatchObject({ status: 'REQUESTED' });
+    const autoIssue = inventory.issues.get(`crm-delivery:${confirmed.deliveries[0].id}`);
+    expect(autoIssue?.input.lines).toEqual([{ materialCode: 'QA-KHO-CAP', quantity: 10 }]);
 
     // TC-CUS-10 (phần GĐ4): dòng thời gian khách có báo giá, hợp đồng, đơn.
     const kinds = new Set((await timeline.list(nv, customerId, {})).items.map((entry) => entry.kind));
@@ -366,25 +384,24 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     await expect(conversion.convert(nv, created.id)).rejects.toMatchObject({ statusCode: 409, code: 'QUOTE_NOT_ACCEPTED' });
   });
 
-  it('TC-ORD-03, TC-CONC-01: hai đơn cùng giữ phần tồn cuối cùng, đúng một thành công', async () => {
+  it('TC-ORD-03, TC-CONC-01: hai đơn cùng xác nhận khi tồn chỉ đủ một đơn: không giữ hàng nên cả hai xác nhận được, mỗi đơn một phiếu yêu cầu xuất cho Kho quyết', async () => {
     inventory.available.set('KHO-C|QA-KHO-CAP', 1);
     const [a, b] = await Promise.all([directOrder(1, 'KHO-C'), directOrder(1, 'KHO-C')]);
     const results = await Promise.allSettled([
       orders.confirm(nv, a.id, { revision: a.revision }),
       orders.confirm(nv, b.id, { revision: b.revision }),
     ]);
-    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-    const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    expect(rejected?.reason).toMatchObject({ statusCode: 409, code: 'RESERVATION_INSUFFICIENT_STOCK' });
-    expect(inventory.available.get('KHO-C|QA-KHO-CAP')).toBe(0);
-    const statuses = (await Promise.all([orders.get(nv, a.id), orders.get(nv, b.id)])).map((order) => order.status).sort();
-    expect(statuses).toEqual(['CONFIRMED', 'DRAFT']);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(2);
+    expect(inventory.available.get('KHO-C|QA-KHO-CAP')).toBe(1);
+    const confirmed = await Promise.all([orders.get(nv, a.id), orders.get(nv, b.id)]);
+    expect(confirmed.map((order) => order.status)).toEqual(['DELIVERING', 'DELIVERING']);
+    for (const order of confirmed) expect(inventory.issues.has(`crm-delivery:${order.deliveries[0].id}`)).toBe(true);
   });
 
   it('TC-ORD-04..07, TC-SM-08, TC-INT-16: giao hai đợt, áp kết quả xuất idempotent, đảo chứng từ', async () => {
     inventory.available.set('KHO-1|QA-KHO-CAP', 100);
     const draft = await directOrder(10, 'KHO-1', true);
-    let order = await orders.confirm(nv, draft.id, { revision: draft.revision });
+    let order = await legacyConfirm(draft);
     expect(order.lines[0]).toMatchObject({ reservationStatus: 'HELD', reservedQuantity: 10, reservationSource: 'ORDER' });
     const [stockLine, serviceLine] = order.lines;
     order = await orders.saveDelivery(nv, order.id, null, {
@@ -474,7 +491,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
   it('TC-SM-09: huỷ đơn đã giao một phần nhả phần giữ còn lại; phần đã xuất cần quản lý xác nhận và được yêu cầu nhập trả', async () => {
     inventory.available.set('KHO-1|QA-KHO-CAP', 100);
     const draft = await directOrder(10);
-    let order = await orders.confirm(nv, draft.id, { revision: draft.revision });
+    let order = await legacyConfirm(draft);
     order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(1), lines: [{ orderLineId: order.lines[0].id, quantity: 4 }] });
     order = await orders.requestIssue(nv, order.id, order.deliveries[0].id, { revision: order.revision });
     const issue = inventory.issues.get(`crm-delivery:${order.deliveries[0].id}`);
@@ -514,7 +531,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
   it('T4-13: Kho báo giữ hàng hết hạn thì dòng đơn mất phần giữ và báo người phụ trách; trạng thái đơn không đổi', async () => {
     inventory.available.set('KHO-1|QA-KHO-CAP', 100);
     const draft = await directOrder(3);
-    const order = await orders.confirm(nv, draft.id, { revision: draft.revision });
+    const order = await legacyConfirm(draft);
     const code = order.lines[0].reservationCode as string;
     expect(await applyReservationExpired(handle.database, tenantId, { reservationCode: code, sourceType: 'crm_order', sourceId: order.id })).toBe('applied');
     expect(await applyReservationExpired(handle.database, tenantId, { reservationCode: code, sourceType: 'crm_order', sourceId: order.id })).toBe('ignored');
@@ -534,8 +551,10 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
   it('TC-ORD-08/09: đợt quá ngày dự kiến hiện ở bộ lọc giao trễ, báo một lần; xuất xong thì hết trễ', async () => {
     inventory.available.set('KHO-1|QA-KHO-CAP', 100);
     const draft = await directOrder(2);
-    let order: SalesOrderDetail = await orders.confirm(nv, draft.id, { revision: draft.revision });
-    order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(1), lines: [{ orderLineId: order.lines[0].id, quantity: 2 }] });
+    // Xác nhận đã tự sinh một đợt cho toàn bộ số lượng; rút phiếu để đợt về Kế hoạch rồi dời ngày như đợt quá hạn.
+    const order0: SalesOrderDetail = await orders.confirm(nv, draft.id, { revision: draft.revision });
+    let order: SalesOrderDetail = await recallAutoIssue(order0);
+    expect(order.deliveries).toHaveLength(1);
     // Lùi ngày dự kiến về hôm qua như khi đợt đã quá hạn.
     await handle.pool.query(`UPDATE crm_schema.delivery_plans SET planned_date = $2 WHERE id = $1`, [order.deliveries[0].id, addDays(-1)]);
     const late = await orders.list(nv, { late: 'true' });
@@ -597,16 +616,13 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     const active = await contracts.confirm(nv, draft.id, { revision: withTerms.revision });
     expect(active).toMatchObject({ status: 'ACTIVE', reservation: null });
     expect([...inventory.reservations.keys()]).not.toContain(`crm-contract:${draft.id}`);
-    // Đơn từ hợp đồng tự giữ hàng khi xác nhận: thiếu tồn thì đơn báo thiếu như đơn trực tiếp.
+    // Đơn từ hợp đồng mới cũng không giữ hàng: thiếu tồn không chặn xác nhận, Kho nhận phiếu yêu cầu xuất và tự xử lý thiếu hàng.
     const contractOrder = await orders.create(nv, { contractId: draft.id, priceListId, warehouseCode: 'KHO-H', lines: [{ materialId: CAP, quantity: 10 }] });
-    await expect(orders.confirm(nv, contractOrder.id, { revision: contractOrder.revision })).rejects.toMatchObject({
-      statusCode: 409,
-      details: { shortages: [expect.objectContaining({ lineNo: 1, requested: 10, available: 5 })] },
-    });
-    inventory.available.set('KHO-H|QA-KHO-CAP', 15);
-    const ownReserved = await orders.confirm(nv, contractOrder.id, { revision: contractOrder.revision });
-    expect(ownReserved.lines[0]).toMatchObject({ reservationSource: 'ORDER', reservedQuantity: 10 });
-    await orders.cancel(nv, contractOrder.id, { revision: ownReserved.revision, reason: 'Thử' });
+    const noReserve = await orders.confirm(nv, contractOrder.id, { revision: contractOrder.revision });
+    expect(noReserve.lines[0]).toMatchObject({ reservationSource: null, reservationStatus: null, reservedQuantity: 0 });
+    expect(noReserve.deliveries.map((delivery) => delivery.status)).toEqual(['REQUESTED']);
+    expect(inventory.available.get('KHO-H|QA-KHO-CAP')).toBe(5);
+    await orders.cancel(nv, contractOrder.id, { revision: noReserve.revision, reason: 'Thử' });
     // Cùng transaction xác nhận: đợt "khi ký" đến hạn (GĐ5, T5-05) nên nhật ký có thêm một mục cùng thời điểm.
     expect(active.history.map((entry) => [entry.action, entry.toStatus])).toEqual(
       expect.arrayContaining([
@@ -691,7 +707,10 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     let order = await orders.create(nv, { contractId: draft.id, priceListId, lines: [{ materialId: CAP, quantity: 10 }] });
     order = await orders.confirm(nv, order.id, { revision: order.revision });
     expect(order.lines[0]).toMatchObject({ reservationSource: 'CONTRACT', reservationId: reservation?.reservationId });
-    order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(1), lines: [{ orderLineId: order.lines[0].id, quantity: 4 }] });
+    // Xác nhận tự sinh một đợt cho 10 cái (dùng phần giữ của hợp đồng); rút phiếu, chia lại thành hai đợt 4 và 6.
+    order = await recallAutoIssue(order);
+    expect(order.deliveries).toHaveLength(1);
+    order = await orders.saveDelivery(nv, order.id, order.deliveries[0].id, { revision: order.revision, plannedDate: addDays(1), lines: [{ orderLineId: order.lines[0].id, quantity: 4 }] });
     order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(2), lines: [{ orderLineId: order.lines[0].id, quantity: 6 }] });
     const balances = new UnknownOrderBalanceReader();
     const issue = async (deliveryId: string, quantity: number, reversesDocumentId: string | null = null) => {

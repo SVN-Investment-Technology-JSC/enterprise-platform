@@ -55,24 +55,19 @@ import {
   canRequestIssue,
   isOrderEditable,
   issueRequestIdempotencyKey,
-  reservationExpiry,
-  reservationIdempotencyKey,
 } from '../domain/sales-order.js';
 import { assertOwnerInScope, requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { ObjectApprovalService } from './object-approval.service.js';
 import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { ContractStore, SalesSettingsStore } from './contract-store.port.js';
-import { shortageError } from './contract.service.js';
 import {
   CRM_DELIVERY_SOURCE_TYPE,
-  CRM_ORDER_SOURCE_TYPE,
   type CreditLimitCheck,
   type IntegrationDispatcher,
   type InventoryClient,
   type IssueRequestInput,
   type IssueRequestResult,
-  type ReservedStock,
 } from './fulfillment.port.js';
 import { flagMissingMaterials, MaterialPresence } from './material-presence.js';
 import { boundedNumber, priceListRequired, requireSelectablePriceList } from './price-list.service.js';
@@ -90,9 +85,6 @@ const ORDER_NOT_FOUND = 'Không tìm thấy đơn bán.';
 const QUANTITY_MAX = 999_999_999;
 const AMOUNT_MAX = 1e13;
 const ALL: CrmDataScope = { kind: 'all' };
-/** Kho trả giữ hàng ở các trạng thái này: dùng được. */
-const LIVE_RESERVATION = new Set(['PENDING', 'RESERVED', 'PARTIALLY_ISSUED']);
-
 export function requireOrderWriter(actor: CrmActor): void {
   if (!actor.canWriteOrder) throw new CrmForbiddenError('Bạn không có quyền lập, xác nhận đơn bán.');
 }
@@ -144,10 +136,9 @@ function addDays(date: string, days: number): string {
  * - Giá: đơn trực tiếp, đơn từ hợp đồng tính bằng engine giá như báo giá (đơn
  *   từ hợp đồng lấy giá khung của chính hợp đồng); đơn từ báo giá giữ đúng dòng,
  *   giá của báo giá, không sửa dòng.
- * - Xác nhận: kiểm hạn mức công nợ (`CreditLimitCheck`, T5-10 thay bản thật);
- *   giữ hàng ở Kho, tất cả hoặc không (Q4), khoá `crm-order:<id>`, hạn theo
- *   `reservation.holdDays` hoặc ngày giao dự kiến + 2 ngày (Q12). Đơn từ hợp
- *   đồng đang giữ đủ hàng thì dùng phần giữ của hợp đồng, không giữ thêm.
+ * - Xác nhận: kiểm hạn mức công nợ (`CreditLimitCheck`, T5-10 thay bản thật); CRM không giữ hàng (Q-01), đơn xác
+ *   nhận xong tự sinh phiếu yêu cầu xuất sang Kho, mỗi đợt giao một phiếu, không chọn kho (Q-04, Q-07, Q-10). Đơn từ
+ *   hợp đồng còn phần giữ của hợp đồng cũ thì dùng phần giữ đó (Q-13).
  * - Đợt giao: tổng các đợt không vượt số lượng đơn; yêu cầu xuất tạo chứng từ
  *   xuất nháp ở Kho (khoá `crm-delivery:<id>`), dòng dịch vụ không gửi Kho.
  * - Huỷ: có lý do; nhả phần giữ còn lại của đơn. Đợt đã xuất kho: quản lý kinh doanh xác nhận, Kho lập phiếu nhập trả
@@ -524,7 +515,7 @@ export class SalesOrderService {
       throw new CrmConflictError('CREDIT_APPROVAL_PENDING', 'Đơn đang chờ duyệt vượt hạn mức công nợ; chưa xác nhận được.');
     }
     if (!order.lines.length) throw new CrmValidationError('ORDER_EMPTY', 'Đơn chưa có dòng hàng nào.');
-    this.assertMaterialsInKho(order, order.lines, 'reserve');
+    this.assertMaterialsInKho(order, order.lines, 'issue');
     const today = this.today();
     const contract = order.contractId ? await this.contracts.getContract(actor.tenantId, ALL, order.contractId) : undefined;
     if (contract) assertContractUsableForOrder(contract, today);
@@ -586,7 +577,7 @@ export class SalesOrderService {
       }
     }
 
-    await this.reserveAndConfirm(actor.tenantId, order, revision, contract, today, actor.userId);
+    await this.reserveAndConfirm(actor.tenantId, order, revision, contract, actor.userId);
     return this.get(actor, id);
   }
 
@@ -602,58 +593,50 @@ export class SalesOrderService {
     const today = this.today();
     const contract = order.contractId ? await this.contracts.getContract(tenantId, ALL, order.contractId) : undefined;
     if (contract) assertContractUsableForOrder(contract, today);
-    await this.reserveAndConfirm(tenantId, order, order.revision, contract, today, actorId ?? order.ownerUserId);
+    await this.reserveAndConfirm(tenantId, order, order.revision, contract, actorId ?? order.ownerUserId);
     return true;
   }
 
-  /** Giữ hàng ở Kho (hoặc dùng phần giữ của hợp đồng) rồi ghi Đã xác nhận; ghi lỗi thì nhả phần vừa giữ. */
+  /**
+   * Ghi Đã xác nhận. CRM không giữ hàng ở Kho (Q-01): chỉ đơn từ hợp đồng còn phần giữ của hợp đồng cũ (Q-13) thì
+   * kế thừa phần giữ đó. Phần tồn do Kho nhìn và quyết khi xử lý phiếu yêu cầu xuất sinh ngay sau đó (`autoIssueAll`).
+   */
   private async reserveAndConfirm(
     tenantId: string,
     order: SalesOrderDetail,
     revision: number,
     contract: ContractDetail | undefined,
-    today: string,
     actorId: string,
   ): Promise<void> {
-    const id = order.id;
     const stock = order.lines.filter((line) => line.materialKind !== 'SERVICE');
-    this.assertMaterialsInKho(order, stock, 'reserve');
+    this.assertMaterialsInKho(order, stock, 'issue');
     let reservations: OrderLineReservation[] = [];
     let expiresAt: string | null = null;
-    let own: ReservedStock | null = null;
-    if (stock.length) {
-      const missing = stock.filter((line) => !lineWarehouseCode(line, order.warehouseCode));
-      if (missing.length) {
-        throw new CrmValidationError(
-          'WAREHOUSE_REQUIRED',
-          `Chưa có kho giữ hàng cho ${missing.map((line) => `dòng ${line.lineNo} (${line.materialCode})`).join(', ')}; chọn kho cho dòng hoặc kho mặc định của đơn trước khi xác nhận.`,
-        );
-      }
-      const inherited = contract ? await this.inheritContractReservation(tenantId, order, stock, contract) : null;
-      if (inherited) {
-        reservations = inherited;
-        expiresAt = contract?.reservation?.expiresAt ?? null;
-      } else {
-        own = await this.reserve(tenantId, order, stock, today);
-        expiresAt = own.expiresAt;
-        reservations = stock.map((line) => ({
-          lineId: line.id,
-          reservationId: (own as ReservedStock).reservationId,
-          reservationCode: (own as ReservedStock).reservationCode,
-          source: 'ORDER' as const,
-          quantity: line.quantity,
-        }));
-      }
+    const inherited = stock.length && contract ? await this.inheritContractReservation(tenantId, order, stock, contract) : null;
+    if (inherited) {
+      reservations = inherited;
+      expiresAt = contract?.reservation?.expiresAt ?? null;
     }
+    await this.orders.confirm(tenantId, order.id, revision, order.status, { expiresAt, lines: reservations }, actorId);
+    await this.autoIssueAll(tenantId, order.id, actorId);
+  }
+
+  /**
+   * Đơn vừa xác nhận tự sinh phiếu yêu cầu xuất sang Kho (Q-04, Q-07): mỗi đợt giao một phiếu, không chọn kho. Làm
+   * hết sức: lỗi (Kho không trả lời, vật tư không còn trong Kho) không làm hỏng đơn đã xác nhận; người bán bấm
+   * "Yêu cầu xuất kho toàn bộ" để gửi lại, cùng khoá chống lặp nên không sinh phiếu trùng.
+   */
+  private async autoIssueAll(tenantId: string, orderId: string, actorId: string): Promise<void> {
     try {
-      await this.orders.confirm(tenantId, id, revision, order.status, { expiresAt, lines: reservations }, actorId);
-    } catch (error) {
-      // Ghi đơn lỗi sau khi Kho đã giữ: nhả lại và đổi khoá cho lần sau.
-      if (own) {
-        await this.inventory.release(tenantId, own.reservationCode).catch(() => undefined);
-        await this.orders.bumpReserveAttempt(tenantId, id).catch(() => undefined);
-      }
-      throw error;
+      const stored = await this.orders.getOrder(tenantId, ALL, orderId, this.today());
+      if (!stored || !canRequestIssue(stored.status)) return;
+      const order = await this.withMaterialFlags(tenantId, stored);
+      if (!order.lines.some((line) => line.materialKind !== 'SERVICE')) return;
+      await this.issueAllOf(tenantId, actorId, order, order.revision, undefined, async () =>
+        this.withMaterialFlags(tenantId, (await this.orders.getOrder(tenantId, ALL, orderId, this.today())) as SalesOrderDetail),
+      );
+    } catch {
+      // Giữ đơn đã xác nhận; đợt chưa gửi hiện ở tab Giao hàng để gửi lại.
     }
   }
 
@@ -684,6 +667,8 @@ export class SalesOrderService {
       }
     }
     await this.orders.cancel(actor.tenantId, id, revision, order.status, reason, actor.userId);
+    // Đề xuất vật tư của đơn không còn cần: huỷ phiếu còn chờ (lỗi không chặn việc huỷ đơn).
+    await this.inventory.cancelMaterialProposals?.(actor.tenantId, id, `Đơn bán ${order.code} đã huỷ`).catch(() => undefined);
     // Nhả phần giữ ngay sau khi ghi; lỗi để job gửi lại.
     await this.dispatcher.dispatch(actor.tenantId).catch(() => undefined);
     return this.get(actor, id);
@@ -863,8 +848,22 @@ export class SalesOrderService {
     if (!canRequestIssue(order.status)) {
       throw new CrmConflictError('ORDER_NOT_CONFIRMED', 'Đơn phải được xác nhận trước khi yêu cầu xuất kho.');
     }
+    return this.issueAllOf(actor.tenantId, actor.userId, order, revision, optionalDate(request?.plannedDate, 'ngày giao'), () =>
+      this.get(actor, orderId),
+    );
+  }
+
+  /** Lõi của yêu cầu xuất toàn bộ, dùng chung cho người bán bấm tay và cho đơn vừa xác nhận (`autoIssueAll`). */
+  private async issueAllOf(
+    tenantId: string,
+    actorId: string,
+    order: SalesOrderDetail,
+    revision: number,
+    requestedDate: string | null | undefined,
+    reload: () => Promise<SalesOrderDetail>,
+  ): Promise<RequestIssueAllResult> {
+    const orderId = order.id;
     const today = this.today();
-    const requestedDate = optionalDate(request?.plannedDate, 'ngày giao');
     // Ngày giao của đợt mới: ngày chọn, không thì ngày giao dự kiến của đơn (đã qua thì hôm nay).
     const plannedDate = requestedDate ?? (order.expectedDeliveryDate && order.expectedDeliveryDate >= today ? order.expectedDeliveryDate : today);
     const groups = planIssueAll(order, { plannedDate });
@@ -875,7 +874,7 @@ export class SalesOrderService {
     const problems = issuePrecheck(order, groups, { strict: true });
     if (problems.length) throw precheckError(problems);
     const ids = await this.orders.applyIssuePlan(
-      actor.tenantId,
+      tenantId,
       orderId,
       revision,
       groups.map((group) => ({
@@ -887,10 +886,10 @@ export class SalesOrderService {
         note: group.note,
         lines: group.lines,
       })),
-      actor.userId,
+      actorId,
     );
-    const planned = await this.get(actor, orderId);
-    const attempts = await this.orders.issueAttempts(actor.tenantId, orderId);
+    const planned = await reload();
+    const attempts = await this.orders.issueAttempts(tenantId, orderId);
     const requested: RequestIssueAllEntry[] = [];
     const failed: RequestIssueAllFailure[] = [];
     for (const [index, id] of ids.entries()) {
@@ -898,9 +897,9 @@ export class SalesOrderService {
       if (!delivery || delivery.status !== 'PLANNED') continue;
       const warehouseCode = groups[index]?.warehouseCode ?? null;
       try {
-        const document = await this.sendIssue(actor.tenantId, planned, delivery, this.issueWarehouse(planned, delivery), attempts.get(id) ?? 1);
+        const document = await this.sendIssue(tenantId, planned, delivery, this.issueWarehouse(planned, delivery), attempts.get(id) ?? 1);
         // Đã khoá đúng đợt Kế hoạch ở store; không so `revision` để các đợt sau vẫn ghi được.
-        await this.markRequested(actor.tenantId, planned, delivery, null, document, actor.userId);
+        await this.markRequested(tenantId, planned, delivery, null, document, actorId);
         requested.push({ deliveryId: id, deliveryCode: delivery.code, warehouseCode, documentCode: document?.documentCode ?? null });
       } catch (error) {
         failed.push({
@@ -912,7 +911,7 @@ export class SalesOrderService {
         });
       }
     }
-    return { order: await this.get(actor, orderId), requested, failed };
+    return { order: await reload(), requested, failed };
   }
 
   /**
@@ -994,12 +993,11 @@ export class SalesOrderService {
       ...new Set(stock.map((line) => lineWarehouseCode(byId.get(line.orderLineId) ?? {}, order.warehouseCode)).filter((code): code is string => !!code)),
     ];
     const warehouseCode = delivery.warehouseCode ?? (lineWarehouses.length === 1 ? lineWarehouses[0] : null) ?? (lineWarehouses.length ? null : order.warehouseCode);
-    if (!warehouseCode) {
+    // Không có kho nào (đơn không giữ hàng, Q-10): gửi Kho không kèm kho, thủ kho chọn kho xuất.
+    if (!warehouseCode && lineWarehouses.length > 1) {
       throw new CrmValidationError(
         'WAREHOUSE_REQUIRED',
-        lineWarehouses.length > 1
-          ? `Đợt giao có hàng ở nhiều kho (${lineWarehouses.join(', ')}); chọn kho xuất cho đợt giao hoặc tách đợt theo kho.`
-          : 'Vui lòng chọn kho xuất cho đợt giao.',
+        `Đợt giao có hàng ở nhiều kho (${lineWarehouses.join(', ')}); chọn kho xuất cho đợt giao hoặc tách đợt theo kho.`,
       );
     }
     return warehouseCode;
@@ -1024,11 +1022,11 @@ export class SalesOrderService {
     attempt: number,
   ): Promise<Pick<IssueRequestResult, 'documentId' | 'documentCode'> | null> {
     const stock = delivery.lines.filter((line) => line.materialKind !== 'SERVICE');
-    if (!stock.length || !warehouseCode) return null;
+    if (!stock.length) return null;
     const byId = new Map(order.lines.map((line) => [line.id, line]));
     const request: IssueRequestInput = {
       idempotencyKey: issueRequestIdempotencyKey(delivery.id, attempt),
-      warehouseCode,
+      ...(warehouseCode ? { warehouseCode } : {}),
       sourceType: CRM_DELIVERY_SOURCE_TYPE,
       sourceId: delivery.id,
       documentDate: delivery.plannedDate,
@@ -1094,11 +1092,12 @@ export class SalesOrderService {
 
   async salesSettings(actor: CrmActor): Promise<SalesSettings> {
     void actor;
-    const [reservationHoldDays, contractExpiringDays] = await Promise.all([
+    const [reservationHoldDays, contractExpiringDays, allowShortageConfirm] = await Promise.all([
       this.settings.reservationHoldDays(actor.tenantId),
       this.settings.contractExpiringDays(actor.tenantId),
+      this.settings.allowShortageConfirm?.(actor.tenantId) ?? false,
     ]);
-    return { reservationHoldDays, contractExpiringDays };
+    return { reservationHoldDays, contractExpiringDays, allowShortageConfirm };
   }
 
   async saveSalesSettings(actor: CrmActor, request: Partial<SalesSettings>): Promise<SalesSettings> {
@@ -1110,7 +1109,8 @@ export class SalesOrderService {
       optionalInteger(request?.contractExpiringDays, 1, 365, 'số ngày báo trước khi hợp đồng hết hạn') ??
       current.contractExpiringDays ??
       DEFAULT_CONTRACT_EXPIRING_DAYS;
-    await this.settings.save(actor.tenantId, { reservationHoldDays, contractExpiringDays }, actor.userId);
+    const allowShortageConfirm = typeof request?.allowShortageConfirm === 'boolean' ? request.allowShortageConfirm : current.allowShortageConfirm;
+    await this.settings.save(actor.tenantId, { reservationHoldDays, contractExpiringDays, allowShortageConfirm }, actor.userId);
     return this.salesSettings(actor);
   }
 
@@ -1163,47 +1163,6 @@ export class SalesOrderService {
       source: 'CONTRACT' as const,
       quantity: line.quantity,
     }));
-  }
-
-  private async reserve(tenantId: string, order: SalesOrderDetail, stock: readonly SalesOrderLine[], today: string): Promise<ReservedStock> {
-    const holdDays = await this.settings.reservationHoldDays(tenantId);
-    const openDates = order.deliveries
-      .filter((delivery) => delivery.status === 'PLANNED' || delivery.status === 'REQUESTED')
-      .map((delivery) => delivery.plannedDate)
-      .sort();
-    const plannedDate = order.expectedDeliveryDate ?? openDates[openDates.length - 1] ?? null;
-    const expiresAt = reservationExpiry({ today, now: this.now(), holdDays, plannedDate });
-    for (let round = 0; round < 2; round += 1) {
-      const attempt = await this.orders.reserveAttempt(tenantId, order.id);
-      let reserved: ReservedStock;
-      try {
-        reserved = await this.inventory.reserve(tenantId, {
-          idempotencyKey: reservationIdempotencyKey('crm-order', order.id, attempt),
-          sourceType: CRM_ORDER_SOURCE_TYPE,
-          sourceId: order.id,
-          expiresAt,
-          notes: `Đơn bán ${order.code}`,
-          lines: stock.map((line) => ({
-            materialCode: line.materialCode,
-            warehouseCode: lineWarehouseCode(line, order.warehouseCode) as string,
-            quantity: line.quantity,
-          })),
-        });
-      } catch (error) {
-        if (error instanceof CrmError && error.code === 'RESERVATION_INSUFFICIENT_STOCK') {
-          throw shortageError(error, stock, `đơn ${order.code}`);
-        }
-        if (error instanceof CrmError && error.code === 'MATERIAL_NOT_FOUND') throw this.materialNotFound(order, stock, error, 'reserve');
-        if (round === 0 && error instanceof CrmError && error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
-          await this.orders.bumpReserveAttempt(tenantId, order.id);
-          continue;
-        }
-        throw error;
-      }
-      if (LIVE_RESERVATION.has(reserved.status)) return reserved;
-      await this.orders.bumpReserveAttempt(tenantId, order.id);
-    }
-    throw new CrmConflictError('RESERVATION_RETRY', 'Không giữ được hàng ở Kho; vui lòng thử lại.');
   }
 
   private expect(order: SalesOrderDetail, value: unknown): number {

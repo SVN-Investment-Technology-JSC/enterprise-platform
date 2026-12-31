@@ -32,10 +32,10 @@ describe('planIssueAll', () => {
     expect(groups).toEqual([expect.objectContaining({ warehouseCode: null, lines: [{ orderLineId: 's', quantity: 1 }] })]);
   });
 
-  it('dòng hàng kho không có kho (đơn không có kho mặc định): báo đúng dòng', () => {
-    expect(() => planIssueAll(base({ warehouseCode: null, lines: [line('a', 1)] }), { plannedDate: '2026-11-01' })).toThrow(
-      expect.objectContaining({ code: 'WAREHOUSE_REQUIRED', message: expect.stringContaining('dòng 1 (VT-1)') }),
-    );
+  it('dòng hàng kho không có kho (đơn không giữ hàng): một đợt không kèm kho, Kho tự nhận kho tạm', () => {
+    const groups = planIssueAll(base({ warehouseCode: null, lines: [line('a', 1), line('b', 2)] }), { plannedDate: '2026-11-01' });
+    expect(groups).toEqual([expect.objectContaining({ warehouseCode: null, lines: expect.arrayContaining([expect.objectContaining({ orderLineId: 'a' })]) })]);
+    expect(groups).toHaveLength(1);
   });
 
   it('vượt số đợt tối đa: từ chối', () => {

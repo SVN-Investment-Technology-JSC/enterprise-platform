@@ -135,6 +135,8 @@ interface FakeKho {
   /** Mã còn ở Kho dưới id khác (mặt hàng tạo lại). */
   recreatedCodes?: readonly string[];
   down?: boolean;
+  /** Cấu hình cho xác nhận đơn khi tồn không đủ. */
+  allowShortage?: boolean;
 }
 
 function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
@@ -167,6 +169,8 @@ function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
     cancelIssueRequest: jest.fn().mockResolvedValue({ documentId: 'doc-1', documentCode: 'PX001', status: 'CANCELLED' }),
     createIssueReturn: jest.fn().mockResolvedValue({ documentId: 'ret-1', documentCode: 'PN001', status: 'DRAFT' }),
     issueRequestStatuses: jest.fn().mockResolvedValue([]),
+    createMaterialProposal: jest.fn().mockResolvedValue({ code: 'DXVT-000001' }),
+    cancelMaterialProposals: jest.fn().mockResolvedValue(undefined),
   };
   const credit: jest.Mocked<CreditLimitCheck> = { evaluate: jest.fn().mockResolvedValue({ outcome: 'ALLOW' }) };
   const pricing: PricingStore = {
@@ -213,7 +217,7 @@ function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
     },
     everythingScopes(),
     inventory,
-    { reservationHoldDays: async () => 7, contractExpiringDays: async () => 30, save: jest.fn() },
+    { reservationHoldDays: async () => 7, contractExpiringDays: async () => 30, allowShortageConfirm: async () => kho.allowShortage === true, save: jest.fn() },
     credit,
     dispatcher,
     () => new Date('2026-10-27T03:00:00Z'),
@@ -221,53 +225,116 @@ function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
   return { store, inventory, credit, dispatcher, service, pricing };
 }
 
-describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
-  it('TC-ORD-03: giữ đúng số lượng, khoá crm-order:<id>, bỏ dòng dịch vụ, ghi mã giữ hàng từng dòng', async () => {
+describe('SalesOrderService: xác nhận đơn không giữ hàng (Q-01, Q-04)', () => {
+  it('xác nhận không gọi giữ hàng ở Kho: ghi Đã xác nhận không kèm phần giữ, kể cả khi thiếu tồn', async () => {
     const { store, inventory, service } = setup();
     await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({
-        idempotencyKey: `crm-order:${ORDER}`,
-        sourceType: 'crm_order',
-        sourceId: ORDER,
-        expiresAt: '2026-11-03T16:59:59.000Z',
-        lines: [{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', quantity: 10 }],
-      }),
-    );
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ORDER, 5, 'DRAFT', {
-      expiresAt: '2026-11-03T16:59:59.000Z',
-      lines: [{ lineId: 'l1', reservationId: 'r-id', reservationCode: 'GH001', source: 'ORDER', quantity: 10 }],
-    }, USER);
+    expect(inventory.reserve).not.toHaveBeenCalled();
+    expect(inventory.createMaterialProposal).not.toHaveBeenCalled();
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ORDER, 5, 'DRAFT', { expiresAt: null, lines: [] }, USER);
   });
 
-  it('hạn giữ = ngày giao dự kiến + 2 ngày khi đơn có ngày giao (Q12)', async () => {
-    const { inventory, service } = setup(order({ expectedDeliveryDate: '2026-11-20' }));
+  it('không cần kho mặc định, không cần kho theo dòng để xác nhận', async () => {
+    const { store, service } = setup(order({ warehouseCode: null }));
     await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve.mock.calls[0][1].expiresAt).toBe('2026-11-22T16:59:59.000Z');
+    expect(store.confirm).toHaveBeenCalled();
   });
 
-  it('Q4: thiếu tồn thì 409 kèm dòng thiếu, đơn giữ Nháp', async () => {
-    const { store, inventory, service } = setup();
-    inventory.reserve.mockRejectedValue(
-      new CrmError('RESERVATION_INSUFFICIENT_STOCK', 'Thiếu', 409, { shortages: [{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', requested: 10, available: 1 }] }),
-    );
-    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
-      statusCode: 409,
-      details: { shortages: [expect.objectContaining({ lineNo: 1, available: 1 })] },
+  describe('tự sinh phiếu yêu cầu xuất', () => {
+    const MUC = '33333333-3333-4333-8333-333333333333';
+    const delivery = (id: string, code: string, entries: [string, string, string, number][]): SalesOrderDetail['deliveries'][number] => ({
+      id,
+      code,
+      seq: 1,
+      plannedDate: '2026-10-27',
+      warehouseCode: null,
+      address: null,
+      note: null,
+      status: 'PLANNED',
+      issueDocumentId: null,
+      issueDocumentCode: null,
+      requestedAt: null,
+      issuedAt: null,
+      late: false,
+      lines: entries.map(([orderLineId, materialId, materialCode, plannedQuantity]) => ({
+        id: `${id}-${orderLineId}`,
+        orderLineId,
+        lineNo: 1,
+        materialId,
+        materialCode,
+        materialName: '',
+        unit: 'Cái',
+        materialKind: 'STOCK',
+        plannedQuantity,
+        deliveredQuantity: 0,
+        actualCost: 0,
+        serials: [],
+      })),
     });
-    expect(store.confirm).not.toHaveBeenCalled();
+    const stockLines = () => [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10), line('l2', BT, 'QA-KHO-BT', 'SERVICE', 1)];
+
+    it('xác nhận xong gửi Kho một phiếu cho phần hàng kho, không kèm kho, không dòng dịch vụ', async () => {
+      const draft = order({ warehouseCode: null, lines: stockLines() });
+      const confirmed = order({ warehouseCode: null, lines: stockLines(), status: 'CONFIRMED', revision: 6 });
+      const afterPlan = { ...confirmed, deliveries: [delivery('n1', 'DH2600001-01', [['l1', CAP, 'QA-KHO-CAP', 10]])] };
+      const { store, inventory, service } = setup(draft);
+      store.getOrder.mockResolvedValueOnce(draft).mockResolvedValueOnce(confirmed).mockResolvedValue(afterPlan);
+      store.applyIssuePlan.mockResolvedValue(['n1']);
+      await service.confirm(actor(), ORDER, { revision: 5 });
+      expect(store.applyIssuePlan).toHaveBeenCalledWith(
+        TENANT,
+        ORDER,
+        6,
+        [expect.objectContaining({ deliveryId: null, warehouseCode: null, lines: [{ orderLineId: 'l1', quantity: 10 }, { orderLineId: 'l2', quantity: 1 }] })],
+        USER,
+      );
+      expect(inventory.createIssueRequest).toHaveBeenCalledTimes(1);
+      const sent = inventory.createIssueRequest.mock.calls[0][1];
+      expect(sent).not.toHaveProperty('warehouseCode');
+      expect(sent.lines).toEqual([{ materialCode: 'QA-KHO-CAP', quantity: 10 }]);
+      expect(store.markDeliveryRequested).toHaveBeenCalled();
+    });
+
+    it('Kho không nhận phiếu: đơn vẫn Đã xác nhận, không báo lỗi', async () => {
+      const draft = order({ warehouseCode: null, lines: stockLines() });
+      const confirmed = order({ warehouseCode: null, lines: stockLines(), status: 'CONFIRMED', revision: 6 });
+      const afterPlan = { ...confirmed, deliveries: [delivery('n1', 'DH2600001-01', [['l1', CAP, 'QA-KHO-CAP', 10]])] };
+      const { store, inventory, service } = setup(draft);
+      store.getOrder.mockResolvedValueOnce(draft).mockResolvedValueOnce(confirmed).mockResolvedValue(afterPlan);
+      store.applyIssuePlan.mockResolvedValue(['n1']);
+      inventory.createIssueRequest.mockRejectedValue(new CrmError('INVENTORY_UNAVAILABLE', 'Kho không trả lời', 503));
+      await expect(service.confirm(actor(), ORDER, { revision: 5 })).resolves.toBeDefined();
+      expect(store.confirm).toHaveBeenCalled();
+      expect(store.markDeliveryRequested).not.toHaveBeenCalled();
+    });
+
+    it('đơn chỉ có dịch vụ: không sinh phiếu xuất', async () => {
+      const onlyService = order({ lines: [line('l2', BT, 'QA-KHO-BT', 'SERVICE', 1)] });
+      const { store, inventory, service } = setup(onlyService);
+      await service.confirm(actor(), ORDER, { revision: 5 });
+      expect(store.applyIssuePlan).not.toHaveBeenCalled();
+      expect(inventory.createIssueRequest).not.toHaveBeenCalled();
+    });
+
+    it('nhiều dòng hàng: vẫn một đợt, một phiếu, không tách theo kho', async () => {
+      const lines = [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10), { ...line('l3', MUC, 'QA-KHO-MUC', 'STOCK', 3), lineNo: 3 }];
+      const draft = order({ warehouseCode: null, lines });
+      const confirmed = order({ warehouseCode: null, lines, status: 'CONFIRMED', revision: 6 });
+      const afterPlan = {
+        ...confirmed,
+        deliveries: [delivery('n1', 'DH2600001-01', [['l1', CAP, 'QA-KHO-CAP', 10], ['l3', MUC, 'QA-KHO-MUC', 3]])],
+      };
+      const { store, inventory, service } = setup(draft);
+      store.getOrder.mockResolvedValueOnce(draft).mockResolvedValueOnce(confirmed).mockResolvedValue(afterPlan);
+      store.applyIssuePlan.mockResolvedValue(['n1']);
+      await service.confirm(actor(), ORDER, { revision: 5 });
+      expect(store.applyIssuePlan.mock.calls[0][3]).toHaveLength(1);
+      expect(inventory.createIssueRequest).toHaveBeenCalledTimes(1);
+      expect(inventory.createIssueRequest.mock.calls[0][1].lines).toHaveLength(2);
+    });
   });
 
-  it('ghi đơn lỗi sau khi giữ: nhả lại, đổi khoá', async () => {
-    const { store, inventory, service } = setup();
-    store.confirm.mockRejectedValue(new CrmError('STALE_VERSION', 'cũ', 409));
-    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'STALE_VERSION' });
-    expect(inventory.release).toHaveBeenCalledWith(TENANT, 'GH001');
-    expect(store.bumpReserveAttempt).toHaveBeenCalled();
-  });
-
-  it('điểm mở rộng hạn mức (T5-10): chặn thì 409; cần duyệt thì sang Chờ duyệt hạn mức, không giữ hàng', async () => {
+  it('điểm mở rộng hạn mức (T5-10): chặn thì 409; cần duyệt thì sang Chờ duyệt hạn mức, chưa sinh phiếu xuất', async () => {
     const blocked = setup();
     blocked.credit.evaluate.mockResolvedValue({ outcome: 'BLOCK', message: 'Vượt hạn mức công nợ.' });
     await expect(blocked.service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'CREDIT_LIMIT_EXCEEDED' });
@@ -275,10 +342,11 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
     approval.credit.evaluate.mockResolvedValue({ outcome: 'APPROVAL', message: 'Cần duyệt.' });
     await approval.service.confirm(actor(), ORDER, { revision: 5 });
     expect(approval.store.transition).toHaveBeenCalledWith(TENANT, ORDER, 5, expect.objectContaining({ to: 'CREDIT_PENDING' }), USER);
-    expect(approval.inventory.reserve).not.toHaveBeenCalled();
+    expect(approval.inventory.createIssueRequest).not.toHaveBeenCalled();
+    expect(approval.store.applyIssuePlan).not.toHaveBeenCalled();
   });
 
-  it('hợp đồng mới không giữ hàng: đơn từ hợp đồng tự giữ hàng khi xác nhận như đơn trực tiếp', async () => {
+  it('hợp đồng mới không giữ hàng: đơn từ hợp đồng xác nhận không giữ hàng như đơn trực tiếp', async () => {
     const contract = {
       id: CONTRACT,
       code: 'HD1',
@@ -292,14 +360,11 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
     const { store, inventory, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), contract);
     await service.confirm(actor(), ORDER, { revision: 5 });
     expect(store.contractReservationUsage).not.toHaveBeenCalled();
-    expect(inventory.reserve).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({ idempotencyKey: `crm-order:${ORDER}`, lines: [{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', quantity: 10 }] }),
-    );
-    expect(store.confirm.mock.calls[0][4].lines).toEqual([{ lineId: 'l1', reservationId: 'r-id', reservationCode: 'GH001', source: 'ORDER', quantity: 10 }]);
+    expect(inventory.reserve).not.toHaveBeenCalled();
+    expect(store.confirm.mock.calls[0][4].lines).toEqual([]);
   });
 
-  it('hợp đồng cũ đang giữ đủ ở cùng kho: đơn dùng phần giữ của hợp đồng, không giữ thêm', async () => {
+  it('hợp đồng cũ đang giữ đủ ở cùng kho: đơn dùng phần giữ của hợp đồng (Q-13); phần còn lại không đủ thì không giữ gì', async () => {
     const contract = {
       id: CONTRACT,
       code: 'HD1',
@@ -313,12 +378,11 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
     const { store, inventory, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), contract);
     store.contractReservationUsage.mockResolvedValue(new Map([[CAP, 5]]));
     await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve).not.toHaveBeenCalled();
     expect(store.confirm.mock.calls[0][4].lines).toEqual([{ lineId: 'l1', reservationId: 'rc', reservationCode: 'GHK', source: 'CONTRACT', quantity: 10 }]);
-    // Phần còn lại của hợp đồng không đủ: đơn tự giữ.
     store.contractReservationUsage.mockResolvedValue(new Map([[CAP, 6]]));
     await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve).toHaveBeenCalledTimes(1);
+    expect(store.confirm.mock.calls[1][4].lines).toEqual([]);
+    expect(inventory.reserve).not.toHaveBeenCalled();
   });
 
   it('TC-UAT-01 bước 10: đơn chuyển từ báo giá chưa có kho lấy kho của hợp đồng rồi dùng phần giữ của hợp đồng', async () => {
@@ -813,24 +877,6 @@ describe('SalesOrderService: kho giữ hàng theo từng dòng (D3-37)', () => {
       ...extra,
     });
 
-  it('xác nhận giữ mỗi dòng ở kho của dòng, dòng không chọn kho theo kho mặc định', async () => {
-    const { inventory, service } = setup(twoWarehouses());
-    await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve.mock.calls[0][1].lines).toEqual([
-      { materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-2', quantity: 10 },
-      { materialCode: 'QA-KHO-MUC', warehouseCode: 'KHO-1', quantity: 3 },
-    ]);
-  });
-
-  it('không có kho mặc định: báo đúng dòng thiếu kho, không gọi Kho', async () => {
-    const { inventory, service } = setup(twoWarehouses({ warehouseCode: null }));
-    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
-      code: 'WAREHOUSE_REQUIRED',
-      message: expect.stringContaining('dòng 2 (QA-KHO-MUC)'),
-    });
-    expect(inventory.reserve).not.toHaveBeenCalled();
-  });
-
   it('phần giữ của hợp đồng chỉ dùng cho dòng cùng kho với dòng hợp đồng', async () => {
     const contract = {
       id: CONTRACT,
@@ -849,7 +895,7 @@ describe('SalesOrderService: kho giữ hàng theo từng dòng (D3-37)', () => {
     const otherWarehouse = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), contract);
     otherWarehouse.store.contractReservationUsage.mockResolvedValue(new Map());
     await otherWarehouse.service.confirm(actor(), ORDER, { revision: 5 });
-    expect(otherWarehouse.inventory.reserve).toHaveBeenCalledTimes(1);
+    expect(otherWarehouse.store.confirm.mock.calls[0][4].lines).toEqual([]);
   });
 
   it('đợt giao có hàng ở nhiều kho mà chưa chọn kho xuất: báo tách đợt theo kho', async () => {
@@ -1182,7 +1228,7 @@ describe('SalesOrderService: vật tư không còn trong Kho', () => {
     await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
       statusCode: 409,
       code: 'MATERIAL_NOT_IN_INVENTORY',
-      message: expect.stringMatching(/giữ hàng cho đơn DH2600001: dòng 2 \(22222\) dùng vật tư đã bị xoá khỏi Kho.*Chọn vật tư thay thế hoặc xoá dòng/),
+      message: expect.stringMatching(/yêu cầu xuất kho cho đơn DH2600001: dòng 2 \(22222\) dùng vật tư đã bị xoá khỏi Kho.*Chọn vật tư thay thế hoặc xoá dòng/),
       details: { lines: [{ lineNo: 2, materialCode: '22222', materialId: GONE }] },
     });
     expect(inventory.reserve).not.toHaveBeenCalled();
@@ -1190,11 +1236,11 @@ describe('SalesOrderService: vật tư không còn trong Kho', () => {
     expect(store.confirm).not.toHaveBeenCalled();
   });
 
-  it('dòng dịch vụ mất vật tư không chặn xác nhận (không giữ hàng)', async () => {
+  it('dòng dịch vụ mất vật tư không chặn xác nhận', async () => {
     const serviceGone = order({ lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10), { ...line('l2', GONE, 'DV-TT-0010', 'SERVICE', 1), lineNo: 2 }] });
-    const { service, inventory } = setup(serviceGone, undefined, { gone: [GONE] });
+    const { service, store } = setup(serviceGone, undefined, { gone: [GONE] });
     await service.confirm(actor(), ORDER, { revision: 5 });
-    expect(inventory.reserve).toHaveBeenCalledTimes(1);
+    expect(store.confirm).toHaveBeenCalled();
   });
 
   it('yêu cầu xuất một đợt có dòng mất vật tư: 409 nói huỷ đơn lập đơn mới (đơn đã xác nhận), không gọi Kho', async () => {
@@ -1212,16 +1258,6 @@ describe('SalesOrderService: vật tư không còn trong Kho', () => {
     await expect(service.requestIssueAll(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'MATERIAL_NOT_IN_INVENTORY', statusCode: 409 });
     expect(store.applyIssuePlan).not.toHaveBeenCalled();
     expect(inventory.createIssueRequest).not.toHaveBeenCalled();
-  });
-
-  it('Kho từ chối MATERIAL_NOT_FOUND khi giữ hàng (xoá sau lần kiểm cuối): đổi thành lỗi tiếng Việt có mã và hướng xử lý', async () => {
-    const { service, inventory } = setup(order());
-    inventory.reserve.mockRejectedValue(new CrmError('MATERIAL_NOT_FOUND', 'Không tìm thấy vật tư QA-KHO-CAP.', 422));
-    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'MATERIAL_NOT_IN_INVENTORY',
-      message: expect.stringContaining('dòng 1 (QA-KHO-CAP)'),
-    });
   });
 
   it('Kho từ chối MATERIAL_NOT_FOUND khi tạo yêu cầu xuất: cùng lỗi tiếng Việt', async () => {

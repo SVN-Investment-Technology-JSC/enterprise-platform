@@ -244,12 +244,21 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       sourceRef: receiptId,
     });
 
+  /** Rút phiếu yêu cầu xuất do xác nhận đơn tự sinh: đợt về Kế hoạch để test sửa số lượng, chia đợt. */
+  async function recallAutoIssue(order: SalesOrderDetail): Promise<SalesOrderDetail> {
+    let current = order;
+    for (const delivery of order.deliveries.filter((entry) => entry.status === 'REQUESTED')) {
+      current = await orders.cancelIssueRequest(nv, current.id, delivery.id, { revision: current.revision });
+    }
+    return current;
+  }
+
   /** Đơn trực tiếp `quantity` cáp đã xác nhận và giao đủ (một đợt). */
   async function deliveredOrder(customerId: string, quantity: number): Promise<SalesOrderDetail> {
     const draft = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity }] });
-    let order = await orders.confirm(nv, draft.id, { revision: draft.revision });
-    order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(today, 1), lines: [{ orderLineId: order.lines[0].id, quantity }] });
-    order = await orders.requestIssue(nv, order.id, order.deliveries[0].id, { revision: order.revision });
+    // Xác nhận tự sinh một đợt cho toàn bộ số lượng và gửi Kho phiếu yêu cầu xuất.
+    const order = await orders.confirm(nv, draft.id, { revision: draft.revision });
+    expect(order.deliveries).toHaveLength(1);
     const issue = inventory.issues.get(`crm-delivery:${order.deliveries[0].id}`);
     await applyStockIssued(
       handle.database,
@@ -263,8 +272,8 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
   it('TC-AR-01: xuất đợt 1 ghi nợ đúng giá trị gồm VAT, hạn = ngày giao + 30; nhận trùng không ghi lại; chứng từ đảo ghi bút đảo', async () => {
     const customerId = await newCustomer();
     const draft = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 10 }] });
-    let order = await orders.confirm(nv, draft.id, { revision: draft.revision });
-    order = await orders.saveDelivery(nv, order.id, null, { revision: order.revision, plannedDate: addDays(today, 1), lines: [{ orderLineId: order.lines[0].id, quantity: 4 }] });
+    let order = await recallAutoIssue(await orders.confirm(nv, draft.id, { revision: draft.revision }));
+    order = await orders.saveDelivery(nv, order.id, order.deliveries[0].id, { revision: order.revision, plannedDate: addDays(today, 1), lines: [{ orderLineId: order.lines[0].id, quantity: 4 }] });
     order = await orders.requestIssue(nv, order.id, order.deliveries[0].id, { revision: order.revision });
     const issue = inventory.issues.get(`crm-delivery:${order.deliveries[0].id}`);
     const event = {
@@ -438,7 +447,8 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     const draft = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 2 }] });
     const total = draft.totals.totalAmount;
     await handle.pool.query(`UPDATE crm_schema.customers SET credit_limit = $2 WHERE id = $1`, [customerId, 80_000_000 + total]);
-    expect((await orders.confirm(nv, draft.id, { revision: draft.revision })).status).toBe('CONFIRMED');
+    // Xác nhận xong tự gửi Kho phiếu yêu cầu xuất nên đơn sang Đang giao.
+    expect((await orders.confirm(nv, draft.id, { revision: draft.revision })).status).toBe('DELIVERING');
 
     await handle.pool.query(`UPDATE crm_schema.settings SET value = '{"mode": "BLOCK"}' WHERE key = 'credit.limit'`);
     try {
@@ -446,12 +456,14 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       await debit(other, 80_000_000);
       const blocked = await orders.create(nv, { priceListId, customerId: other, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 2 }] });
       const reservationsBefore = inventory.reservations.size;
+      const issuesBefore = inventory.issues.size;
       await expect(orders.confirm(nv, blocked.id, { revision: blocked.revision })).rejects.toMatchObject({
         statusCode: 409,
         code: 'CREDIT_LIMIT_EXCEEDED',
         message: expect.stringContaining('Vượt hạn mức công nợ'),
       });
       expect(inventory.reservations.size).toBe(reservationsBefore);
+      expect(inventory.issues.size).toBe(issuesBefore);
       expect((await orders.get(nv, blocked.id)).status).toBe('DRAFT');
     } finally {
       await handle.pool.query(`UPDATE crm_schema.settings SET value = '{"mode": "APPROVAL"}' WHERE key = 'credit.limit'`);
@@ -468,8 +480,10 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     await expect(orders.confirm(nv, draft.id, { revision: pending.revision })).rejects.toMatchObject({ code: 'CREDIT_APPROVAL_PENDING' });
     await expect(credit.decide(nv, draft.id, true, {})).rejects.toMatchObject({ statusCode: 403 });
     const approved = await credit.decide(ql, draft.id, true, {});
-    expect(approved).toMatchObject({ status: 'CONFIRMED', creditRequest: { status: 'APPROVED', decidedBy: QL } });
-    expect(approved.lines[0].reservationStatus).toBe('HELD');
+    // Duyệt xong đơn xác nhận, không giữ hàng, tự gửi Kho phiếu yêu cầu xuất.
+    expect(approved).toMatchObject({ status: 'DELIVERING', creditRequest: { status: 'APPROVED', decidedBy: QL } });
+    expect(approved.lines[0].reservationStatus).toBeNull();
+    expect(approved.deliveries.map((delivery) => delivery.status)).toEqual(['REQUESTED']);
 
     const second = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 1 }] });
     await orders.confirm(nv, second.id, { revision: second.revision });
@@ -505,7 +519,7 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       expect(outcome).toEqual({ orderId: draft.id, approved: true });
       expect(await applyOrderCreditProcedureResult(handle.database, tenantId, payload)).toBe('ignored');
       await credit.confirmApproved(tenantId, draft.id, null);
-      expect((await orders.get(nv, draft.id)).status).toBe('CONFIRMED');
+      expect((await orders.get(nv, draft.id)).status).toBe('DELIVERING');
     } finally {
       await handle.pool.query(`DELETE FROM crm_schema.approval_bindings WHERE kind = 'ORDER_CREDIT'`);
     }
@@ -569,9 +583,8 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     expect(ledger.openItems.map((item) => [item.amount, item.dueDate])).toEqual([[3_000_000, addDays(today, 30)]]);
 
     const order = await orders.create(nv, { priceListId, contractId: draft.id, lines: [{ materialId: CAP, quantity: 2 }] });
-    let detail = await orders.confirm(nv, order.id, { revision: order.revision });
-    detail = await orders.saveDelivery(nv, detail.id, null, { revision: detail.revision, plannedDate: addDays(today, 1), lines: [{ orderLineId: detail.lines[0].id, quantity: 2 }] });
-    detail = await orders.requestIssue(nv, detail.id, detail.deliveries[0].id, { revision: detail.revision });
+    // Xác nhận tự sinh một đợt cho 2 cái và gửi Kho phiếu yêu cầu xuất.
+    const detail = await orders.confirm(nv, order.id, { revision: order.revision });
     const issue = inventory.issues.get(`crm-delivery:${detail.deliveries[0].id}`);
     await applyStockIssued(
       handle.database,
@@ -620,9 +633,10 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     /** Lập đơn thuộc hợp đồng với một đợt giao mỗi số lượng trong `parts`. */
     const contractOrder = async (quantity: number, parts: number[]) => {
       let detail = await orders.create(nv, { priceListId, contractId: draft.id, lines: [{ materialId: CAP, quantity }] });
-      detail = await orders.confirm(nv, detail.id, { revision: detail.revision });
+      // Xác nhận tự sinh một đợt cho toàn bộ số lượng; rút phiếu rồi chia lại thành các đợt `parts`.
+      detail = await recallAutoIssue(await orders.confirm(nv, detail.id, { revision: detail.revision }));
       for (const [index, part] of parts.entries()) {
-        detail = await orders.saveDelivery(nv, detail.id, null, {
+        detail = await orders.saveDelivery(nv, detail.id, index === 0 ? detail.deliveries[0].id : null, {
           revision: detail.revision,
           plannedDate: addDays(today, index + 1),
           lines: [{ orderLineId: detail.lines[0].id, quantity: part }],
@@ -802,7 +816,7 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       const link = (await handle.pool.query<{ status: string }>(`SELECT status FROM crm_schema.procedure_links WHERE source_id = $1`, [requestId])).rows[0];
       expect(link.status).toBe('CLOSED');
       // Quản lý duyệt trực tiếp được.
-      expect((await credit.decide(ql, draft.id, true, {})).status).toBe('CONFIRMED');
+      expect((await credit.decide(ql, draft.id, true, {})).status).toBe('DELIVERING');
     } finally {
       await handle.pool.query(`DELETE FROM crm_schema.approval_bindings WHERE kind = 'ORDER_CREDIT'`);
     }
