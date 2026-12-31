@@ -20,7 +20,7 @@ import {
 import { Popconfirm, SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, FolderPlus, Info, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
 import { MaterialPickerDialog } from '../components/material-picker';
@@ -48,6 +48,7 @@ import {
   ActionMenu,
   Callout,
   Card,
+  ConfirmDecision,
   PrimaryCell,
   DataTable,
   DateCell,
@@ -77,6 +78,7 @@ import { ContractFormDialog } from './contracts-page';
 import { projectFromContractHref, useContractPlacements, useProjectFromContractCapability } from './related-projects';
 import { RelatedProjectsPanel } from './related-projects-panel';
 import { ContractLineDialog } from './contract-line-dialog';
+import { ContractProcessStepsCard, pendingGateSteps } from './contract-process-steps';
 import { PAYMENT_BY_ISSUE_TEXT, canOfferProjectFromContract, contractLineTotals, contractLineVatOf, contractValidityText, contractValueSummary, linkedProjectCount, paymentTermsText, sourceQuoteLabel } from './contract.model';
 
 /** Dòng hợp đồng gửi lại khi thay dòng: mặt hàng, số lượng (nếu có), giá khung, VAT. Hợp đồng không có kho. */
@@ -190,6 +192,8 @@ export function ContractDetail({
   const [reasonFor, setReasonFor] = useState<Exclude<ContractAction, 'confirm'>>();
   /** Hộp xác nhận hợp đồng đang mở: giá trị là ngày ký đang chọn. */
   const [confirmDate, setConfirmDate] = useState<string>();
+  const [signer, setSigner] = useState({ name: '', title: '', authorization: '' });
+  const [signerError, setSignerError] = useState<string>();
   const [terms, setTerms] = useState<TermDraft[]>([]);
   const [triggering, setTriggering] = useState<PaymentTerm>();
   const [triggerDate, setTriggerDate] = useState('');
@@ -211,6 +215,18 @@ export function ContractDetail({
     void load();
   }, [load]);
 
+  // Số tài liệu đổi (vừa tải lên, xoá) thì điều kiện của bước chuẩn bị đổi: tải lại hợp đồng, giữ đợt thanh toán đang sửa.
+  const seenFileCount = useRef<number>(undefined);
+  const hasProcessSteps = Boolean(detail?.processSteps?.length);
+  useEffect(() => {
+    const before = seenFileCount.current;
+    seenFileCount.current = fileCount;
+    if (!hasProcessSteps || before === undefined || before === fileCount) return;
+    getContract(contractId)
+      .then(setDetail)
+      .catch(() => undefined);
+  }, [fileCount, hasProcessSteps, contractId]);
+
   async function run(work: () => Promise<ContractDetailData>, success?: string): Promise<boolean> {
     setBusy(true);
     try {
@@ -225,6 +241,14 @@ export function ContractDetail({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Trình duyệt, thu hồi: ném lỗi để hộp xác nhận giữ mở và hiện câu lỗi của máy chủ. */
+  async function decideApproval(send: typeof submitObjectApproval | typeof withdrawObjectApproval, success: string) {
+    const next = (await send('CONTRACT', contractId)) as ContractDetailData;
+    setDetail(next);
+    setTerms(next.paymentTerms.map(termDraft));
+    toast.success(success);
   }
 
   if (error && !detail) {
@@ -579,6 +603,35 @@ export function ContractDetail({
       ? [{ key: 'cancel', label: 'Huỷ hợp đồng', icon: <XCircle size={15} />, danger: true, divider: (actions.includes('complete') && primary !== 'complete') || (actions.includes('liquidate') && primary !== 'liquidate'), disabled: busy, onClick: () => setReasonFor('cancel') }]
       : []),
   ];
+  const blockingSteps = pendingGateSteps(current.processSteps);
+  const submitSteps = blockingSteps.filter((step) => step.gate === 'SUBMIT');
+  const signerMode = current.signerMode ?? 'OFF';
+
+  function openConfirm() {
+    setSigner({ name: current.signer?.name ?? '', title: current.signer?.title ?? '', authorization: current.signer?.authorization ?? '' });
+    setSignerError(undefined);
+    setConfirmDate(current.signedDate ?? todayLocalIso());
+  }
+
+  /** Ném lỗi thì hộp xác nhận giữ mở và hiện câu lỗi. */
+  async function confirmContract() {
+    const name = signer.name.trim();
+    const title = signer.title.trim();
+    const authorization = signer.authorization.trim();
+    if (signerMode !== 'OFF' && !name && (signerMode === 'REQUIRED' || title || authorization)) {
+      setSignerError('Vui lòng nhập họ tên người ký.');
+      throw new Error('Kiểm tra lại thông tin người ký.');
+    }
+    const next = await contractAction(current.id, 'confirm', {
+      revision: current.revision,
+      signedDate: confirmDate || null,
+      ...(signerMode !== 'OFF' && name ? { signer: { name, title: title || null, authorization: authorization || null } } : {}),
+    });
+    setDetail(next);
+    setTerms(next.paymentTerms.map(termDraft));
+    toast.success(ACTION_DONE.confirm);
+  }
+
   const validDays = current.status === 'ACTIVE' ? daysUntil(current.validTo) : undefined;
   const offerProject = canOfferProjectFromContract(current, workspaceCanPropose);
   const linkedProjects = placements.state === 'ready' ? linkedProjectCount(placements.items) : 0;
@@ -647,9 +700,15 @@ export function ContractDetail({
                 <button
                   type="button"
                   className={styles.buttonPrimary}
-                  disabled={busy || termsDirty}
-                  title={termsDirty ? 'Lưu đợt thanh toán trước khi xác nhận' : undefined}
-                  onClick={() => setConfirmDate(current.signedDate ?? todayLocalIso())}
+                  disabled={busy || termsDirty || blockingSteps.length > 0}
+                  title={
+                    termsDirty
+                      ? 'Lưu đợt thanh toán trước khi xác nhận'
+                      : blockingSteps.length
+                        ? 'Đánh dấu xong các bước chuẩn bị trước khi xác nhận'
+                        : undefined
+                  }
+                  onClick={openConfirm}
                 >
                   Xác nhận hợp đồng
                 </button>
@@ -661,14 +720,28 @@ export function ContractDetail({
 
       <StepsCard steps={contractSteps(current)} aria-label="Các bước hợp đồng" />
 
+      {current.processSteps?.length ? (
+        <ContractProcessStepsCard
+          contract={current}
+          people={people}
+          onChanged={(next) => {
+            setDetail(next);
+            // Không đè đợt thanh toán đang sửa dở.
+            if (!termsDirty) setTerms(next.paymentTerms.map(termDraft));
+          }}
+          onOpenDocuments={current.readOnly ? undefined : () => setTab('documents')}
+        />
+      ) : null}
+
       <ObjectApprovalCard
         kind="CONTRACT"
         id={current.id}
         approval={current.approval}
         canWrite={capabilities.canWriteContract && current.status === 'DRAFT'}
         busy={busy}
-        onSubmit={() => void run(() => submitObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã trình duyệt hợp đồng.')}
-        onWithdraw={() => void run(() => withdrawObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã thu hồi lần trình duyệt.')}
+        submitBlocker={submitSteps.length ? `Còn bước chuẩn bị chưa xong: ${submitSteps.map((step) => step.name).join(', ')}.` : undefined}
+        onSubmit={() => decideApproval(submitObjectApproval, 'Đã trình duyệt hợp đồng.')}
+        onWithdraw={() => decideApproval(withdrawObjectApproval, 'Đã thu hồi lần trình duyệt.')}
       />
 
       {missingNotice ? (
@@ -676,6 +749,12 @@ export function ContractDetail({
           <p>{missingNotice.text}</p>
           <p className={local.sub}>{missingNotice.lines.join(' · ')}</p>
           {missingNotice.help ? <p>{missingNotice.help}</p> : null}
+        </Callout>
+      ) : null}
+
+      {primary === 'confirm' && blockingSteps.length ? (
+        <Callout tone="warning" title="Chưa xác nhận được hợp đồng">
+          Còn bước chuẩn bị chưa xong: {blockingSteps.map((step) => step.name).join(', ')}.
         </Callout>
       ) : null}
 
@@ -696,6 +775,12 @@ export function ContractDetail({
                   <PersonById people={people} userId={current.ownerUserId} />
                 </InfoItem>
                 <InfoItem label="Ngày ký">{formatDay(current.signedDate)}</InfoItem>
+                {current.signer ? (
+                  <>
+                    <InfoItem label="Người ký">{[current.signer.name, current.signer.title].filter(Boolean).join(' · ')}</InfoItem>
+                    <InfoItem label="Căn cứ uỷ quyền">{current.signer.authorization}</InfoItem>
+                  </>
+                ) : null}
                 <InfoItem label="Hiệu lực">
                   {contractValidityText(current)}
                   {expiringSoon ? <span className={local.danger}> · còn {validDays} ngày</span> : null}
@@ -1053,22 +1138,12 @@ export function ContractDetail({
         </CrmDialog>
       ) : null}
       {confirmDate !== undefined ? (
-        <CrmDialog
-          open
+        <ConfirmDecision
           title="Xác nhận hợp đồng"
           subtitle={`${current.code} · ${current.title}`}
-          submitLabel="Xác nhận"
-          submitting={busy}
-          dirty={confirmDate !== (current.signedDate ?? todayLocalIso())}
+          confirmLabel="Xác nhận"
           onClose={() => setConfirmDate(undefined)}
-          onSubmit={() =>
-            void run(
-              () => contractAction(current.id, 'confirm', { revision: current.revision, signedDate: confirmDate || null }),
-              ACTION_DONE.confirm,
-            ).then((done) => {
-              if (done) setConfirmDate(undefined);
-            })
-          }
+          onConfirm={confirmContract}
         >
           {current.lines.length ? null : (
             <Callout tone="warning" title="Hợp đồng chưa có mặt hàng">
@@ -1078,10 +1153,37 @@ export function ContractDetail({
           <Field label="Ngày ký" help="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
             <DatePickerInput value={confirmDate || undefined} onChange={setConfirmDate} height={38} aria-label="Ngày ký" />
           </Field>
+          {signerMode !== 'OFF' ? (
+            <>
+              <Field label="Người ký" required={signerMode === 'REQUIRED'} error={signerError}>
+                <input
+                  className={styles.input}
+                  maxLength={200}
+                  value={signer.name}
+                  aria-invalid={signerError ? true : undefined}
+                  onChange={(event) => {
+                    setSigner({ ...signer, name: event.target.value });
+                    setSignerError(undefined);
+                  }}
+                />
+              </Field>
+              <Field label="Chức vụ người ký">
+                <input className={styles.input} maxLength={200} value={signer.title} onChange={(event) => setSigner({ ...signer, title: event.target.value })} />
+              </Field>
+              <Field label="Căn cứ uỷ quyền" help="Ghi khi người ký được uỷ quyền, ví dụ số giấy uỷ quyền">
+                <input
+                  className={styles.input}
+                  maxLength={500}
+                  value={signer.authorization}
+                  onChange={(event) => setSigner({ ...signer, authorization: event.target.value })}
+                />
+              </Field>
+            </>
+          ) : null}
           <p>
             Hợp đồng chuyển Hiệu lực và không sửa được nữa. Hợp đồng không giữ hàng; đơn bán lập từ hợp đồng tự giữ hàng khi xác nhận.
           </p>
-        </CrmDialog>
+        </ConfirmDecision>
       ) : null}
       {reasonFor ? (
         <ReasonDialog

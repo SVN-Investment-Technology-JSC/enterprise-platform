@@ -2,12 +2,12 @@ import { SETTINGS_GROUPS, settingsTab } from './crm-settings';
 import { settingsTabAllowed } from './settings.model';
 
 describe('Nhóm mục của trang Cấu hình', () => {
-  it('chia 4 nhóm, đủ 10 mục, mỗi mục một lần', () => {
+  it('chia 4 nhóm, đủ các mục, mỗi mục một lần', () => {
     expect(SETTINGS_GROUPS.map((group) => group.label)).toEqual(['Chung', 'Giá và khuyến mãi', 'Báo giá', 'Phê duyệt']);
     const ids = SETTINGS_GROUPS.flatMap((group) => group.tabs.map((tab) => tab.id));
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual(
-      ['approval-flows', 'discount-policies', 'document-types', 'general', 'pipelines', 'price-lists', 'promotions', 'quote-forms', 'quote-preview', 'sales-organizations'].sort(),
+      ['approval-flows', 'discount-policies', 'document-types', 'general', 'pipelines', 'price-lists', 'promotions', 'quote-forms', 'quote-preview', 'sales-organizations', 'sales-process'].sort(),
     );
   });
 

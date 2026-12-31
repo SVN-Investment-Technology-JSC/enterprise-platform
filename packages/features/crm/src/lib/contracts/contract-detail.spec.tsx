@@ -16,6 +16,8 @@ jest.mock('../crm-api', () => ({
   triggerPaymentTerm: jest.fn(),
   submitObjectApproval: jest.fn(),
   withdrawObjectApproval: jest.fn(),
+  completeContractStep: jest.fn(),
+  reopenContractStep: jest.fn(),
   loadObjectApprovalProgress: jest.fn().mockResolvedValue(null),
   loadObjectApprovalWaiting: jest.fn().mockResolvedValue(null),
   listCustomers: jest.fn(),
@@ -180,6 +182,8 @@ describe('Chi tiết hợp đồng', () => {
     expect(await screen.findByText(/Cần trình duyệt trước khi xác nhận hợp đồng/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Xác nhận hợp đồng' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Trình duyệt' }));
+    expect(mocked.submitObjectApproval).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý trình duyệt' }));
     await waitFor(() => expect(mocked.submitObjectApproval).toHaveBeenCalledWith('CONTRACT', 'k-1'));
     expect(await screen.findByText(/Chờ duyệt: hợp đồng đang được duyệt/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Xác nhận hợp đồng' })).toBeNull();
@@ -359,6 +363,111 @@ describe('Chi tiết hợp đồng', () => {
       await screen.findByRole('tabpanel', { name: 'Mặt hàng & giá khung' });
       expect(screen.queryByRole('alert')).toBeNull();
       expect(screen.queryByText('Vật tư không còn trong Kho')).toBeNull();
+    });
+  });
+
+  describe('bước chuẩn bị và người ký', () => {
+    const step = (extra: Partial<NonNullable<ContractDetailData['processSteps']>[number]> = {}) => ({
+      stepId: 's-1',
+      name: 'Thống nhất hợp đồng mẫu',
+      description: null,
+      gate: 'SUBMIT' as const,
+      requireDocument: false,
+      documentTypeName: null,
+      requireNote: true,
+      assignees: [],
+      done: false,
+      doneBy: null,
+      doneAt: null,
+      note: null,
+      blocker: null,
+      canComplete: true,
+      canReopen: false,
+      ...extra,
+    });
+    const openConfirm = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hợp đồng' }));
+      return screen.findByRole('dialog', { name: 'Xác nhận hợp đồng' });
+    };
+
+    it('chưa cấu hình: không có khối bước chuẩn bị, hộp xác nhận không hỏi người ký', async () => {
+      renderDetail(contract());
+      const dialog = await openConfirm();
+      expect(screen.queryByRole('region', { name: 'Các bước chuẩn bị' })).toBeNull();
+      expect(within(dialog).queryByLabelText(/Người ký/)).toBeNull();
+    });
+
+    it('còn bước chặn: nút Xác nhận tắt kèm lý do', async () => {
+      renderDetail(contract({ processSteps: [step()] }));
+      const button = (await screen.findByRole('button', { name: 'Xác nhận hợp đồng' })) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(screen.getByText(/Còn bước chuẩn bị chưa xong: Thống nhất hợp đồng mẫu/)).toBeTruthy();
+    });
+
+    const awaitingSubmit = { required: true, status: 'NONE' as const, flowName: 'Duyệt HĐ', reason: null, instanceId: null, instanceCode: null, submittedAt: null, decidedAt: null, canSubmit: true };
+
+    it('có luồng duyệt: còn bước chặn trình duyệt thì khoá nút Trình duyệt kèm lý do', async () => {
+      renderDetail(contract({ approval: awaitingSubmit, processSteps: [step()] }));
+      expect(((await screen.findByRole('button', { name: 'Trình duyệt' })) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/Còn bước chuẩn bị chưa xong: Thống nhất hợp đồng mẫu/)).toBeTruthy();
+    });
+
+    it('có luồng duyệt: bước chỉ chặn xác nhận thì vẫn trình duyệt được', async () => {
+      renderDetail(contract({ approval: awaitingSubmit, processSteps: [step({ gate: 'CONFIRM' })] }));
+      expect(((await screen.findByRole('button', { name: 'Trình duyệt' })) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('đánh dấu xong chỉ gọi API sau khi xác nhận và đã ghi nội dung', async () => {
+      mocked.completeContractStep.mockResolvedValue(contract({ processSteps: [step({ done: true })] }));
+      renderDetail(contract({ processSteps: [step()] }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Đánh dấu xong' }));
+      const dialog = await screen.findByRole('dialog', { name: /Đánh dấu xong bước/ });
+      expect(mocked.completeContractStep).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu xong' }));
+      expect(await within(dialog).findByText(/Vui lòng ghi nội dung/)).toBeTruthy();
+      expect(mocked.completeContractStep).not.toHaveBeenCalled();
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Khách đồng ý bản 2' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu xong' }));
+      await waitFor(() => expect(mocked.completeContractStep).toHaveBeenCalledWith('k-1', 's-1', { note: 'Khách đồng ý bản 2' }));
+    });
+
+    it('mở lại bước chặn trình duyệt của hợp đồng đã duyệt: nói rõ phải trình lại, bắt buộc lý do', async () => {
+      mocked.reopenContractStep.mockResolvedValue(contract({ processSteps: [step()] }));
+      renderDetail(
+        contract({
+          approval: { required: true, status: 'APPROVED', flowName: 'Duyệt HĐ', reason: null, instanceId: 'i1', instanceCode: 'PR-1', submittedAt: null, decidedAt: null, canSubmit: false },
+          processSteps: [step({ done: true, canReopen: true })],
+        }),
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Mở lại' }));
+      const dialog = await screen.findByRole('dialog', { name: /Mở lại bước/ });
+      expect(dialog.textContent).toContain('phải trình duyệt lại');
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Khách đổi điều khoản' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Mở lại' }));
+      await waitFor(() => expect(mocked.reopenContractStep).toHaveBeenCalledWith('k-1', 's-1', { reason: 'Khách đổi điều khoản' }));
+    });
+
+    it('thiếu tài liệu: khoá nút và có nút mở tab Tài liệu', async () => {
+      renderDetail(contract({ processSteps: [step({ requireDocument: true, blocker: 'Chưa có tài liệu.' })] }));
+      expect(((await screen.findByRole('button', { name: 'Đánh dấu xong' })) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByRole('button', { name: 'Mở tab Tài liệu' })).toBeTruthy();
+    });
+
+    it('bắt buộc ghi người ký: thiếu tên thì không gọi API; đủ thì gửi kèm, lỗi server hiện trong hộp', async () => {
+      mocked.contractAction.mockRejectedValue({ message: 'Hợp đồng vừa được người khác sửa.' });
+      renderDetail(contract({ signerMode: 'REQUIRED' }));
+      const dialog = await openConfirm();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+      expect(await within(dialog).findByText('Vui lòng nhập họ tên người ký.')).toBeTruthy();
+      expect(mocked.contractAction).not.toHaveBeenCalled();
+      fireEvent.change(within(dialog).getByLabelText(/^Người ký/), { target: { value: 'Nguyễn Văn A' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+      expect(await within(dialog).findByText('Hợp đồng vừa được người khác sửa.')).toBeTruthy();
+      expect(mocked.contractAction).toHaveBeenCalledWith('k-1', 'confirm', {
+        revision: 2,
+        signedDate: todayLocalIso(),
+        signer: { name: 'Nguyễn Văn A', title: null, authorization: null },
+      });
     });
   });
 

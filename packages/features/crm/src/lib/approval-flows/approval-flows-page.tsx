@@ -31,6 +31,7 @@ import { ApprovalFlowDesigner, loadQuoteBinding, pausedFlowMessage } from './app
 import { ApprovalThresholdsPanel } from '../settings/approval-settings';
 import { ArrowLeft } from 'lucide-react';
 import { PageHeader, Callout } from '../ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 
 type StatusFilter = 'all' | 'ACTIVE' | 'PAUSED';
 
@@ -89,6 +90,9 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
     [reload],
   );
 
+  /** Luồng đang chờ người dùng đồng ý bật hoặc tạm dừng. */
+  const [toggling, setToggling] = useState<ApprovalFlowSummary>();
+
   const clone = useCallback(
     async (row: ApprovalFlowSummary) => {
       setBusyId(row.id);
@@ -141,7 +145,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
             disabled={!canActivate}
             onText={APPROVAL_FLOW_STATUS_LABELS.ACTIVE}
             offText={APPROVAL_FLOW_STATUS_LABELS.PAUSED}
-            onChange={() => void toggle(row)}
+            onChange={() => setToggling(row)}
           />
         ),
       },
@@ -170,7 +174,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
                 icon={<Trash2 size={15} />}
                 danger
                 disabled={row.status === 'ACTIVE'}
-                confirm={{ title: `Xoá luồng “${row.name}”?`, description: 'Báo giá đang duyệt theo luồng này vẫn chạy tiếp.', okText: 'Xoá', onConfirm: () => remove(row) }}
+                confirm={{ title: `Xoá luồng “${row.name}”?`, description: 'Hồ sơ đang duyệt theo luồng này vẫn chạy tiếp.', okText: 'Xoá', onConfirm: () => remove(row) }}
               />
             ) : null}
           </span>
@@ -178,7 +182,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
         132,
       ),
     ],
-    [busyId, canActivate, canDelete, canWrite, clone, nameOf, onOpenFlow, remove, toggle],
+    [busyId, canActivate, canDelete, canWrite, clone, nameOf, onOpenFlow, remove],
   );
 
   // Trang Ngưỡng duyệt: nơi duy nhất sửa ngưỡng, mở bằng nút ở dòng trạng thái đầu danh sách.
@@ -266,13 +270,27 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
               ? { title: 'Không có quy trình phù hợp bộ lọc' }
               : {
                   title: 'Chưa có quy trình duyệt nào',
-                  description: 'Đối tượng nào cần duyệt thì tạo quy trình cho đối tượng đó. Chưa có quy trình thì hợp đồng, đơn bán không cần duyệt; báo giá và đơn vượt hạn mức duyệt theo cách mặc định.',
+                  description: 'Đối tượng nào cần duyệt thì tạo quy trình cho đối tượng đó. Chưa có quy trình thì hợp đồng, đơn bán không cần duyệt; báo giá, phương án kinh doanh và đơn vượt hạn mức duyệt theo cách mặc định.',
                   icon: <Workflow size={22} />,
                   action: actions,
                 }
           }
         />
       </Card>
+      {toggling ? (
+        <ConfirmDecision
+          title={toggling.status === 'ACTIVE' ? `Tạm dừng luồng “${toggling.name}”?` : `Kích hoạt luồng “${toggling.name}”?`}
+          confirmLabel={toggling.status === 'ACTIVE' ? 'Đồng ý tạm dừng' : 'Đồng ý kích hoạt'}
+          onClose={() => setToggling(undefined)}
+          onConfirm={() => toggle(toggling)}
+        >
+          <p className={styles.muted}>
+            {toggling.status === 'ACTIVE'
+              ? 'Các lần gửi duyệt từ giờ không đi theo luồng này nữa.'
+              : 'Các lần gửi duyệt từ giờ đi theo luồng này; luồng khác của cùng đối tượng bị tạm dừng.'}
+          </p>
+        </ConfirmDecision>
+      ) : null}
       {creating ? (
         <CreateFlowDialog
           mode={creating}
@@ -327,7 +345,7 @@ function CreateFlowDialog({ mode, onClose, onCreated }: { mode: 'new' | 'policy'
           <SearchableSelect
             searchInDropdown
             hideDropdownSearch
-            options={APPROVAL_FLOW_KINDS.filter((value) => mode === 'new' || value === 'QUOTE' || value === 'ORDER_CREDIT').map((value) => ({ value, label: APPROVAL_FLOW_KIND_LABELS[value] }))}
+            options={APPROVAL_FLOW_KINDS.filter((value) => mode === 'new' || value === 'QUOTE' || value === 'BUSINESS_PLAN' || value === 'ORDER_CREDIT').map((value) => ({ value, label: APPROVAL_FLOW_KIND_LABELS[value] }))}
             value={kind}
             name="Đối tượng duyệt"
             onChange={(value) => setKind(value as ApprovalFlowKind)}

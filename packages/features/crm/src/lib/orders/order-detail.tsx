@@ -240,6 +240,19 @@ export function OrderDetail({
     );
   }
 
+  /** Trình duyệt, thu hồi: lỗi ném ra để hộp xác nhận giữ mở. */
+  async function decideApproval(work: () => Promise<SalesOrderDetail>, success: string) {
+    setBusy(true);
+    try {
+      setDetail(await work());
+      toast.success(success);
+    } catch (cause) {
+      throw new Error(errorMessage(cause, 'Không thực hiện được thao tác.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const order = detail;
   const actions = orderActions(order, capabilities);
   const canEdit = actions.includes('edit');
@@ -524,8 +537,8 @@ export function OrderDetail({
         approval={order.approval}
         canWrite={canWrite && order.status === 'DRAFT'}
         busy={busy}
-        onSubmit={() => void run(() => submitObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã trình duyệt đơn.')}
-        onWithdraw={() => void run(() => withdrawObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã thu hồi lần trình duyệt.')}
+        onSubmit={() => decideApproval(() => submitObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã trình duyệt đơn.')}
+        onWithdraw={() => decideApproval(() => withdrawObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã thu hồi lần trình duyệt.')}
       />
       <OrderCreditCallout detail={order} onDecided={setDetail} />
       {missingNotice ? (

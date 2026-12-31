@@ -1,4 +1,4 @@
-import { QUOTE_STATUS_LABELS, type ApprovalProgress, type QuoteDetail, type QuoteHistoryEntry, type QuoteStatus, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { QUOTE_STATUS_LABELS, type ApprovalProgress, type BusinessPlanStatus, type QuoteDetail, type QuoteHistoryEntry, type QuoteStatus, type QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { approvalProgressSteps, withCurrentAssignee } from '../approval-flows/approval-flow.model';
 import { QUOTE_ACTION_LABELS } from '../sales.model';
 import type { FlowEntry, FlowTone, StepItem } from '../ui/steps';
@@ -65,6 +65,8 @@ export function quoteProgressSteps(
   approvalCheck?: QuoteDetail['approvalCheck'],
   waitingFor?: string,
   submitRoute?: SubmitRoute,
+  /** Chỉ truyền khi phiên bản bắt buộc có PAKD được duyệt: thêm bước PAKD giữa Lập báo giá và Duyệt. */
+  requiredPlan?: { readonly status: BusinessPlanStatus | null; /** Phiên bản này chưa lập PAKD riêng mà dùng PAKD đã duyệt ở phiên bản trước. */ readonly fromVersionNo?: number | null; /** Báo giá đã lệch quá mức so với PAKD đó. */ readonly outdated?: boolean },
 ): StepItem[] {
   const { status } = version;
   const closedEarly = CLOSED_EARLY.includes(status);
@@ -106,7 +108,23 @@ export function quoteProgressSteps(
   else if (closedEarly) response = { id: 'response', label: QUOTE_STATUS_LABELS[status], state: 'skipped' };
   else response = { id: 'response', label: 'Khách phản hồi', state: rejected ? 'skipped' : 'pending' };
 
-  return [draft, approval, send, response];
+  return requiredPlan ? [draft, planStep(requiredPlan, status), approval, send, response] : [draft, approval, send, response];
+}
+
+/** Bước PAKD bắt buộc; báo giá đã đi qua khỏi Nháp mà không có PAKD (quy định bật sau) thì bỏ qua. */
+function planStep(required: { readonly status: BusinessPlanStatus | null; readonly fromVersionNo?: number | null; readonly outdated?: boolean }, quote: QuoteStatus): StepItem {
+  const plan = required.status;
+  const step = { id: 'business-plan', label: 'Phương án kinh doanh' };
+  if (plan === 'APPROVED') return { ...step, sub: 'Đã duyệt', state: 'done' };
+  if (plan === null && required.fromVersionNo) {
+    if (required.outdated) return { ...step, sub: 'Cần lập lại', state: 'pending' };
+    return { ...step, sub: `Đã duyệt ở phiên bản ${required.fromVersionNo}`, state: 'done' };
+  }
+  if (quote !== 'DRAFT' && (plan === null || (quote !== 'PENDING' && quote !== 'REJECTED'))) return { ...step, state: 'skipped' };
+  if (plan === 'PENDING') return { ...step, sub: 'Chờ duyệt', state: 'current' };
+  if (plan === 'REJECTED') return { ...step, sub: 'Bị từ chối', state: 'rejected' };
+  if (plan === 'DRAFT') return { ...step, sub: 'Đang soạn', state: 'current' };
+  return { ...step, sub: 'Chưa lập', state: 'pending' };
 }
 
 /**

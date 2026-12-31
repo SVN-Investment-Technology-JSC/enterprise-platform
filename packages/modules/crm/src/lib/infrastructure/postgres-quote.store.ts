@@ -70,7 +70,12 @@ import {
   type QuoteEditPlan,
 } from '../domain/quote.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
-import { attachPlanToQuoteSubmit, CRM_BUSINESS_PLAN_SOURCE_TYPE, syncPlanWithQuoteDecision } from './postgres-business-plan.store.js';
+import {
+  assertPlanStillApproved,
+  attachPlanToQuoteSubmit,
+  CRM_BUSINESS_PLAN_SOURCE_TYPE,
+  syncPlanWithQuoteDecision,
+} from './postgres-business-plan.store.js';
 import { parseStoredQuoteLayout } from './stored-quote-layout.js';
 import {
   SALES_ORGANIZATION_SELLER_COLUMNS,
@@ -728,6 +733,7 @@ export class PostgresQuoteStore implements QuoteStore {
   ): Promise<string | null> {
     return this.database.transaction(tenantId, async (client) => {
       await lockVersion(client, quoteId, base, 'DRAFT');
+      if (submission.requiredPlan) await assertPlanStillApproved(client, submission.requiredPlan);
       const status: QuoteStatus = submission.outcome;
       await client.query(
         `UPDATE crm_schema.quote_versions

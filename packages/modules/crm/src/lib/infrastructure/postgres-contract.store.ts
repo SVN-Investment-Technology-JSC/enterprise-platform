@@ -22,6 +22,7 @@ import {
   type ContractSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type {
+  ContractConfirmExtra,
   ContractFilter,
   ContractLineRecord,
   ContractQuoteRecord,
@@ -39,6 +40,7 @@ import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import { writeCrmOutbox } from './crm-outbox.js';
 import type { CrmDatabase } from './crm.database.js';
 import { enqueueReservationRelease } from './integration-requests.js';
+import { assertStepsStillDone, resetContractSteps } from './postgres-contract-process.store.js';
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
 import { assertQuoteLinkable, contractLines, readAcceptedVersion, readQuoteSource } from './quote-contract-source.js';
 import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
@@ -56,6 +58,12 @@ const STALE = () =>
   new CrmConflictError('STALE_VERSION', 'Hợp đồng vừa được người khác cập nhật. Vui lòng tải lại rồi thao tác lại.');
 
 const num = (value: string | number | null | undefined): number => Number(value ?? 0);
+
+interface SignerRow {
+  signer_name: string | null;
+  signer_title: string | null;
+  signer_authorization: string | null;
+}
 
 interface HeadRow {
   id: string;
@@ -167,7 +175,12 @@ export class PostgresContractStore implements ContractStore {
     const where = new SqlConditions();
     where.add(`k.id = ${where.param(id)}::uuid`);
     where.scope(scope, 'k.owner_user_id');
-    const head = (await pool.query<HeadRow>(`SELECT ${HEAD_COLUMNS} ${HEAD_FROM} ${where.where()}`, where.params)).rows[0];
+    const head = (
+      await pool.query<HeadRow & SignerRow>(
+        `SELECT ${HEAD_COLUMNS}, k.signer_name, k.signer_title, k.signer_authorization ${HEAD_FROM} ${where.where()}`,
+        where.params,
+      )
+    ).rows[0];
     if (!head) return undefined;
     const [lines, terms, orders, history] = await Promise.all([
       pool.query<LineRow>(`SELECT * FROM crm_schema.contract_lines WHERE contract_id = $1 ORDER BY line_no`, [id]),
@@ -190,6 +203,9 @@ export class PostgresContractStore implements ContractStore {
       warehouseCode: head.warehouse_code,
       note: head.note,
       revision: head.revision,
+      signer: head.signer_name
+        ? { name: head.signer_name, title: head.signer_title, authorization: head.signer_authorization }
+        : null,
       lines: lines.rows.map(toLine),
       paymentTerms: terms.rows.map(toTerm),
       reservation:
@@ -276,6 +292,7 @@ export class PostgresContractStore implements ContractStore {
     terms: readonly PaymentTermDraft[] | undefined,
     actorId: string,
     changes: readonly CrmFieldChange[],
+    resetStepIds?: readonly string[],
   ): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const locked = await lockContract(client, id, revision, 'DRAFT');
@@ -293,6 +310,7 @@ export class PostgresContractStore implements ContractStore {
       }
       if (terms) await replaceTerms(client, id, terms);
       await writeContractChanges(client, id, locked.code, changes, actorId);
+      if (resetStepIds) await resetContractSteps(client, id, locked.code, resetStepIds, actorId);
     });
   }
 
@@ -303,6 +321,7 @@ export class PostgresContractStore implements ContractStore {
     terms: readonly PaymentTermDraft[],
     actorId: string,
     changes: readonly CrmFieldChange[],
+    resetStepIds?: readonly string[],
   ): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const locked = await lockContract(client, id, revision, 'DRAFT');
@@ -312,12 +331,29 @@ export class PostgresContractStore implements ContractStore {
         [id, actorId],
       );
       await writeContractChanges(client, id, locked.code, changes, actorId);
+      if (resetStepIds) await resetContractSteps(client, id, locked.code, resetStepIds, actorId);
     });
   }
 
-  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string, signedDate: string | null = null): Promise<void> {
+  confirm(
+    tenantId: string,
+    id: string,
+    revision: number,
+    reservation: ReservedStock | null,
+    actorId: string,
+    signedDate: string | null = null,
+    extra?: ContractConfirmExtra,
+  ): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const locked = await lockContract(client, id, revision, 'DRAFT');
+      // Dưới khoá hợp đồng: không lọt khi có người mở lại bước cùng lúc.
+      if (extra?.requiredSteps.length) await assertStepsStillDone(client, id, extra.requiredSteps);
+      if (extra?.signer) {
+        await client.query(
+          `UPDATE crm_schema.contracts SET signer_name = $2, signer_title = $3, signer_authorization = $4 WHERE id = $1`,
+          [id, extra.signer.name, extra.signer.title, extra.signer.authorization],
+        );
+      }
       await client.query(
         `UPDATE crm_schema.contracts
             SET status = 'ACTIVE', confirmed_at = now(), confirmed_by = $2, reservation_id = $3, reservation_code = $4,

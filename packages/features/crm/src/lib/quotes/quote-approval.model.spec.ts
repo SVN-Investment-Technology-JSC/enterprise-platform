@@ -160,6 +160,33 @@ describe('tên người đang chờ duyệt', () => {
   });
 });
 
+describe('bước Phương án kinh doanh khi bắt buộc', () => {
+  const ids = (steps: ReturnType<typeof quoteProgressSteps>) => steps.map((step) => step.id);
+  const step = (status: Parameters<typeof quoteProgressSteps>[5], patch: Partial<QuoteVersion> = {}) =>
+    quoteProgressSteps(version(patch), nameOf, undefined, undefined, undefined, status)[1];
+
+  it('không bắt buộc (hoặc chưa cấu hình) thì giữ bốn bước như cũ', () => {
+    expect(ids(quoteProgressSteps(version(), nameOf))).toEqual(['draft', 'approval', 'send', 'response']);
+  });
+
+  it('nằm giữa Lập báo giá và Duyệt, theo trạng thái PAKD', () => {
+    expect(ids(quoteProgressSteps(version(), nameOf, undefined, undefined, undefined, { status: null }))).toEqual(['draft', 'business-plan', 'approval', 'send', 'response']);
+    expect(step({ status: null })).toMatchObject({ sub: 'Chưa lập', state: 'pending' });
+    expect(step({ status: 'DRAFT' })).toMatchObject({ sub: 'Đang soạn', state: 'current' });
+    expect(step({ status: 'PENDING' })).toMatchObject({ sub: 'Chờ duyệt', state: 'current' });
+    expect(step({ status: 'APPROVED' })).toMatchObject({ sub: 'Đã duyệt', state: 'done' });
+    expect(step({ status: 'REJECTED' })).toMatchObject({ sub: 'Bị từ chối', state: 'rejected' });
+    expect(step({ status: null }, { status: 'SENT' })).toMatchObject({ state: 'skipped' });
+    expect(step({ status: null }, { status: 'PENDING' })).toMatchObject({ state: 'skipped' });
+  });
+
+  it('phiên bản mới dùng phương án đã duyệt ở phiên bản trước thì không ghi "Chưa lập"', () => {
+    expect(step({ status: null, fromVersionNo: 1 })).toMatchObject({ sub: 'Đã duyệt ở phiên bản 1', state: 'done' });
+    expect(step({ status: null, fromVersionNo: 1 }, { status: 'SENT' })).toMatchObject({ sub: 'Đã duyệt ở phiên bản 1', state: 'done' });
+    expect(step({ status: null, fromVersionNo: 1, outdated: true })).toMatchObject({ sub: 'Cần lập lại', state: 'pending' });
+  });
+});
+
 describe('withFlowSteps: một thanh tiến trình duy nhất', () => {
   const flow = (patch: Partial<ApprovalProgress> = {}): ApprovalProgress => ({
     flowName: 'Duyệt hai cấp',
@@ -234,5 +261,12 @@ describe('withFlowSteps: một thanh tiến trình duy nhất', () => {
     expect(merge(version(), flow())).toHaveLength(4);
     expect(merge(rejected, flow())).toHaveLength(4);
     expect(merge(version({ status: 'EXPIRED' }), flow())).toHaveLength(4);
+  });
+
+  it('có bước Phương án kinh doanh: vẫn đứng trước các bước duyệt của quy trình', () => {
+    const overview = quoteProgressSteps(pending, nameOf, undefined, undefined, undefined, { status: null, fromVersionNo: 1 });
+    const steps = withFlowSteps(overview, flow(), pending, nameOf);
+    expect(steps.map((step) => step.label)).toEqual(['Lập báo giá', 'Phương án kinh doanh', 'Trưởng phòng duyệt', 'Giám đốc duyệt', 'Gửi khách', 'Khách phản hồi']);
+    expect(steps[1]).toMatchObject({ sub: 'Đã duyệt ở phiên bản 1', state: 'done' });
   });
 });

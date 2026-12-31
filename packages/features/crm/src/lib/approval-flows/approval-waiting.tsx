@@ -2,7 +2,7 @@
 
 import type { ApprovalObjectKind, ApprovalWaiting, CrmPerson, QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { useEffect, useState } from 'react';
-import { loadObjectApprovalWaiting, loadQuoteApprovalWaiting } from '../crm-api';
+import { loadBusinessPlanApprovalWaiting, loadObjectApprovalWaiting, loadQuoteApprovalWaiting } from '../crm-api';
 import { personName } from '../sales.model';
 
 /** Số tên hiện thẳng; còn lại gộp "+N người", rê chuột thấy đủ. */
@@ -49,7 +49,8 @@ function useWaiting(key: unknown, load: (() => Promise<ApprovalWaiting | null>) 
     }
     let cancelled = false;
     // Lỗi tra người không chặn màn chính: giữ câu chung.
-    load()
+    Promise.resolve()
+      .then(load)
       .catch(() => null)
       .then((next) => {
         if (!cancelled) setWaiting(next);
@@ -66,6 +67,14 @@ function useWaiting(key: unknown, load: (() => Promise<ApprovalWaiting | null>) 
 /** Phiên bản báo giá đang xem chờ ai duyệt; tải lại mỗi lần báo giá được tải lại, chỉ khi đang chờ duyệt. */
 export function useQuoteApprovalWaiting(detail: QuoteDetail | undefined): ApprovalWaiting | null {
   return useWaiting(detail, detail?.version.status === 'PENDING' ? () => loadQuoteApprovalWaiting(detail.id, detail.version.versionNo) : null);
+}
+
+/** PAKD trình riêng của phiên bản đang xem chờ ai duyệt. */
+export function useBusinessPlanApprovalWaiting(detail: QuoteDetail): ApprovalWaiting | null {
+  return useWaiting(
+    detail,
+    detail.businessPlan?.status === 'PENDING' ? () => loadBusinessPlanApprovalWaiting(detail.id, detail.version.versionNo) : null,
+  );
 }
 
 /** Hợp đồng, đơn bán chờ ai duyệt. */

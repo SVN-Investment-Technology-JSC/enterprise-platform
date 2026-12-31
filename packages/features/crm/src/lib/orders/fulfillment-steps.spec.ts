@@ -1,4 +1,5 @@
-import type { CrmHistoryEntry } from '@enterprise-platform/contracts-crm';
+import type { ContractStepProgress, CrmHistoryEntry, ObjectApprovalInfo } from '@enterprise-platform/contracts-crm';
+import type { StepItem } from '../ui';
 import { contractSteps, creditFlow, daysUntil, deliveryProgress, deliverySteps, historyFlow, historyTone, orderSteps } from './fulfillment-steps';
 
 const entry = (patch: Partial<CrmHistoryEntry>): CrmHistoryEntry => ({
@@ -157,5 +158,34 @@ describe('số ngày còn lại', () => {
     expect(daysUntil('2026-11-20', now)).toBe(-8);
     expect(daysUntil(null, now)).toBeUndefined();
     expect(daysUntil('28/11/2026', now)).toBeUndefined();
+  });
+});
+
+describe('các bước hợp đồng có bước chuẩn bị', () => {
+  const step = (id: string, extra: Partial<ContractStepProgress> = {}) => ({ stepId: id, name: `Bước ${id}`, gate: 'SUBMIT', done: false, doneAt: null, ...extra }) as ContractStepProgress;
+  const view = (steps: StepItem[]) => steps.map((item) => `${item.label}:${item.state}`);
+  const base = { status: 'DRAFT' as const, history: [] };
+
+  it('chưa cấu hình, hoặc chỉ có bước theo dõi: như cũ', () => {
+    const plain = contractSteps(base);
+    expect(plain.map((item) => item.id)).toEqual(['DRAFT', 'ACTIVE', 'ENDED', 'LIQUIDATED']);
+    expect(contractSteps({ ...base, processSteps: [] })).toEqual(plain);
+    expect(contractSteps({ ...base, processSteps: [step('a', { gate: 'NONE' })] })).toEqual(plain);
+  });
+
+  it('bước chặn trình duyệt, Duyệt, bước chặn xác nhận đứng trước Hiệu lực', () => {
+    const approval = { status: 'NONE' } as ObjectApprovalInfo;
+    expect(view(contractSteps({ ...base, approval, processSteps: [step('c', { gate: 'CONFIRM' }), step('s')] })).slice(0, 5)).toEqual([
+      'Nháp:done',
+      'Bước s:current',
+      'Duyệt:pending',
+      'Bước c:pending',
+      'Hiệu lực:pending',
+    ]);
+  });
+
+  it('nhiều hơn 3 bước thì gộp kèm số đã xong', () => {
+    const steps = [step('1', { done: true }), step('2'), step('3'), step('4')];
+    expect(view(contractSteps({ ...base, processSteps: steps }))[1]).toBe('Chuẩn bị hợp đồng (1/4):current');
   });
 });

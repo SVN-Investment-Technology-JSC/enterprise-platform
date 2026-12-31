@@ -1,8 +1,10 @@
 import {
   BUSINESS_PLAN_AMOUNT_MAX,
-  BUSINESS_PLAN_COST_KINDS,
   BUSINESS_PLAN_LINES_MAX,
   type BusinessPlanCostKind,
+  type BusinessPlanCostKindDef,
+  type BusinessPlanCostTreatment,
+  DEFAULT_BUSINESS_PLAN_COST_KINDS,
   type BusinessPlanCostLineInput,
   type BusinessPlanDeviationMode,
   type BusinessPlanFigures,
@@ -50,12 +52,34 @@ function fits(value: bigint): bigint {
   return value;
 }
 
+/** Cách tính của một mã loại; mã không còn trong cấu hình thì theo danh sách mặc định, sau đó là chi phí thường. */
+export function costTreatmentOf(kinds: readonly BusinessPlanCostKindDef[], code: BusinessPlanCostKind): BusinessPlanCostTreatment {
+  return (
+    kinds.find((kind) => kind.code === code)?.treatment ??
+    DEFAULT_BUSINESS_PLAN_COST_KINDS.find((kind) => kind.code === code)?.treatment ??
+    'COST'
+  );
+}
+
+/**
+ * Tỷ suất có đạt mức tối thiểu không; rỗng khi công ty chưa đặt mức hoặc chưa tính được tỷ suất. Chưa có đồng giá vốn, chi phí nào
+ * (`totalCost` = 0) thì cũng rỗng: tỷ suất 100% lúc đó chỉ là chưa nhập số.
+ */
+export function meetsMinMargin(marginPercent: number | null, minMarginPercent: number | null, totalCost: number): boolean | null {
+  if (marginPercent === null || minMarginPercent === null || totalCost === 0) return null;
+  return marginPercent >= minMarginPercent;
+}
+
 /**
  * Tính số liệu PAKD: tổng chi phí = giá vốn + các dòng chi phí; lợi nhuận = doanh thu − tổng chi phí; tỷ suất
  * = lợi nhuận / doanh thu (`computeMargin`, 2 chữ số thập phân, rỗng khi doanh thu 0). Tỷ lệ chiết khấu tính
  * trên giá gốc, gồm chiết khấu của báo giá và các dòng chiết khấu, giảm giá của PAKD.
  */
-export function computeBusinessPlan(basis: PlanBasis, lines: readonly PlanCostLine[]): BusinessPlanFigures {
+export function computeBusinessPlan(
+  basis: PlanBasis,
+  lines: readonly PlanCostLine[],
+  kinds: readonly BusinessPlanCostKindDef[],
+): BusinessPlanFigures {
   const gross = fits(toBig(basis.grossAmount));
   const revenue = fits(toBig(basis.revenue));
   const goodsCost = fits(toBig(basis.goodsCost));
@@ -64,7 +88,7 @@ export function computeBusinessPlan(basis: PlanBasis, lines: readonly PlanCostLi
   for (const line of lines) {
     const amount = toBig(line.amount);
     extra += amount;
-    if (line.kind === 'DISCOUNT' || line.kind === 'PRICE_REDUCTION') planDiscount += amount;
+    if (costTreatmentOf(kinds, line.kind) === 'DISCOUNT') planDiscount += amount;
   }
   fits(extra);
   const discount = fits(toBig(basis.quoteDiscountAmount) + planDiscount);
@@ -91,8 +115,15 @@ function discountPercent(discount: bigint, gross: bigint): number {
   return (negative ? -1 : 1) * (Number(scaled) / 10_000);
 }
 
-/** Kiểm và chuẩn hoá danh sách dòng chi phí người dùng gửi lên. */
-export function normalizePlanLines(value: unknown): Array<{ kind: BusinessPlanCostKind; description: string | null; amount: number }> {
+/**
+ * Kiểm và chuẩn hoá danh sách dòng chi phí người dùng gửi lên. Loại phải đang dùng; loại đã tắt chỉ nhận khi đã có trong
+ * PAKD đang sửa (`keptKinds`), để công ty tắt một loại không làm hỏng phương án cũ.
+ */
+export function normalizePlanLines(
+  value: unknown,
+  kinds: readonly BusinessPlanCostKindDef[],
+  keptKinds: ReadonlySet<BusinessPlanCostKind> = new Set(),
+): Array<{ kind: BusinessPlanCostKind; description: string | null; amount: number }> {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new CrmValidationError('INVALID_LINES', 'Danh sách dòng chi phí không hợp lệ.');
   if (value.length > BUSINESS_PLAN_LINES_MAX) {
@@ -100,8 +131,8 @@ export function normalizePlanLines(value: unknown): Array<{ kind: BusinessPlanCo
   }
   return (value as Array<Partial<BusinessPlanCostLineInput> | null>).map((raw, index) => {
     const prefix = `Dòng ${index + 1}: `;
-    const kind = BUSINESS_PLAN_COST_KINDS.find((candidate) => candidate === raw?.kind);
-    if (!kind) throw new CrmValidationError('INVALID_KIND', `${prefix}Vui lòng chọn loại chi phí.`);
+    const kind = kinds.find((candidate) => candidate.code === raw?.kind && (candidate.active || keptKinds.has(candidate.code)))?.code;
+    if (!kind) throw new CrmValidationError('INVALID_KIND', `${prefix}Vui lòng chọn loại chi phí đang dùng.`);
     const number = typeof raw?.amount === 'string' && (raw.amount as string).trim() !== '' ? Number(raw.amount) : raw?.amount;
     if (typeof number !== 'number' || !Number.isFinite(number) || number < 0 || number > BUSINESS_PLAN_AMOUNT_MAX) {
       throw new CrmValidationError('INVALID_AMOUNT', `${prefix}Số tiền phải là số từ 0 đến ${BUSINESS_PLAN_AMOUNT_MAX.toLocaleString('vi-VN')}.`);
@@ -173,13 +204,16 @@ export function normalizeDeviationSettings(value: unknown): { mode: BusinessPlan
 
 const EDITABLE: readonly BusinessPlanStatus[] = ['DRAFT', 'REJECTED'];
 
+export const PLAN_APPROVED_LOCKED_MESSAGE =
+  'Phương án kinh doanh đã được duyệt. Báo giá còn Nháp thì bấm Lập lại phương án; nếu không, hãy sửa báo giá để tạo phiên bản mới.';
+
 /** PAKD sửa được ở trạng thái đang soạn hoặc bị từ chối (sửa xong về đang soạn); đang chờ duyệt thì khoá. */
 export function assertPlanEditable(status: BusinessPlanStatus): void {
   if (EDITABLE.includes(status)) return;
   if (status === 'PENDING') {
     throw new CrmConflictError('PLAN_LOCKED', 'Phương án kinh doanh đang chờ duyệt, chưa sửa được.');
   }
-  throw new CrmConflictError('PLAN_LOCKED', 'Phương án kinh doanh đã được duyệt, không sửa được. Hãy sửa báo giá để tạo phiên bản mới.');
+  throw new CrmConflictError('PLAN_LOCKED', PLAN_APPROVED_LOCKED_MESSAGE);
 }
 
 /** Trình duyệt: chỉ từ đang soạn (bị từ chối phải sửa trước, rồi mới trình lại). */

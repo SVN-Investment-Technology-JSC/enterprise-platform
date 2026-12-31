@@ -105,6 +105,9 @@ const panel = (name: RegExp) => screen.getByRole('region', { name });
 const tab = (name: RegExp) => screen.getByRole('tab', { name });
 const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.textContent);
 
+/** Đồng ý ở hộp xác nhận vừa mở. */
+const agree = () => fireEvent.click(screen.getByRole('button', { name: /^Đồng ý/ }));
+
 describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => {
   it('ba tab có số đếm, mở sẵn Chờ tôi duyệt; mỗi việc một khối duyệt, báo số việc ra ngoài', async () => {
     const list = fixtureTaskList({
@@ -178,6 +181,7 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
     fireEvent.change(within(region).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Đồng ý' } });
     fireEvent.click(within(region).getByRole('button', { name: /Duyệt/ }));
+    agree();
     await waitFor(() => expect(screen.queryByRole('region', { name: /Báo giá Báo giá bơm/ })).toBeNull());
     expect(mockQuoteAction).toHaveBeenCalledWith('q1', 2, 'approve', { revision: 7, reason: 'Đồng ý' });
     await waitFor(() => expect(loaded).toHaveBeenLastCalledWith(fixtureTaskList({ awaitingMe: [credit()] })));
@@ -191,6 +195,7 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     render(<TasksPage onOpenQuote={jest.fn()} />);
     const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
     fireEvent.click(within(region).getByRole('button', { name: /Duyệt/ }));
+    agree();
     await waitFor(() => expect(mockQuoteAction).toHaveBeenCalledWith('q1', 2, 'approve', { revision: 11, reason: null }));
     expect(mockGetQuote).toHaveBeenCalledWith('q1', 2);
   });
@@ -208,16 +213,19 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     expect(mockDecideOrderCredit).not.toHaveBeenCalled();
     fireEvent.change(within(order).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Khách nợ lâu' } });
     fireEvent.click(within(order).getByRole('button', { name: /Từ chối/ }));
+    agree();
     await waitFor(() => expect(mockDecideOrderCredit).toHaveBeenCalledWith('o1', 'reject', { reason: 'Khách nợ lâu' }));
 
     const adjust = panel(/Giảm trừ công nợ DC2600001/);
     fireEvent.change(within(adjust).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Sai số tiền' } });
     fireEvent.click(within(adjust).getByRole('button', { name: /Huỷ điều chỉnh/ }));
+    agree();
     await waitFor(() => expect(mockAdjustmentAction).toHaveBeenCalledWith('adj1', 'cancel', { revision: 3, reason: 'Sai số tiền' }));
 
     const plan = panel(/Phương án chào thầu Gói thầu trạm bơm/);
     expect(within(plan).getByRole('button', { name: /Trả về sửa/ })).toBeTruthy();
     fireEvent.click(within(plan).getByRole('button', { name: /Duyệt/ }));
+    agree();
     await waitFor(() => expect(mockTenderPlanAction).toHaveBeenCalledWith('opp1', 'approve', { version: 4, reason: null }));
   });
 
@@ -227,7 +235,8 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     render(<TasksPage onOpenQuote={jest.fn()} />);
     const order = await screen.findByRole('region', { name: /Đơn bán DB2600001/ });
     fireEvent.click(within(order).getByRole('button', { name: /Duyệt/ }));
-    expect((await within(order).findByRole('alert')).textContent).toContain('Đơn không có yêu cầu duyệt vượt hạn mức đang chờ.');
+    agree();
+    expect((await within(screen.getByRole('dialog')).findByRole('alert')).textContent).toContain('Đơn không có yêu cầu duyệt vượt hạn mức đang chờ.');
     expect(panel(/Đơn bán DB2600001/)).toBeTruthy();
   });
 
@@ -249,6 +258,7 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     const approve = await within(region).findByRole('button', { name: /Duyệt báo giá/ });
     expect(within(region).getByRole('link', { name: /Duyệt trên Quy trình/ })).toBeTruthy();
     fireEvent.click(approve);
+    agree();
     await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(2));
     expect(mockDecideProcedure).toHaveBeenCalledWith('inst-1', expect.objectContaining({ action: 'approve', expectedStepId: 'step-1' }));
   });
@@ -260,6 +270,7 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     render(<TasksPage onOpenQuote={jest.fn()} />);
     const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
     fireEvent.click(await within(region).findByRole('button', { name: /Duyệt báo giá/ }));
+    agree();
     expect(await screen.findByText('Không có việc nào đang chờ bạn duyệt.')).toBeTruthy();
     expect(mockGetMyTasks).toHaveBeenCalledTimes(2);
   });

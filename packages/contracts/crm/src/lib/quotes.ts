@@ -6,7 +6,7 @@
  * Đã thay thế và sinh phiên bản mới ở Nháp (mục 5.2 kế hoạch).
  */
 import type { QuotePriceParts, QuoteTracking } from './quote-review.js';
-import type { BusinessPlanDetail } from './business-plan.js';
+import type { BusinessPlanDetail, QuoteBusinessPlanGate } from './business-plan.js';
 import type { AppliedDiscountPolicy, PriceSource, PricingStatus } from './pricing.js';
 import type { QuotePromotionSnapshot } from './promotions.js';
 import type { CustomFieldValue, QuoteFee, SaveQuoteExtraField, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
@@ -415,6 +415,8 @@ export interface QuoteDetail extends QuoteSummary {
   readonly approvalFlow?: { readonly id: string; readonly name: string; readonly showDiagram: boolean } | null;
   /** PAKD của phiên bản đang xem; rỗng khi chưa lập. Người duyệt thấy doanh thu, giá vốn, lợi nhuận qua đây. */
   readonly businessPlan?: BusinessPlanDetail | null;
+  /** Quy định của công ty về PAKD áp cho phiên bản đang xem; vắng là tuỳ chọn như trước. */
+  readonly businessPlanGate?: QuoteBusinessPlanGate;
   /**
    * Báo giá (hoặc PAKD trình riêng của phiên bản hiện tại) đang chờ chính người xem duyệt (plan mục 17.4): qua Quy trình
    * thì người xem thao tác được trên hồ sơ đang chạy; trực tiếp thì có quyền duyệt, trong phạm vi và không phải người trình.

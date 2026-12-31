@@ -9,11 +9,12 @@
  */
 
 /** Đối tượng có luồng duyệt cấu hình được. Thêm đối tượng mới: thêm vào đây, danh mục trường và nơi gọi `resolveApprovalFlow`. */
-export const APPROVAL_FLOW_KINDS = ['QUOTE', 'CONTRACT', 'ORDER', 'ORDER_CREDIT'] as const;
+export const APPROVAL_FLOW_KINDS = ['QUOTE', 'BUSINESS_PLAN', 'CONTRACT', 'ORDER', 'ORDER_CREDIT'] as const;
 export type ApprovalFlowKind = (typeof APPROVAL_FLOW_KINDS)[number];
 
 export const APPROVAL_FLOW_KIND_LABELS: Readonly<Record<ApprovalFlowKind, string>> = {
   QUOTE: 'Báo giá',
+  BUSINESS_PLAN: 'Phương án kinh doanh',
   CONTRACT: 'Hợp đồng bán',
   ORDER: 'Đơn bán',
   ORDER_CREDIT: 'Đơn bán vượt hạn mức công nợ',
@@ -145,6 +146,23 @@ export const APPROVAL_FLOW_FIELDS: Readonly<Record<ApprovalFlowKind, readonly Ap
     { code: 'co_ghi_de_gia', label: 'Có ghi đè giá hoặc chiết khấu', type: 'boolean' },
     { code: 'thieu_gia_von', label: 'Có dòng chưa có giá vốn', type: 'boolean' },
     { code: 'vuot_nguong_chinh_sach', label: 'Vượt ngưỡng duyệt hiện hành', type: 'boolean', hint: 'Theo hạn mức chiết khấu và biên tối thiểu đang cấu hình.' },
+    { code: 'co_pakd', label: 'Có phương án kinh doanh', type: 'boolean' },
+    { code: 'ty_suat_pakd', label: 'Tỷ suất lợi nhuận theo phương án kinh doanh', type: 'number', unit: '%', hint: 'Sau mọi chi phí của phương án; để trống khi chưa có phương án.' },
+    { code: 'pakd_dat_toi_thieu', label: 'Phương án đảm bảo lợi nhuận tối thiểu', type: 'boolean', hint: 'So với mức tối thiểu ở Cấu hình → Quy trình bán hàng; để trống khi chưa đặt mức hoặc chưa nhập chi phí nào.' },
+  ],
+  BUSINESS_PLAN: [
+    { code: 'doanh_thu', label: 'Doanh thu (chưa VAT)', type: 'money', unit: 'đ', hint: 'Tiền hàng sau chiết khấu cộng phí vận chuyển, chưa thuế.' },
+    { code: 'loi_nhuan', label: 'Lợi nhuận', type: 'number', unit: 'đ', hint: 'Doanh thu trừ giá vốn và mọi chi phí của phương án; có thể âm.' },
+    { code: 'ty_suat_pakd', label: 'Tỷ suất lợi nhuận', type: 'number', unit: '%', hint: 'Lợi nhuận trên doanh thu; để trống khi không tính được, rơi vào nhánh "Còn lại".' },
+    { code: 'pakd_dat_toi_thieu', label: 'Đảm bảo lợi nhuận tối thiểu', type: 'boolean', hint: 'So với mức tối thiểu ở Cấu hình → Quy trình bán hàng; để trống khi chưa đặt mức hoặc chưa nhập chi phí nào.' },
+    { code: 'tong_chi_phi_pakd', label: 'Tổng chi phí của phương án', type: 'money', unit: 'đ', hint: 'Các dòng chi phí, chưa gồm giá vốn hàng.' },
+    { code: 'chi_phi_doi_ngoai', label: 'Chi phí đối ngoại', type: 'money', unit: 'đ', hint: 'Tổng các loại chi phí tính là đối ngoại.' },
+    { code: 'ty_le_doi_ngoai', label: 'Chi phí đối ngoại trên doanh thu', type: 'number', unit: '%' },
+    { code: 'ty_le_chiet_khau', label: 'Tỷ lệ chiết khấu', type: 'number', unit: '%', hint: 'Chiết khấu của báo giá cộng chiết khấu, giảm giá trong phương án.' },
+    { code: 'thieu_gia_von', label: 'Có dòng chưa có giá vốn', type: 'boolean' },
+    { code: 'loai_bao_gia', label: 'Loại báo giá', type: 'select', options: 'quoteType' },
+    GROUP_FIELD,
+    ...PEOPLE_FIELDS,
   ],
   CONTRACT: [
     { code: 'gia_tri_hop_dong', label: 'Giá trị hợp đồng', type: 'money', unit: 'đ' },

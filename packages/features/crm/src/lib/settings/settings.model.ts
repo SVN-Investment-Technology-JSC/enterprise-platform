@@ -9,6 +9,7 @@ export type CrmSettingsTab =
   | 'price-lists'
   | 'discount-policies'
   | 'quote-preview'
+  | 'sales-process'
   | 'approval-flows'
   | 'document-types'
   | 'pipelines'
@@ -35,6 +36,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     tabs: [
       { id: 'general', label: 'Thiết lập chung' },
       { id: 'pipelines', label: 'Cấu hình luồng' },
+      { id: 'sales-process', label: 'Quy trình bán hàng' },
       { id: 'document-types', label: 'Loại tài liệu' },
     ],
   },

@@ -109,6 +109,8 @@ describe('mô tả bằng chữ', () => {
     expect(describeCondition('QUOTE', { id: 'c', field: 'nhom_khach_hang', op: 'in', value: ['g1', 'g2'], valueLabels: { g1: 'VIP', g2: 'Lẻ' } })).toBe('Nhóm khách hàng thuộc VIP, Lẻ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'co_dong_tu_do', op: 'is', value: true })).toBe('Có dòng hàng tự do: Có');
     expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'between', value: 1_000_000, valueTo: 5_000_000 })).toBe('Giá trị báo giá (sau VAT) từ 1.000.000 đ đến dưới 5.000.000 đ');
+    expect(describeCondition('BUSINESS_PLAN', { id: 'c', field: 'loi_nhuan', op: 'gte', value: 5_000_000 })).toBe('Lợi nhuận ≥ 5.000.000 đ');
+    expect(describeCondition('BUSINESS_PLAN', { id: 'c', field: 'pakd_dat_toi_thieu', op: 'is', value: false })).toBe('Đảm bảo lợi nhuận tối thiểu: Không');
     expect(describeCondition('QUOTE', { id: 'c', field: 'khong_co', op: 'eq', value: 1 })).toBe('Trường không còn dùng được');
     // Nhóm nối "và" trong nhóm, "hoặc" giữa các nhóm.
     const branch = {

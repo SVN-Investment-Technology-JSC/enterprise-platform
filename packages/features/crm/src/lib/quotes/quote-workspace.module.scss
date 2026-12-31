@@ -1605,6 +1605,8 @@ tr.dropAfter > td {
 
 .srOnly {
   position: absolute;
+  /* Neo lên đầu khối chứa: để tự do thì nhãn ẩn nằm dưới bảng dài và kéo cả trang cuộn quá khung. */
+  top: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;

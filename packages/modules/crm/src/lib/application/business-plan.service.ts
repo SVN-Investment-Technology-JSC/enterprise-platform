@@ -1,12 +1,19 @@
 import {
+  BUSINESS_PLAN_APPROVAL_REASON,
+  BUSINESS_PLAN_DEVIATION_REASON,
+  DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS,
   type BusinessPlanCostLine,
   type BusinessPlanDecisionRequest,
   type BusinessPlanDetail,
   type BusinessPlanDeviation,
   type BusinessPlanDeviationSettings,
   type BusinessPlanFigures,
+  type BusinessPlanProcessSettings,
+  type BusinessPlanReopenRequest,
+  type BusinessPlanStatus,
   type BusinessPlanVersionRequest,
   type QuoteApprovalReason,
+  type QuoteBusinessPlanGate,
   type QuoteVersion,
   type SaveBusinessPlanRequest,
 } from '@enterprise-platform/contracts-crm';
@@ -18,12 +25,13 @@ import {
   normalizePlanLines,
   type PlanBasis,
 } from '../domain/business-plan.js';
+import { normalizeBusinessPlanProcessSettings, resolveBusinessPlanGate, type BusinessPlanGate } from '../domain/business-plan-process.js';
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText } from '../domain/fields.js';
 import { evaluatePlanApproval } from '../domain/quote-approval-policy.js';
 import { isCostMissing } from '../domain/quote-version.js';
-import type { BusinessPlanRecord, BusinessPlanStore, PlanAttachment, PlanLineRecord } from './business-plan-store.port.js';
-import { canViewQuoteCost, requireThresholdEditor } from './crm-access.js';
+import type { BusinessPlanRecord, BusinessPlanStore, PlanAttachment, PlanLineRecord, PlanRoundLink } from './business-plan-store.port.js';
+import { canViewQuoteCost, requireSalesManager, requireThresholdEditor } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { ApprovalLinks, EditableQuote, QuoteSettingsStore, QuoteStore } from './quote-store.port.js';
@@ -34,6 +42,16 @@ const QUOTE_NOT_FOUND = 'Không tìm thấy báo giá.';
 export interface PlanSubmissionCheck {
   readonly reasons: QuoteApprovalReason[];
   readonly attachment: PlanAttachment | null;
+  /** Báo giá bắt buộc PAKD: PAKD đã duyệt của chính phiên bản, store kiểm lại khi ghi. */
+  readonly approvedPlan?: { readonly planId: string; readonly expectedVersion: number };
+}
+
+/** Vòng duyệt đang xem của PAKD, cho khối "đang chờ ai" và tiến trình duyệt. */
+export interface PlanApprovalState {
+  readonly status: BusinessPlanStatus;
+  readonly via: 'STANDALONE' | 'QUOTE' | null;
+  readonly submittedBy: string | null;
+  readonly link: PlanRoundLink | null;
 }
 
 /** Phần QuoteService dùng của PAKD (cổng hẹp để QuoteService không phụ thuộc cả service này). */
@@ -45,6 +63,8 @@ export interface QuoteBusinessPlans {
    * `forSubmit`: PAKD đang chờ duyệt hoặc bị từ chối thì 409 thay vì bỏ qua.
    */
   check(tenantId: string, quoteId: string, version: QuoteVersion, forSubmit: boolean): Promise<PlanSubmissionCheck>;
+  /** Quy định PAKD áp cho phiên bản đang xem; `submittable`: phiên bản còn trình duyệt được (bản hiện tại, Nháp). */
+  gate?(tenantId: string, quoteId: string, version: QuoteVersion, submittable: boolean): Promise<QuoteBusinessPlanGate>;
 }
 
 const basisOf = (version: QuoteVersion): PlanBasis => ({
@@ -90,6 +110,7 @@ function requireApprover(actor: CrmActor): void {
  *   và lịch sử các vòng được giữ.
  * - PAKD trình riêng duyệt theo loại `BUSINESS_PLAN` (D3-30): trực tiếp trong CRM, hoặc qua Quy trình
  *   (`crm_business_plan`, kết quả áp từ sự kiện của Quy trình; đang chờ thì duyệt tay bị chặn 409).
+ * - Công ty quy định ở `BusinessPlanProcessSettings`: không dùng, tuỳ chọn hay bắt buộc duyệt trước báo giá, loại chi phí.
  * - Quyền xem giá vốn, lợi nhuận (`crm.quote.cost.read`) kiểm ở đây; người không có chỉ thấy doanh thu.
  * - Báo giá ngoài phạm vi dữ liệu trả 404 như báo giá.
  */
@@ -99,7 +120,7 @@ export class BusinessPlanService implements QuoteBusinessPlans {
     private readonly quotes: Pick<QuoteStore, 'loadForEdit'>,
     private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
     /** Cách duyệt loại `BUSINESS_PLAN` (D3-30); rỗng thì PAKD trình riêng luôn duyệt trực tiếp như phase 2. */
-    private readonly settings?: Pick<QuoteSettingsStore, 'binding'>,
+    private readonly settings?: Pick<QuoteSettingsStore, 'binding' | 'activeFlow'>,
     /** Tạo phiên Quy trình sau khi trình (PAKD trình riêng qua Quy trình). */
     private readonly links?: ApprovalLinks,
   ) {}
@@ -122,27 +143,33 @@ export class BusinessPlanService implements QuoteBusinessPlans {
       throw new CrmForbiddenError('Bạn không có quyền xem giá vốn, lợi nhuận nên không lập hay sửa được phương án kinh doanh.');
     }
     const quote = await this.require(actor, quoteId, versionNoOf(versionNo));
+    const { costKinds } = await this.requireEnabled(actor.tenantId);
     const existing = await this.plans.findByVersion(actor.tenantId, quoteId, quote.version.versionNo);
     const note = optionalText(request?.note, 2000, 'ghi chú');
     if (!existing) {
       let lines: PlanLineRecord[] = [];
       let copiedNote: string | null = null;
+      let kept = new Set<string>();
       if (request?.copyFromVersionNo !== undefined && request.copyFromVersionNo !== null) {
         const source = await this.plans.findByVersion(actor.tenantId, quoteId, versionNoOf(request.copyFromVersionNo));
         if (!source) throw new CrmNotFoundError('Phiên bản báo giá nguồn chưa có phương án kinh doanh để chép.');
         lines = source.lines.map((line) => ({ kind: line.kind, description: line.description, amount: line.amount }));
         copiedNote = source.note;
+        kept = new Set(source.lines.map((line) => line.kind));
       }
-      if (request?.lines !== undefined) lines = normalizePlanLines(request.lines);
-      const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(lines));
+      if (request?.lines !== undefined) lines = normalizePlanLines(request.lines, costKinds, kept);
+      const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(lines), costKinds);
       await this.plans.create(actor.tenantId, { quoteId, quoteVersionId: quote.version.id, note: note ?? copiedNote, lines, figures }, actor.userId);
     } else {
       const expected = planVersionOf(request?.version);
       if (expected !== existing.version) throw this.stale();
       assertPlanEditable(existing.status);
       this.assertQuoteDraft(quote);
-      const lines = request?.lines === undefined ? existing.lines.map(toRecord) : normalizePlanLines(request.lines);
-      const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(lines));
+      const lines =
+        request?.lines === undefined
+          ? existing.lines.map(toRecord)
+          : normalizePlanLines(request.lines, costKinds, new Set(existing.lines.map((line) => line.kind)));
+      const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(lines), costKinds);
       await this.plans.update(
         actor.tenantId,
         existing.id,
@@ -159,18 +186,19 @@ export class BusinessPlanService implements QuoteBusinessPlans {
     const { quote, plan } = await this.requirePlan(actor, quoteId, versionNo);
     const expected = planVersionOf(request?.version);
     if (expected !== plan.version) throw this.stale();
+    const { costKinds } = await this.requireEnabled(actor.tenantId);
     assertPlanSubmittable(plan.status);
     this.assertQuoteDraft(quote);
-    const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(plan.lines));
-    // Loại duyệt `BUSINESS_PLAN` qua Quy trình (D3-30): cùng transaction tạo liên kết cho vòng mới.
-    const binding = this.settings && this.links ? await this.settings.binding(actor.tenantId, 'BUSINESS_PLAN') : null;
-    const procedure =
-      binding?.mode === 'PROCEDURE' && binding.procedureDefinitionId
-        ? {
-            definitionId: binding.procedureDefinitionId,
-            title: `Duyệt PAKD báo giá ${quote.head.code} v${quote.version.versionNo} - ${quote.head.customerName}`.slice(0, 255),
-          }
-        : null;
+    const figures = computeBusinessPlan(basisOf(quote.version), costLinesOf(plan.lines), costKinds);
+    // Luồng duyệt Hoạt động quyết định; chưa có thì theo cách duyệt đã gắn (D3-30), không gắn thì duyệt trực tiếp.
+    // Qua Quy trình: cùng transaction tạo liên kết cho vòng mới.
+    const definitionId = await this.approvalDefinition(actor.tenantId);
+    const procedure = definitionId
+      ? {
+          definitionId,
+          title: `Duyệt PAKD báo giá ${quote.head.code} v${quote.version.versionNo} - ${quote.head.customerName}`.slice(0, 255),
+        }
+      : null;
     const linkId = await this.plans.submit(actor.tenantId, plan.id, expected, figures, actor.userId, procedure);
     // Tạo phiên Quy trình ngay sau khi commit; lỗi đã ghi vào liên kết và worker thử lại.
     if (linkId && this.links) await this.links.start(actor.tenantId, linkId).catch(() => undefined);
@@ -183,6 +211,48 @@ export class BusinessPlanService implements QuoteBusinessPlans {
 
   reject(actor: CrmActor, quoteId: string, versionNo: unknown, request: BusinessPlanDecisionRequest): Promise<BusinessPlanDetail> {
     return this.decide(actor, quoteId, versionNo, request, 'REJECTED');
+  }
+
+  /** Lập lại PAKD đã duyệt khi báo giá còn Nháp: về đang soạn để sửa rồi trình lại (vòng mới). */
+  async reopen(actor: CrmActor, quoteId: string, versionNo: unknown, request: BusinessPlanReopenRequest): Promise<BusinessPlanDetail> {
+    requireWriter(actor);
+    if (!canViewQuoteCost(actor)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem giá vốn, lợi nhuận nên không lập lại được phương án kinh doanh.');
+    }
+    const { quote, plan } = await this.requirePlan(actor, quoteId, versionNo);
+    await this.requireEnabled(actor.tenantId);
+    if (planVersionOf(request?.version) !== plan.version) throw this.stale();
+    if (plan.status !== 'APPROVED') {
+      throw new CrmConflictError('PLAN_NOT_APPROVED', 'Chỉ lập lại được phương án kinh doanh đã duyệt.');
+    }
+    this.assertQuoteDraft(quote);
+    const reason = optionalText(request?.reason, 2000, 'lý do');
+    if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do lập lại phương án kinh doanh.');
+    await this.plans.reopen(actor.tenantId, plan.id, plan.version, reason, actor.userId);
+    return this.reload(actor, quoteId, quote);
+  }
+
+  /** Vòng duyệt của PAKD; quyền xem kiểm ở nơi gọi (đọc báo giá trước). */
+  async approvalState(tenantId: string, quoteId: string, versionNo: number): Promise<PlanApprovalState | null> {
+    const plan = await this.plans.findByVersion(tenantId, quoteId, versionNo);
+    if (!plan) return null;
+    const link = (await this.plans.currentRoundLink(tenantId, plan.id)) ?? null;
+    return { status: plan.status, via: plan.currentRoundVia, submittedBy: plan.submittedBy, link };
+  }
+
+  // -------------------------------------------------------------------------
+  // Quy định của công ty về PAKD (Cấu hình → Quy trình bán hàng)
+  // -------------------------------------------------------------------------
+
+  processSettings(actor: CrmActor): Promise<BusinessPlanProcessSettings> {
+    return this.plans.processSettings(actor.tenantId);
+  }
+
+  async saveProcessSettings(actor: CrmActor, request: unknown): Promise<BusinessPlanProcessSettings> {
+    requireSalesManager(actor);
+    const settings = normalizeBusinessPlanProcessSettings(request, await this.plans.processSettings(actor.tenantId));
+    await this.plans.saveProcessSettings(actor.tenantId, settings, actor.userId);
+    return this.plans.processSettings(actor.tenantId);
   }
 
   // -------------------------------------------------------------------------
@@ -205,6 +275,56 @@ export class BusinessPlanService implements QuoteBusinessPlans {
   // -------------------------------------------------------------------------
 
   async check(tenantId: string, quoteId: string, version: QuoteVersion, forSubmit: boolean): Promise<PlanSubmissionCheck> {
+    const evaluated = await this.evaluateGate(tenantId, quoteId, version, forSubmit);
+    if (!evaluated) return { reasons: [], attachment: null };
+    const { plan, current, reasons, gate } = evaluated;
+    if (forSubmit && gate.blocker) throw new CrmConflictError(gate.blocker.code, gate.blocker.message);
+    const attachment: PlanAttachment | null =
+      gate.draftAttachable && plan?.status === 'DRAFT' && current
+        ? { planId: plan.id, expectedVersion: plan.version, figures: current }
+        : null;
+    return {
+      reasons: gate.draftAttachable ? reasons : reasons.filter((reason) => reason.code !== BUSINESS_PLAN_APPROVAL_REASON),
+      attachment,
+      ...(gate.required && plan?.status === 'APPROVED' ? { approvedPlan: { planId: plan.id, expectedVersion: plan.version } } : {}),
+    };
+  }
+
+  async gate(tenantId: string, quoteId: string, version: QuoteVersion, submittable: boolean): Promise<QuoteBusinessPlanGate> {
+    const process = await this.plans.processSettings(tenantId);
+    const [evaluated, flow] = await Promise.all([
+      this.evaluateGate(tenantId, quoteId, version, false, process),
+      process.mode === 'OFF' ? undefined : this.settings?.activeFlow?.(tenantId, 'BUSINESS_PLAN'),
+    ]);
+    return {
+      mode: process.mode,
+      required: evaluated?.gate.required ?? false,
+      blocker: submittable ? (evaluated?.gate.blocker?.message ?? null) : null,
+      flowName: flow?.name ?? null,
+      approvedVersionNo: evaluated?.approvedVersionNo ?? null,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+
+  /**
+   * PAKD nhìn từ lúc gửi duyệt báo giá; `null` khi công ty không dùng PAKD. Lệnh gửi (`strict`) ném lỗi khi không đọc được
+   * cấu hình; màn xem thì coi như mặc định để báo giá cũ vẫn mở được.
+   */
+  private async evaluateGate(
+    tenantId: string,
+    quoteId: string,
+    version: QuoteVersion,
+    strict: boolean,
+    known?: BusinessPlanProcessSettings,
+  ): Promise<{ plan: BusinessPlanRecord | undefined; current: BusinessPlanFigures | null; reasons: QuoteApprovalReason[]; gate: BusinessPlanGate; approvedVersionNo: number | null } | null> {
+    const process =
+      known ??
+      (await this.plans.processSettings(tenantId).catch((error: unknown) => {
+        if (strict) throw error;
+        return DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS;
+      }));
+    if (process.mode === 'OFF') return null;
     const [plan, earlierApproved, settings] = await Promise.all([
       this.plans.findByVersion(tenantId, quoteId, version.versionNo),
       this.plans.latestApproved(tenantId, quoteId, version.versionNo),
@@ -212,24 +332,49 @@ export class BusinessPlanService implements QuoteBusinessPlans {
     ]);
     // PAKD của chính phiên bản này đã duyệt (trình riêng) là mốc mới nhất: sửa báo giá sau đó vẫn phải so lệch với nó.
     const baseline = plan?.status === 'APPROVED' ? plan : earlierApproved;
-    if (forSubmit && plan?.status === 'PENDING') {
-      throw new CrmConflictError('PLAN_PENDING', 'Phương án kinh doanh đang chờ duyệt riêng; vui lòng đợi kết quả duyệt rồi gửi duyệt báo giá.');
-    }
-    if (forSubmit && plan?.status === 'REJECTED') {
-      throw new CrmConflictError('PLAN_REJECTED', 'Phương án kinh doanh bị từ chối, vui lòng sửa lại trước khi gửi duyệt báo giá.');
-    }
     // Phiên bản chưa có PAKD riêng thì giữ chi phí của PAKD đã duyệt gần nhất để so cho công bằng.
     const lines = plan ? plan.lines : (baseline?.lines ?? []);
-    const current = plan || baseline ? computeBusinessPlan(basisOf(version), costLinesOf(lines)) : null;
+    const current = plan || baseline ? computeBusinessPlan(basisOf(version), costLinesOf(lines), process.costKinds) : null;
     const { reasons } = evaluatePlanApproval({
       plan: plan ?? null,
       current,
       baseline: baseline ? baseline.figures : null,
       settings,
     });
-    const attachment: PlanAttachment | null =
-      plan?.status === 'DRAFT' && current ? { planId: plan.id, expectedVersion: plan.version, figures: current } : null;
-    return { reasons, attachment };
+    // PAKD đang soạn không được đi kèm báo giá khi công ty có luồng duyệt riêng cho PAKD (nếu không sẽ lách luồng đó).
+    const ownFlow =
+      plan?.status === 'DRAFT'
+        ? await this.settings?.activeFlow?.(tenantId, 'BUSINESS_PLAN')?.catch((error: unknown) => {
+            if (strict) throw error;
+            return undefined;
+          })
+        : undefined;
+    const gate = resolveBusinessPlanGate({
+      settings: process,
+      quoteTypeId: version.form.quoteTypeId,
+      amountBeforeVat: version.totals.netAmount + version.totals.shippingAmount,
+      planStatus: plan?.status ?? null,
+      hasApprovedBaseline: !!baseline,
+      deviationExceeded: reasons.some((reason) => reason.code === BUSINESS_PLAN_DEVIATION_REASON),
+      hasOwnFlow: !!ownFlow,
+    });
+    return { plan, current, reasons, gate, approvedVersionNo: baseline?.quoteVersionNo ?? null };
+  }
+
+  private async approvalDefinition(tenantId: string): Promise<string | null> {
+    if (!this.settings || !this.links) return null;
+    const flow = await this.settings.activeFlow?.(tenantId, 'BUSINESS_PLAN');
+    if (flow) return flow.definitionId;
+    const binding = await this.settings.binding(tenantId, 'BUSINESS_PLAN');
+    return binding.mode === 'PROCEDURE' ? binding.procedureDefinitionId : null;
+  }
+
+  private async requireEnabled(tenantId: string): Promise<BusinessPlanProcessSettings> {
+    const process = await this.plans.processSettings(tenantId);
+    if (process.mode === 'OFF') {
+      throw new CrmConflictError('PLAN_DISABLED', 'Công ty đang không dùng phương án kinh doanh (Cấu hình → Quy trình bán hàng).');
+    }
+    return process;
   }
 
   // -------------------------------------------------------------------------
@@ -305,9 +450,13 @@ export class BusinessPlanService implements QuoteBusinessPlans {
 
   private async toDetail(actor: CrmActor, version: QuoteVersion, plan: BusinessPlanRecord): Promise<BusinessPlanDetail> {
     const costVisible = canViewQuoteCost(actor);
-    const editable = (plan.status === 'DRAFT' || plan.status === 'REJECTED') && version.status === 'DRAFT';
+    const { mode, costKinds } = await this.plans.processSettings(actor.tenantId);
+    const open = mode !== 'OFF' && version.status === 'DRAFT';
+    const editable = open && (plan.status === 'DRAFT' || plan.status === 'REJECTED');
     // Đang soạn thì số liệu theo báo giá hiện tại; đã trình hoặc duyệt thì dùng bản chụp lúc trình.
-    const figures: BusinessPlanFigures = editable ? computeBusinessPlan(basisOf(version), costLinesOf(plan.lines)) : plan.figures;
+    // Đang tắt PAKD thì bản đang soạn vẫn xem theo báo giá hiện tại (chỉ là không sửa được).
+    const live = version.status === 'DRAFT' && (plan.status === 'DRAFT' || plan.status === 'REJECTED');
+    const figures: BusinessPlanFigures = live ? computeBusinessPlan(basisOf(version), costLinesOf(plan.lines), costKinds) : plan.figures;
     const [rounds, baseline, settings] = await Promise.all([
       this.plans.listRounds(actor.tenantId, plan.quoteId),
       costVisible ? this.plans.latestApproved(actor.tenantId, plan.quoteId, plan.quoteVersionNo) : Promise.resolve(undefined),
@@ -352,6 +501,7 @@ export class BusinessPlanService implements QuoteBusinessPlans {
       decisionReason: plan.decisionReason,
       rounds: rounds.map((round) => ({ ...round, figures: costVisible ? round.figures : null })),
       editable,
+      reopenable: open && plan.status === 'APPROVED' && actor.canWriteQuote && costVisible,
       deviation,
       createdAt: plan.createdAt,
       updatedAt: plan.updatedAt,

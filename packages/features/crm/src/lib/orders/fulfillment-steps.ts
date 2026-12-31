@@ -193,8 +193,32 @@ export function deliveryProgress(lines: readonly Pick<SalesOrderLine, 'materialK
 
 // --- Hợp đồng -----------------------------------------------------------------
 
+/** Nhiều bước chuẩn bị hơn số này thì thanh bước gộp thành một mục. */
+const CONTRACT_PREPARATION_SHOWN = 3;
+
+/**
+ * Mục chèn giữa Nháp và Hiệu lực khi công ty có bước chuẩn bị chặn (trình duyệt hoặc xác nhận): bước chặn trình duyệt, "Duyệt"
+ * (khi hợp đồng có luồng duyệt), rồi bước chặn xác nhận. Không có bước chặn thì rỗng.
+ */
+function preparationSteps(contract: Pick<ContractDetail, 'status' | 'processSteps' | 'approval'>): StepItem[] {
+  const gated = (contract.processSteps ?? []).filter((step) => step.gate !== 'NONE');
+  if (!gated.length) return [];
+  const draft = contract.status === 'DRAFT';
+  const state = (done: boolean): StepItem['state'] => (done ? 'done' : draft ? 'pending' : 'skipped');
+  const item = (step: (typeof gated)[number]): StepItem => ({ id: `PREP-${step.stepId}`, label: step.name, state: state(step.done), sub: shortDate(step.doneAt) || undefined });
+  const approval = contract.approval;
+  const approvalItem: StepItem[] = approval
+    ? [{ id: 'APPROVAL', label: 'Duyệt', state: approval.status === 'REJECTED' && draft ? 'rejected' : state(approval.status === 'APPROVED') }]
+    : [];
+  if (gated.length > CONTRACT_PREPARATION_SHOWN) {
+    const done = gated.filter((step) => step.done).length;
+    return [{ id: 'PREP', label: `Chuẩn bị hợp đồng (${done}/${gated.length})`, state: state(done === gated.length) }, ...approvalItem];
+  }
+  return [...gated.filter((step) => step.gate === 'SUBMIT').map(item), ...approvalItem, ...gated.filter((step) => step.gate === 'CONFIRM').map(item)];
+}
+
 /** Các bước của hợp đồng: Nháp → Hiệu lực → Hoàn thành (hoặc Hết hạn) → Đã thanh lý; huỷ thì dừng ở bước đỏ. */
-export function contractSteps(contract: Pick<ContractDetail, 'status' | 'history'>): StepItem[] {
+export function contractSteps(contract: Pick<ContractDetail, 'status' | 'history' | 'processSteps' | 'approval'>): StepItem[] {
   const ended: ContractStatus = contract.status === 'EXPIRED' || reachedAt(contract.history, ['EXPIRED']) ? 'EXPIRED' : 'COMPLETED';
   const stages: Stage[] = [
     { id: 'DRAFT', label: CONTRACT_STATUS_LABELS.DRAFT, statuses: ['DRAFT'] },
@@ -202,7 +226,16 @@ export function contractSteps(contract: Pick<ContractDetail, 'status' | 'history
     { id: 'ENDED', label: CONTRACT_STATUS_LABELS[ended], statuses: ['COMPLETED', 'EXPIRED'] },
     { id: 'LIQUIDATED', label: CONTRACT_STATUS_LABELS.LIQUIDATED, statuses: ['LIQUIDATED'] },
   ];
-  return linear(stages, contract.status, contract.history, { finished: ['LIQUIDATED'], cancelled: { status: 'CANCELLED', label: 'Đã huỷ' } });
+  const steps = linear(stages, contract.status, contract.history, { finished: ['LIQUIDATED'], cancelled: { status: 'CANCELLED', label: 'Đã huỷ' } });
+  const preparation = preparationSteps(contract);
+  if (!preparation.length) return steps;
+  // Hợp đồng Nháp: phần soạn đã xong, mục đang ở là việc chuẩn bị đầu tiên còn thiếu.
+  if (contract.status === 'DRAFT') {
+    const next = preparation.findIndex((step) => step.state !== 'done');
+    if (next >= 0 && preparation[next].state === 'pending') preparation[next] = { ...preparation[next], state: 'current' };
+    steps[0] = { ...steps[0], state: 'done' };
+  }
+  return [steps[0], ...preparation, ...steps.slice(1)];
 }
 
 // --- Nhật ký ------------------------------------------------------------------

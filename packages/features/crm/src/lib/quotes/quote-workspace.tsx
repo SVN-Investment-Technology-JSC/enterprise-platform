@@ -21,6 +21,7 @@ import { ClipboardCheck, Save, SendHorizontal } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CrmDialog } from '../components/crm-ui';
 import salesStyles from '../sales.module.scss';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import type { GeneralState } from './quote-form-parts';
 import styles from './quote-workspace.module.scss';
 
@@ -138,6 +139,7 @@ export function QuoteActionBar({
   canSubmit,
   canSend,
   submitHint,
+  submitSummary,
   cancelMessage = 'Các thông tin vừa nhập sẽ trở về giá trị đã lưu.',
   onCancel,
   onSave,
@@ -153,15 +155,19 @@ export function QuoteActionBar({
   canSend: boolean;
   /** Lý do nút Trình duyệt tắt (ví dụ chưa có dòng hàng). */
   submitHint?: string;
+  /** Số liệu hiện trong hộp xác nhận Trình duyệt (mã, tổng tiền). */
+  submitSummary?: ReactNode;
   /** Câu giải thích trong hộp hỏi khi Huỷ có thay đổi chưa lưu. */
   cancelMessage?: string;
   onCancel: () => void;
   onSave: () => void;
-  onSubmit: () => void;
+  /** Chỉ gọi sau khi người dùng đồng ý ở hộp xác nhận. */
+  onSubmit: () => void | Promise<unknown>;
   onSend: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [confirmingSend, setConfirmingSend] = useState(false);
+  const [confirmingSubmit, setConfirmingSubmit] = useState(false);
   return (
     <>
       <button
@@ -180,7 +186,7 @@ export function QuoteActionBar({
         className={salesStyles.buttonPrimary}
         disabled={busy || !canSubmit}
         title={canSubmit ? 'Lưu (nếu có thay đổi) rồi gửi duyệt' : submitHint}
-        onClick={onSubmit}
+        onClick={() => setConfirmingSubmit(true)}
       >
         <ClipboardCheck size={15} aria-hidden="true" /> Trình duyệt
       </button>
@@ -193,6 +199,14 @@ export function QuoteActionBar({
       >
         <SendHorizontal size={15} aria-hidden="true" /> Đã gửi khách
       </button>
+      {confirmingSubmit ? (
+        <ConfirmDecision title="Trình duyệt báo giá?" confirmLabel="Đồng ý trình duyệt" onClose={() => setConfirmingSubmit(false)} onConfirm={onSubmit}>
+          {submitSummary}
+          <p className={salesStyles.muted}>
+            {dirty ? 'Thay đổi đang soạn được lưu trước khi gửi. ' : ''}Trình duyệt xong thì không sửa được báo giá.
+          </p>
+        </ConfirmDecision>
+      ) : null}
       {confirmingSend ? (
         <CrmDialog
           open

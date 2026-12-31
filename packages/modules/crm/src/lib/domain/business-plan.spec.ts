@@ -1,9 +1,14 @@
-import { BUSINESS_PLAN_COST_KINDS, DEFAULT_BUSINESS_PLAN_DEVIATION_SETTINGS } from '@enterprise-platform/contracts-crm';
+import {
+  DEFAULT_BUSINESS_PLAN_COST_KINDS as KINDS,
+  DEFAULT_BUSINESS_PLAN_DEVIATION_SETTINGS,
+  type BusinessPlanCostKindDef,
+} from '@enterprise-platform/contracts-crm';
 import {
   assertPlanEditable,
   assertPlanSubmittable,
   comparePlanFigures,
   computeBusinessPlan,
+  meetsMinMargin,
   normalizeDeviationSettings,
   normalizePlanLines,
 } from './business-plan.js';
@@ -17,7 +22,7 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
       { kind: 'DISCOUNT', amount: 100_000 },
       { kind: 'PRICE_REDUCTION', amount: 50_000 },
       { kind: 'SUBCONTRACT', amount: 200_000 },
-    ]);
+    ], KINDS);
     expect(figures).toEqual({
       grossAmount: 10_000_000,
       revenue: 9_700_000,
@@ -31,8 +36,8 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
     });
   });
 
-  it.each(BUSINESS_PLAN_COST_KINDS)('loại %s: tính đúng một loại riêng lẻ', (kind) => {
-    const figures = computeBusinessPlan(basis, [{ kind, amount: 123_000 }]);
+  it.each(KINDS.map((entry) => entry.code))('loại %s: tính đúng một loại riêng lẻ', (kind) => {
+    const figures = computeBusinessPlan(basis, [{ kind, amount: 123_000 }], KINDS);
     expect(figures.extraCostTotal).toBe(123_000);
     expect(figures.totalCost).toBe(8_123_000);
     expect(figures.profit).toBe(1_577_000);
@@ -42,20 +47,20 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
   });
 
   it('E-03: còn hàng chưa có giá vốn thì tỷ suất chưa xác định, không báo 100%', () => {
-    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: true }, []).marginPercent).toBeNull();
-    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: false }, []).marginPercent).toBe(100);
+    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: true }, [], KINDS).marginPercent).toBeNull();
+    expect(computeBusinessPlan({ ...basis, goodsCost: 0, costMissing: false }, [], KINDS).marginPercent).toBe(100);
   });
 
   it('chi phí bằng 0: lợi nhuận bằng doanh thu trừ giá vốn', () => {
-    const figures = computeBusinessPlan(basis, []);
+    const figures = computeBusinessPlan(basis, [], KINDS);
     expect(figures).toMatchObject({ extraCostTotal: 0, totalCost: 8_000_000, profit: 1_700_000, marginPercent: 17.53, discountPercent: 3 });
-    expect(computeBusinessPlan(basis, [{ kind: 'OTHER', amount: 0 }]).profit).toBe(1_700_000);
+    expect(computeBusinessPlan(basis, [{ kind: 'OTHER', amount: 0 }], KINDS).profit).toBe(1_700_000);
   });
 
   it('doanh thu 0: không xác định tỷ suất; lợi nhuận âm khi chi phí vượt doanh thu', () => {
-    const figures = computeBusinessPlan({ grossAmount: 0, quoteDiscountAmount: 0, revenue: 0, goodsCost: 0 }, [{ kind: 'OTHER', amount: 5 }]);
+    const figures = computeBusinessPlan({ grossAmount: 0, quoteDiscountAmount: 0, revenue: 0, goodsCost: 0 }, [{ kind: 'OTHER', amount: 5 }], KINDS);
     expect(figures).toMatchObject({ marginPercent: null, profit: -5, discountPercent: 0 });
-    expect(computeBusinessPlan(basis, [{ kind: 'OTHER', amount: 2_000_000 }]).profit).toBe(-300_000);
+    expect(computeBusinessPlan(basis, [{ kind: 'OTHER', amount: 2_000_000 }], KINDS).profit).toBe(-300_000);
   });
 
   it('làm tròn đến đồng, xa số 0, theo từng dòng', () => {
@@ -63,7 +68,7 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
       { kind: 'OTHER', amount: 0.5 },
       { kind: 'OTHER', amount: 1000.5 },
       { kind: 'OTHER', amount: 2.4999 },
-    ]);
+    ], KINDS);
     // 0,5 -> 1; 1000,5 -> 1001; 2,4999 -> 2 (không cộng dồn lẻ rồi mới làm tròn)
     expect(figures.extraCostTotal).toBe(1 + 1001 + 2);
   });
@@ -72,8 +77,8 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
     const lines = Array.from({ length: 50 }, () => ({ kind: 'SUBCONTRACT' as const, amount: 9_999_999_999_999 }));
     const figures = computeBusinessPlan(
       { grossAmount: 9_000_000_000_000_000, quoteDiscountAmount: 1, revenue: 9_000_000_000_000_000, goodsCost: 1 },
-      lines,
-    );
+      lines, KINDS,
+  );
     expect(figures.extraCostTotal).toBe(50 * 9_999_999_999_999);
     expect(figures.profit).toBe(9_000_000_000_000_000 - 1 - 50 * 9_999_999_999_999);
     expect(Math.abs(figures.totalCost)).toBeLessThan(1e16);
@@ -81,28 +86,56 @@ describe('computeBusinessPlan (TC-BP-01, TC-BP-02, TC-BP-13)', () => {
 
   it('vượt giới hạn NUMERIC(18,2): báo lỗi tiếng Việt', () => {
     expect(() =>
-      computeBusinessPlan({ grossAmount: 0, quoteDiscountAmount: 0, revenue: 0, goodsCost: 9_900_000_000_000_000 }, Array.from({ length: 50 }, () => ({ kind: 'OTHER' as const, amount: 1e13 }))),
+      computeBusinessPlan({ grossAmount: 0, quoteDiscountAmount: 0, revenue: 0, goodsCost: 9_900_000_000_000_000 }, Array.from({ length: 50 }, () => ({ kind: 'OTHER' as const, amount: 1e13 })), KINDS),
     ).toThrow(expect.objectContaining({ code: 'AMOUNT_OVERFLOW' }));
   });
 });
 
 describe('normalizePlanLines', () => {
   it('chuẩn hoá loại, diễn giải, số tiền (làm tròn xa số 0)', () => {
-    expect(normalizePlanLines([{ kind: 'SUBCONTRACT', description: '  Thầu phụ A ', amount: 1500.5 }])).toEqual([
+    expect(normalizePlanLines([{ kind: 'SUBCONTRACT', description: '  Thầu phụ A ', amount: 1500.5 }], KINDS)).toEqual([
       { kind: 'SUBCONTRACT', description: 'Thầu phụ A', amount: 1501 },
     ]);
-    expect(normalizePlanLines(undefined)).toEqual([]);
+    expect(normalizePlanLines(undefined, KINDS)).toEqual([]);
   });
 
   it('từ chối loại sai, số tiền âm, vượt trần, quá 50 dòng', () => {
-    expect(() => normalizePlanLines([{ kind: 'COMMISSION', amount: 1 }])).toThrow(expect.objectContaining({ code: 'INVALID_KIND' }));
-    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: -1 }])).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
-    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: 1e13 + 1 }])).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
-    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: 'x' }])).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
-    expect(() => normalizePlanLines(Array.from({ length: 51 }, () => ({ kind: 'OTHER', amount: 1 })))).toThrow(
+    expect(() => normalizePlanLines([{ kind: 'COMMISSION', amount: 1 }], KINDS)).toThrow(expect.objectContaining({ code: 'INVALID_KIND' }));
+    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: -1 }], KINDS)).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
+    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: 1e13 + 1 }], KINDS)).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
+    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: 'x' }], KINDS)).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }));
+    expect(() => normalizePlanLines(Array.from({ length: 51 }, () => ({ kind: 'OTHER', amount: 1 })), KINDS)).toThrow(
       expect.objectContaining({ code: 'TOO_MANY_LINES' }),
     );
-    expect(() => normalizePlanLines('abc')).toThrow(expect.objectContaining({ code: 'INVALID_LINES' }));
+    expect(() => normalizePlanLines('abc', KINDS)).toThrow(expect.objectContaining({ code: 'INVALID_LINES' }));
+  });
+});
+
+describe('loại chi phí theo cấu hình công ty', () => {
+  const custom: BusinessPlanCostKindDef[] = [
+    { code: 'REBATE', label: 'Hỗ trợ khách', treatment: 'DISCOUNT', active: true },
+    { code: 'RELATION', label: 'Đối ngoại', treatment: 'EXTERNAL', active: true },
+    { code: 'OTHER', label: 'Chi phí khác', treatment: 'COST', active: false },
+  ];
+
+  it('chỉ loại tính là chiết khấu mới cộng vào tỷ lệ chiết khấu', () => {
+    const figures = computeBusinessPlan(basis, [{ kind: 'REBATE', amount: 100_000 }, { kind: 'RELATION', amount: 50_000 }], custom);
+    expect(figures).toMatchObject({ discountAmount: 400_000, extraCostTotal: 150_000 });
+  });
+
+  it('dòng mới phải thuộc loại đang dùng; loại đã tắt chỉ giữ được khi đã có trong phương án', () => {
+    expect(() => normalizePlanLines([{ kind: 'OTHER', amount: 1 }], custom)).toThrow(expect.objectContaining({ code: 'INVALID_KIND' }));
+    expect(normalizePlanLines([{ kind: 'OTHER', amount: 1 }], custom, new Set(['OTHER']))).toHaveLength(1);
+    expect(() => normalizePlanLines([{ kind: 'DISCOUNT', amount: 1 }], custom, new Set(['OTHER']))).toThrow(
+      expect.objectContaining({ code: 'INVALID_KIND' }),
+    );
+  });
+
+  it('tỷ suất so mức tối thiểu; chưa đặt mức hoặc chưa tính được thì bỏ trống', () => {
+    expect([meetsMinMargin(10, 10, 1), meetsMinMargin(9.99, 10, 1), meetsMinMargin(-1, -5, 1)]).toEqual([true, false, true]);
+    expect([meetsMinMargin(null, 10, 1), meetsMinMargin(10, null, 1)]).toEqual([null, null]);
+    // Chưa nhập chi phí nào: tỷ suất 100% không được tính là đảm bảo.
+    expect(meetsMinMargin(100, 10, 0)).toBeNull();
   });
 });
 

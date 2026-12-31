@@ -193,3 +193,25 @@ describe('redactSensitiveForActor: giá vốn, lợi nhuận, biên của hồ s
     expect(original.sourceSummary?.items).toHaveLength(8);
   });
 });
+
+describe('che giá vốn trên hồ sơ duyệt phương án kinh doanh', () => {
+  const codes = ['loi_nhuan', 'ty_suat_pakd', 'pakd_dat_toi_thieu', 'tong_chi_phi_pakd', 'chi_phi_doi_ngoai', 'ty_le_doi_ngoai'];
+  const attributeValues = Object.fromEntries(
+    [...codes, 'doanh_thu'].map((code) => [
+      `process:${code}`,
+      { value: { type: 'number' as const, value: 1 }, enteredBy: 'nguoi-tao', enteredAt: '2026-12-01T00:00:00.000Z' },
+    ]),
+  );
+  const plan = instance({ sourceType: 'crm_business_plan', attributeValues });
+
+  it('người không xem được giá vốn không thấy lợi nhuận, tỷ suất, chi phí; doanh thu vẫn thấy', () => {
+    const result = redactSensitiveForActor(plan, { ...base, canReadCost: false });
+    expect(Object.keys(result.attributeValues ?? {})).toEqual(['process:doanh_thu']);
+  });
+
+  it('người xem được giá vốn, hoặc hồ sơ không do Kinh doanh mở, giữ nguyên', () => {
+    expect(redactSensitiveForActor(plan, { ...base, canReadCost: true })).toBe(plan);
+    const own = instance({ attributeValues });
+    expect(redactSensitiveForActor(own, { ...base, canReadCost: false })).toBe(own);
+  });
+});

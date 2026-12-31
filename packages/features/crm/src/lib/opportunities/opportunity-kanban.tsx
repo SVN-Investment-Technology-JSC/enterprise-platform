@@ -8,9 +8,11 @@ import { changeOpportunityStage, errorMessage, loadBoard } from '../crm-api';
 import { useCanWrite, useCrm } from '../crm-context';
 import { canDropStage, describeStageError, findStage, formatMoney, isClosedStage, moveCard, personName, replaceCard, stageNeedsReason } from '../sales.model';
 import { Avatar, EmptyState, ErrorState, LoadingState, formatDisplayDate } from '../ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import { CareSuggestionDialog } from './care-suggestion-dialog';
 import { shouldOfferCareFollowUp } from './care-suggestion.model';
 import view from './opportunities.module.scss';
+import styles from '../sales.module.scss';
 import { LostReasonDialog } from './opportunity-dialogs';
 import { boardTotals, isCloseDateOverdue } from './opportunity-view.model';
 
@@ -50,6 +52,8 @@ export function OpportunityKanban({
   const [dragging, setDragging] = useState<{ id: string; from: string }>();
   const [over, setOver] = useState<string>();
   const [pendingLost, setPendingLost] = useState<{ card: OpportunitySummary; to: string }>();
+  /** Thẻ vừa kéo sang cột khác, chờ người dùng đồng ý. */
+  const [pendingMove, setPendingMove] = useState<{ card: OpportunitySummary; to: string }>();
   /** Dự án vừa Thua ở luồng bật gợi ý: hiện hộp thoại tạo lịch chăm sóc lại (P2F-01). */
   const [careFor, setCareFor] = useState<{ id: string; name: string; ownerUserId: string }>();
 
@@ -97,7 +101,16 @@ export function OpportunityKanban({
     const card = board.columns.find((column) => column.stage === current.from)?.items.find((item) => item.id === current.id);
     if (!card) return;
     if (stageNeedsReason(findStage(pipeline, to))) return setPendingLost({ card, to });
-    move(card, to).catch((cause) => toast.error(describeStageError(cause, 'Không chuyển được giai đoạn.')));
+    setPendingMove({ card, to });
+  }
+
+  /** Chuyển giai đoạn sau khi người dùng đồng ý; lỗi ném ra để hộp xác nhận giữ mở. */
+  async function confirmMove(card: OpportunitySummary, to: string) {
+    try {
+      await move(card, to);
+    } catch (cause) {
+      throw new Error(describeStageError(cause, 'Không chuyển được giai đoạn.'));
+    }
   }
 
   if (error) return <ErrorState message={error} onRetry={load} />;
@@ -196,6 +209,17 @@ export function OpportunityKanban({
           );
         })}
       </div>
+      {pendingMove ? (
+        <ConfirmDecision
+          title={`Chuyển dự án bán hàng sang ${stageRef(ready, pendingMove.to)?.name ?? pendingMove.to}?`}
+          subtitle={pendingMove.card.name}
+          confirmLabel="Đồng ý chuyển"
+          onClose={() => setPendingMove(undefined)}
+          onConfirm={() => confirmMove(pendingMove.card, pendingMove.to)}
+        >
+          <p className={styles.muted}>Khách hàng: {pendingMove.card.customerName}.</p>
+        </ConfirmDecision>
+      ) : null}
       {pendingLost ? (
         <LostReasonDialog
           name={pendingLost.card.name}

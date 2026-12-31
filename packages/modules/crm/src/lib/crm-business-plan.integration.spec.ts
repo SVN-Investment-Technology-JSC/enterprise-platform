@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   CRM_NO_CAPABILITIES,
+  DEFAULT_BUSINESS_PLAN_COST_KINDS,
   DEFAULT_BUSINESS_PLAN_DEVIATION_SETTINGS,
+  DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS,
   type BusinessPlanCostLineInput,
+  type BusinessPlanProcessSettings,
   type ProcedureDefinitionOption,
 } from '@enterprise-platform/contracts-crm';
 import { BusinessPlanService } from './application/business-plan.service.js';
@@ -17,7 +20,12 @@ import { QuoteService } from './application/quote.service.js';
 import type { ReportingLineSnapshot } from './domain/reporting-line.js';
 import { createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
 import { seedPriceList } from './crm-test-price-lists.js';
-import { PostgresBusinessPlanStore } from './infrastructure/postgres-business-plan.store.js';
+import { loadApprovalFlowAttributes } from './infrastructure/approval-flow-attributes.js';
+import {
+  applyBusinessPlanProcedureResult,
+  applyBusinessPlanProcedureReversed,
+  PostgresBusinessPlanStore,
+} from './infrastructure/postgres-business-plan.store.js';
 import { PostgresCustomerStore } from './infrastructure/postgres-customer.store.js';
 import { PostgresOpportunityStore } from './infrastructure/postgres-opportunity.store.js';
 import {
@@ -601,7 +609,7 @@ integration('Bán hàng GĐ D: phương án kinh doanh (PostgreSQL)', () => {
       handle.pool.query(`INSERT INTO crm_schema.business_plan_lines (plan_id, line_no, kind, amount) VALUES ($1, 99, 'OTHER', -1)`, [plan.id]),
     ).rejects.toMatchObject({ code: '23514' });
     await expect(
-      handle.pool.query(`INSERT INTO crm_schema.business_plan_lines (plan_id, line_no, kind, amount) VALUES ($1, 99, 'COMMISSION', 1)`, [plan.id]),
+      handle.pool.query(`INSERT INTO crm_schema.business_plan_lines (plan_id, line_no, kind, amount) VALUES ($1, 99, 'sai mã', 1)`, [plan.id]),
     ).rejects.toMatchObject({ code: '23514' });
     // Báo giá bị xoá thì PAKD đi theo (khoá ngoại CASCADE).
     const columns = (await handle.pool.query(`SELECT numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = 'crm_schema' AND table_name = 'business_plan_lines' AND column_name = 'amount'`)).rows[0];
@@ -617,5 +625,110 @@ integration('Bán hàng GĐ D: phương án kinh doanh (PostgreSQL)', () => {
     // PAKD chỉ lập ở phiên bản Nháp.
     await expect(plans.save(nv1, draft.id, 1, { lines: LINES })).rejects.toMatchObject({ code: 'QUOTE_NOT_DRAFT' });
     expect(await plans.get(nv1, draft.id, 1)).toBeNull();
+  });
+  describe('quy trình bán hàng cấu hình theo công ty', () => {
+    const owner = actor(randomUUID(), { canManage: true, isTenantAdmin: true, canReadAll: true });
+    const configure = (change: Partial<BusinessPlanProcessSettings>) =>
+      plans.saveProcessSettings(owner, { ...DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS, ...change });
+
+    afterEach(async () => {
+      await handle.pool.query(`DELETE FROM crm_schema.settings WHERE key = 'business-plan.process'`);
+    });
+
+    const flowPlans = () => {
+      const settingsStore = new PostgresQuoteSettingsStore(handle.database);
+      return new BusinessPlanService(
+        new PostgresBusinessPlanStore(handle.database),
+        new PostgresQuoteStore(handle.database),
+        new CrmDataScopeService({ snapshot: async () => ORGANIZATION }),
+        settingsStore,
+        new PostgresApprovalLinks(handle.database, procedure),
+      );
+    };
+    const planLink = async (planId: string) =>
+      (
+        await handle.pool.query(
+          `SELECT l.*, r.round_no FROM crm_schema.procedure_links l JOIN crm_schema.business_plan_rounds r ON r.id = l.source_id
+            WHERE r.plan_id = $1 ORDER BY r.round_no DESC LIMIT 1`,
+          [planId],
+        )
+      ).rows[0];
+
+    it('chưa cấu hình trả mặc định; bắt buộc thì quản trị viên cũng phải có PAKD đã duyệt', async () => {
+      expect(await plans.processSettings(nv1)).toEqual(DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS);
+      await configure({ mode: 'REQUIRED' });
+      const draft = await draftQuote();
+      expect((await quotes.get(nv1, draft.id)).businessPlanGate).toMatchObject({ mode: 'REQUIRED', required: true, blocker: expect.any(String) });
+      const revision = draft.version.revision;
+      await expect(quotes.submit(owner, draft.id, 1, { revision })).rejects.toMatchObject({ code: 'PLAN_REQUIRED' });
+      const plan = await plans.save(nv1, draft.id, 1, { lines: LINES });
+      await expect(quotes.submit(nv1, draft.id, 1, { revision })).rejects.toMatchObject({ code: 'PLAN_REQUIRED' });
+      const pending = await plans.submit(nv1, draft.id, 1, { version: plan.version });
+      await plans.approve(tn, draft.id, 1, { version: pending.version });
+      expect((await quotes.get(nv1, draft.id)).businessPlanGate).toMatchObject({ required: true, blocker: null });
+      expect((await quotes.submit(nv1, draft.id, 1, { revision })).status).toBe('APPROVED');
+    });
+
+    it('lập lại PAKD đã duyệt: giữ vòng cũ, ghi nhật ký, sự kiện Quy trình đến trễ của vòng cũ không đổi gì', async () => {
+      const flow = flowPlans();
+      await settings.saveBinding(admin, 'BUSINESS_PLAN', { mode: 'PROCEDURE', procedureDefinitionId: procedure.definition.id });
+      try {
+        const draft = await draftQuote();
+        const plan = await flow.save(nv1, draft.id, 1, { lines: LINES });
+        await flow.submit(nv1, draft.id, 1, { version: plan.version });
+        const first = await planLink(plan.id);
+        const done = { sourceType: 'crm_business_plan', sourceId: first.id, instanceId: first.instance_id, status: 'completed', actorId: TN };
+        await applyBusinessPlanProcedureResult(handle.database, tenantId, done);
+        const approved = await flow.get(nv1, draft.id, 1);
+        expect(approved).toMatchObject({ status: 'APPROVED', reopenable: true, editable: false });
+        const reopened = await flow.reopen(nv1, draft.id, 1, { version: approved!.version, reason: 'Đổi thầu phụ' });
+        expect(reopened).toMatchObject({ status: 'DRAFT', editable: true, reopenable: false, decidedAt: null, rounds: [{ roundNo: 1, decision: 'APPROVED' }] });
+        const reversed = { sourceType: 'crm_business_plan', sourceId: first.id, instanceId: first.instance_id, reason: 'Nhầm', reversedBy: TN };
+        expect(await applyBusinessPlanProcedureResult(handle.database, tenantId, done)).toBe('ignored');
+        expect(await applyBusinessPlanProcedureReversed(handle.database, tenantId, reversed)).toBe('ignored');
+        expect((await flow.get(nv1, draft.id, 1))!.status).toBe('DRAFT');
+        const again = await flow.submit(nv1, draft.id, 1, { version: reopened.version });
+        expect(again).toMatchObject({ status: 'PENDING', currentRoundNo: 2 });
+        expect(await applyBusinessPlanProcedureReversed(handle.database, tenantId, reversed)).toBe('ignored');
+        expect((await flow.get(nv1, draft.id, 1))!.status).toBe('PENDING');
+        expect((await auditActions(plan.id)).map((row) => row.action)).toEqual(['create', 'submit', 'approve-procedure', 'reopen', 'submit']);
+      } finally {
+        await settings.saveBinding(admin, 'BUSINESS_PLAN', { mode: 'DIRECT' });
+      }
+    });
+
+    it('loại chi phí công ty tự đặt và điều kiện của luồng duyệt đọc đúng số', async () => {
+      await configure({
+        minMarginPercent: 10,
+        costKinds: [...DEFAULT_BUSINESS_PLAN_COST_KINDS, { code: 'RELATION', label: 'Đối ngoại', treatment: 'EXTERNAL', active: true }],
+      });
+      const draft = await draftQuote();
+      const plan = await plans.save(nv1, draft.id, 1, { lines: [{ kind: 'RELATION', amount: 970_000 }] });
+      const submitted = await plans.submit(nv1, draft.id, 1, { version: plan.version });
+      const ids = (
+        await handle.pool.query(
+          `SELECT r.id AS round_id, p.quote_version_id FROM crm_schema.business_plan_rounds r JOIN crm_schema.business_plans p ON p.id = r.plan_id
+            WHERE r.plan_id = $1`,
+          [plan.id],
+        )
+      ).rows[0];
+      const values = await loadApprovalFlowAttributes(handle.database, tenantId, 'BUSINESS_PLAN', ids.round_id);
+      expect(submitted.figures).toMatchObject({ revenue: 9_700_000, profit: 730_000, marginPercent: 7.53 });
+      expect(values).toMatchObject({
+        'process:doanh_thu': { type: 'money', value: 9_700_000 },
+        'process:loi_nhuan': { type: 'number', value: 730_000 },
+        'process:ty_suat_pakd': { type: 'number', value: 7.53 },
+        'process:pakd_dat_toi_thieu': { type: 'boolean', value: false },
+        'process:tong_chi_phi_pakd': { type: 'money', value: 970_000 },
+        'process:chi_phi_doi_ngoai': { type: 'money', value: 970_000 },
+        'process:ty_le_doi_ngoai': { type: 'number', value: 10 },
+        'process:thieu_gia_von': { type: 'boolean', value: false },
+      });
+      expect(await loadApprovalFlowAttributes(handle.database, tenantId, 'QUOTE', ids.quote_version_id)).toMatchObject({
+        'process:co_pakd': { type: 'boolean', value: true },
+        'process:ty_suat_pakd': { type: 'number', value: 7.53 },
+        'process:pakd_dat_toi_thieu': { type: 'boolean', value: false },
+      });
+    });
   });
 });

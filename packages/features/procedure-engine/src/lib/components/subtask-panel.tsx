@@ -11,7 +11,7 @@ import type {
   ProcedureSubtaskInput,
   RequestProcedureMaterialsRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
-import { FileDropZone, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { FileDropZone, Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Download, Eye, FileText, PanelRightOpen, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useFilePreview } from '../file-preview/file-preview-dialog';
@@ -635,23 +635,30 @@ export function SubtaskPanel({
                     >
                       {busy === `upload:${subtask.id}` ? 'Đang tải…' : 'Đính kèm'}
                     </button>
-                    <button
-                      type="button"
-                      className={styles.subtaskDoneBtn}
-                      disabled={busy === `subtask-done:${subtask.id}`}
-                      onClick={() => onComplete(subtask.id)}
+                    <Popconfirm
+                      title="Đánh dấu đầu việc đã xong?"
+                      description={subtask.title}
+                      okText="Đồng ý, đã xong"
+                      cancelText="Không"
+                      okType="primary"
+                      onConfirm={() => onComplete(subtask.id)}
                     >
-                      Xong
-                    </button>
-                    {canManage ? (
-                      <button
-                        type="button"
-                        className={styles.subtaskCancelBtn}
-                        disabled={busy === `subtask-cancel:${subtask.id}`}
-                        onClick={() => onCancel(subtask.id)}
-                      >
-                        Bỏ
+                      <button type="button" className={styles.subtaskDoneBtn} disabled={busy === `subtask-done:${subtask.id}`}>
+                        Xong
                       </button>
+                    </Popconfirm>
+                    {canManage ? (
+                      <Popconfirm
+                        title="Bỏ đầu việc này?"
+                        description={subtask.title}
+                        okText="Đồng ý bỏ"
+                        cancelText="Không"
+                        onConfirm={() => onCancel(subtask.id)}
+                      >
+                        <button type="button" className={styles.subtaskCancelBtn} disabled={busy === `subtask-cancel:${subtask.id}`}>
+                          Bỏ
+                        </button>
+                      </Popconfirm>
                     ) : null}
                   </div>
                 ) : null}

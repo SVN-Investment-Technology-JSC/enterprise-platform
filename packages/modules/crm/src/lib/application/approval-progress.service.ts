@@ -1,6 +1,7 @@
 import type { ApprovalObjectKind, ApprovalProgress, ObjectApprovalInfo, QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { buildApprovalProgress } from '../domain/approval-flow-progress.js';
 import type { ApprovalFlowStore } from './approval-flow.port.js';
+import type { BusinessPlanService } from './business-plan.service.js';
 import type { CrmActor } from './crm-actor.js';
 import type { ProcedureClient } from './quote-store.port.js';
 
@@ -16,7 +17,17 @@ export class ApprovalProgressService {
     private readonly flows: Pick<ApprovalFlowStore, 'byDefinition'>,
     /** Hợp đồng, đơn bán: đọc chi tiết (đã kiểm phạm vi) để lấy hồ sơ duyệt. */
     private readonly objects?: Record<ApprovalObjectKind, { view(actor: CrmActor, id: string): Promise<{ approval?: ObjectApprovalInfo | null }> }>,
+    private readonly plans?: Pick<BusinessPlanService, 'approvalState'>,
   ) {}
+
+  /** Tiến trình duyệt của PAKD trình riêng; PAKD đi cùng báo giá thì xem tiến trình ở báo giá. */
+  async forBusinessPlan(actor: CrmActor, quoteId: string, versionNo?: unknown): Promise<ApprovalProgress | null> {
+    const { version } = await this.quotes.get(actor, quoteId, versionNo);
+    const state = await this.plans?.approvalState(actor.tenantId, quoteId, version.versionNo);
+    // Đang soạn (kể cả vừa lập lại): hồ sơ của vòng cũ không còn là tiến trình của phương án.
+    if (!state || state.status === 'DRAFT' || state.via !== 'STANDALONE' || !state.link?.instanceId) return null;
+    return this.progressOf(actor.tenantId, state.link.instanceId);
+  }
 
   async forObject(actor: CrmActor, kind: ApprovalObjectKind, id: string): Promise<ApprovalProgress | null> {
     const detail = await this.objects?.[kind].view(actor, id);

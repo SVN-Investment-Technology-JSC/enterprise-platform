@@ -39,6 +39,7 @@ import { AssistantSummary } from '@enterprise-platform/feature-module-shell';
 import {
   FileDropZone,
   MinimalPopupForm,
+  Popconfirm,
   SearchableSelect,
   fileDropGuardProps,
   formatDateTime as formatSharedDateTime,
@@ -2190,9 +2191,18 @@ function WithdrawCallout({
       onKeyDown={(event) => event.stopPropagation()}
     >
       <span className={styles.withdrawCalloutText}>{text}</span>
-      <button type="button" className={styles.headerWithdrawBtn} disabled={busy} onClick={onWithdraw}>
-        {busy ? 'Đang xử lý…' : 'Hoàn duyệt'}
-      </button>
+      <Popconfirm
+        title="Hoàn duyệt?"
+        description="Hồ sơ trở về chỗ bạn vừa xử lý để làm lại."
+        okText="Đồng ý hoàn duyệt"
+        cancelText="Không"
+        okType="primary"
+        onConfirm={onWithdraw}
+      >
+        <button type="button" className={styles.headerWithdrawBtn} disabled={busy}>
+          {busy ? 'Đang xử lý…' : 'Hoàn duyệt'}
+        </button>
+      </Popconfirm>
     </div>
   );
 }
@@ -2766,14 +2776,18 @@ function ActionPanel({
                     className={classNames?.actionRow ? `${styles.actionRow} ${classNames.actionRow}` : styles.actionRow}
                     data-pinned-actions={classNames ? 'true' : undefined}
                   >
-                    <button
-                      type="button"
-                      className={styles.ghost}
-                      disabled={isActionBusy('withdraw')}
-                      onClick={() => onAction('withdraw')}
+                    <Popconfirm
+                      title="Hoàn duyệt?"
+                      description="Hồ sơ trở về chỗ bạn vừa xử lý để làm lại."
+                      okText="Đồng ý hoàn duyệt"
+                      cancelText="Không"
+                      okType="primary"
+                      onConfirm={() => onAction('withdraw')}
                     >
-                      {isActionBusy('withdraw') ? 'Đang xử lý…' : 'Hoàn duyệt'}
-                    </button>
+                      <button type="button" className={styles.ghost} disabled={isActionBusy('withdraw')}>
+                        {isActionBusy('withdraw') ? 'Đang xử lý…' : 'Hoàn duyệt'}
+                      </button>
+                    </Popconfirm>
                   </div>
                 ) : null}
               </>

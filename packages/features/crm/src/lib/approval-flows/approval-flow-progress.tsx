@@ -2,7 +2,7 @@
 
 import type { ApprovalObjectKind, ApprovalProgress, QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { useEffect, useState } from 'react';
-import { loadObjectApprovalProgress, loadQuoteApprovalProgress } from '../crm-api';
+import { loadBusinessPlanApprovalProgress, loadObjectApprovalProgress, loadQuoteApprovalProgress } from '../crm-api';
 import { Steps } from '../ui';
 import { approvalProgressSteps, approvalWaitingText, withCurrentAssignee } from './approval-flow.model';
 import local from './approval-flows.module.scss';
@@ -39,6 +39,32 @@ export function useQuoteApprovalProgress(detail: QuoteDetail): ApprovalProgress 
   }, [detail, hasLink, id, versionNo, key]);
 
   return hasLink && loaded?.key === key ? loaded.progress : null;
+}
+
+/**
+ * Tiến trình duyệt PAKD trình riêng (rỗng khi PAKD không duyệt theo luồng hoặc luồng không bật sơ đồ). Tải lại mỗi lần báo
+ * giá được tải lại, chỉ khi PAKD đã từng trình.
+ */
+export function useBusinessPlanApprovalProgress(detail: QuoteDetail): ApprovalProgress | null {
+  const [progress, setProgress] = useState<ApprovalProgress | null>(null);
+  const submitted = Boolean(detail.businessPlan && detail.businessPlan.status !== 'DRAFT');
+  useEffect(() => {
+    if (!submitted) {
+      setProgress(null);
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => loadBusinessPlanApprovalProgress(detail.id, detail.version.versionNo))
+      .catch(() => null)
+      .then((next) => {
+        if (!cancelled) setProgress(next);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [submitted, detail]);
+  return submitted ? progress : null;
 }
 
 /** Thanh tiến trình duyệt (phần vẽ): tên luồng, điều kiện đã chọn, đang chờ ai, các bước. */

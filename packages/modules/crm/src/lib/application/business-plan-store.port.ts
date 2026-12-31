@@ -3,6 +3,7 @@ import type {
   BusinessPlanCostLine,
   BusinessPlanDeviationSettings,
   BusinessPlanFigures,
+  BusinessPlanProcessSettings,
   BusinessPlanRound,
   BusinessPlanStatus,
 } from '@enterprise-platform/contracts-crm';
@@ -113,4 +114,9 @@ export interface BusinessPlanStore {
   ): Promise<void>;
   deviationSettings(tenantId: string): Promise<BusinessPlanDeviationSettings>;
   saveDeviationSettings(tenantId: string, settings: BusinessPlanDeviationSettings, actorId: string): Promise<void>;
+  /** Quy định của công ty về PAKD; chưa lưu (hoặc lưu hỏng) thì mặc định. */
+  processSettings(tenantId: string): Promise<BusinessPlanProcessSettings>;
+  saveProcessSettings(tenantId: string, settings: BusinessPlanProcessSettings, actorId: string): Promise<void>;
+  /** Lập lại PAKD đã duyệt khi phiên bản báo giá còn Nháp: về đang soạn, giữ các vòng cũ, ghi audit kèm lý do. */
+  reopen(tenantId: string, planId: string, expectedVersion: number, reason: string, actorId: string): Promise<void>;
 }

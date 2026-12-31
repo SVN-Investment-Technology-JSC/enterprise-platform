@@ -15,6 +15,7 @@ import { formatDateTime, SearchableSelect, toast } from '@enterprise-platform/sh
 import { ArrowLeft, Copy, Pause, Play, Redo2, Save, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Field } from '../components/crm-ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import {
   cloneApprovalFlow,
   deleteApprovalFlow,
@@ -114,6 +115,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
   const [meta, setMeta] = useState({ name: '', description: '', followerUserIds: [] as string[], showDiagram: true });
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmingToggle, setConfirmingToggle] = useState(false);
   const [target, setTarget] = useState<DiagramTarget | null>(null);
 
   const load = useCallback(() => {
@@ -206,7 +208,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
     setBusy(true);
     try {
       const next = await setApprovalFlowStatus(flow.id, flow.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
-      toast.success(next.status === 'ACTIVE' ? 'Đã kích hoạt: báo giá gửi duyệt từ giờ đi theo luồng này.' : await pausedFlowMessage(flow.kind));
+      toast.success(next.status === 'ACTIVE' ? 'Đã kích hoạt: các lần gửi duyệt từ giờ đi theo luồng này.' : await pausedFlowMessage(flow.kind));
       setFlow(next);
       onChanged?.();
     } catch (cause) {
@@ -270,7 +272,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
         <span className={`${local.badge} ${flow.status === 'ACTIVE' ? local.badgeActive : local.badgePaused}`}>{APPROVAL_FLOW_STATUS_LABELS[flow.status]}</span>
         <div className={local.toolbar}>
           {canActivate ? (
-            <button type="button" className={flow.status === 'ACTIVE' ? styles.buttonGhost : styles.buttonPrimary} disabled={busy || dirty} title={dirty ? 'Lưu thay đổi trước' : undefined} onClick={() => void toggle()}>
+            <button type="button" className={flow.status === 'ACTIVE' ? styles.buttonGhost : styles.buttonPrimary} disabled={busy || dirty} title={dirty ? 'Lưu thay đổi trước' : undefined} onClick={() => setConfirmingToggle(true)}>
               {flow.status === 'ACTIVE' ? (
                 <>
                   <Pause size={14} /> Tạm dừng
@@ -293,7 +295,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
               icon={<X size={15} />}
               danger
               disabled={flow.status === 'ACTIVE'}
-              confirm={{ title: `Xoá luồng “${flow.name}”?`, description: 'Báo giá đang duyệt theo luồng này vẫn chạy tiếp.', okText: 'Xoá', onConfirm: remove }}
+              confirm={{ title: `Xoá luồng “${flow.name}”?`, description: 'Hồ sơ đang duyệt theo luồng này vẫn chạy tiếp.', okText: 'Xoá', onConfirm: remove }}
             />
           ) : null}
           {editable ? (
@@ -305,7 +307,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
       </div>
 
       {flow.status === 'ACTIVE' ? (
-        <Callout tone="info">Luồng đang Hoạt động: báo giá gửi duyệt đều đi theo luồng này. Lưu sơ đồ là áp dụng bản mới cho các lần gửi sau.</Callout>
+        <Callout tone="info">Luồng đang Hoạt động: các lần gửi duyệt đều đi theo luồng này. Lưu sơ đồ là áp dụng bản mới cho các lần gửi sau.</Callout>
       ) : flow.problems.length || issues.length ? (
         <Callout tone="warning" title="Chưa kích hoạt được, cần hoàn thiện:">
           <ul className={local.problems}>
@@ -371,7 +373,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
           <SwitchField
             checked={meta.showDiagram}
             label="Hiển thị sơ đồ duyệt trong chi tiết đối tượng"
-            help="Báo giá đang duyệt theo luồng này hiện thanh tiến trình: đã duyệt, đang chờ ai, chưa tới."
+            help="Hồ sơ đang duyệt theo luồng này hiện thanh tiến trình: đã duyệt, đang chờ ai, chưa tới."
             disabled={!canWrite}
             onChange={(next) => setMeta({ ...meta, showDiagram: next })}
           />
@@ -476,6 +478,20 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
           }}
           onMove={(direction) => change(moveBranch(spec, target.decisionId, openBranch.id, direction))}
         />
+      ) : null}
+      {confirmingToggle ? (
+        <ConfirmDecision
+          title={flow.status === 'ACTIVE' ? `Tạm dừng luồng “${flow.name}”?` : `Kích hoạt luồng “${flow.name}”?`}
+          confirmLabel={flow.status === 'ACTIVE' ? 'Đồng ý tạm dừng' : 'Đồng ý kích hoạt'}
+          onClose={() => setConfirmingToggle(false)}
+          onConfirm={toggle}
+        >
+          <p className={styles.muted}>
+            {flow.status === 'ACTIVE'
+              ? 'Các lần gửi duyệt từ giờ không đi theo luồng này nữa.'
+              : 'Các lần gửi duyệt từ giờ đi theo luồng này; luồng khác của cùng đối tượng bị tạm dừng.'}
+          </p>
+        </ConfirmDecision>
       ) : null}
     </div>
   );

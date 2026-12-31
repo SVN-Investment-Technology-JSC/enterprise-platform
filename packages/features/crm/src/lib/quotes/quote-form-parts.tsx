@@ -16,6 +16,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Link2, Plus, Trash2, UserMinus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Field } from '../components/crm-ui';
+import { ConfirmDecision } from '../ui/confirm-decision';
 import {
   addQuoteFollower,
   addQuoteLink,
@@ -421,6 +422,8 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
   }, [reload]);
 
   const taken = new Set(followers.map((item) => item.userId));
+  /** Người vừa chọn, chờ người dùng đồng ý mới thêm. */
+  const [adding, setAdding] = useState<string>();
   async function add(userId: string) {
     if (!userId) return;
     try {
@@ -449,7 +452,12 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
             <li key={item.userId} className={local.item}>
               <PersonById people={people} userId={item.userId} />
               {editable ? (
-                <IconAction label="Bỏ theo dõi" icon={<UserMinus size={15} />} danger onClick={() => void remove(item.userId)} />
+                <IconAction
+                  label="Bỏ theo dõi"
+                  icon={<UserMinus size={15} />}
+                  danger
+                  confirm={{ title: 'Bỏ người theo dõi này?', okText: 'Đồng ý bỏ', onConfirm: () => remove(item.userId) }}
+                />
               ) : null}
             </li>
           ))}
@@ -467,9 +475,22 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
           aria-label="Thêm người theo dõi"
           onChange={(next) => {
             setPicked(next);
-            void add(next);
+            if (next) setAdding(next);
           }}
         />
+      ) : null}
+      {adding ? (
+        <ConfirmDecision
+          title="Thêm người theo dõi?"
+          confirmLabel="Đồng ý thêm"
+          onClose={() => {
+            setAdding(undefined);
+            setPicked('');
+          }}
+          onConfirm={() => add(adding)}
+        >
+          <p className={styles.muted}>{people.find((person) => person.userId === adding)?.displayName ?? 'Người được chọn'} sẽ theo dõi báo giá này.</p>
+        </ConfirmDecision>
       ) : null}
     </div>
   );

@@ -6,15 +6,44 @@
  * chi phí của PAKD. Tiền là VND, làm tròn đến đồng theo từng dòng, kiểu xa số 0.
  */
 
-export const BUSINESS_PLAN_COST_KINDS = ['DISCOUNT', 'PRICE_REDUCTION', 'SUBCONTRACT', 'OTHER'] as const;
-export type BusinessPlanCostKind = (typeof BUSINESS_PLAN_COST_KINDS)[number];
+/** Mã loại chi phí; danh sách do công ty cấu hình (`BusinessPlanProcessSettings.costKinds`). */
+export type BusinessPlanCostKind = string;
+/** Chữ hoa, số, gạch dưới, 2 đến 20 ký tự, bắt đầu bằng chữ; không đổi sau khi tạo. */
+export const BUSINESS_PLAN_COST_KIND_CODE = /^[A-Z][A-Z0-9_]{1,19}$/;
 
-export const BUSINESS_PLAN_COST_KIND_LABELS: Readonly<Record<BusinessPlanCostKind, string>> = {
-  DISCOUNT: 'Chiết khấu',
-  PRICE_REDUCTION: 'Giảm giá',
-  SUBCONTRACT: 'Thầu phụ',
-  OTHER: 'Chi phí khác',
+/**
+ * Cách tính một loại chi phí. Mọi loại đều trừ vào lợi nhuận; `DISCOUNT` còn cộng vào tỷ lệ chiết khấu, `EXTERNAL` cộng vào
+ * "Chi phí đối ngoại" (điều kiện riêng ở Quy trình duyệt). Không đổi sau khi tạo loại để số liệu cũ không lệch.
+ */
+export const BUSINESS_PLAN_COST_TREATMENTS = ['COST', 'DISCOUNT', 'EXTERNAL'] as const;
+export type BusinessPlanCostTreatment = (typeof BUSINESS_PLAN_COST_TREATMENTS)[number];
+export const BUSINESS_PLAN_COST_TREATMENT_LABELS: Readonly<Record<BusinessPlanCostTreatment, string>> = {
+  COST: 'Chi phí thường',
+  DISCOUNT: 'Chiết khấu, giảm giá cho khách',
+  EXTERNAL: 'Chi phí đối ngoại',
 };
+
+export interface BusinessPlanCostKindDef {
+  readonly code: BusinessPlanCostKind;
+  readonly label: string;
+  readonly treatment: BusinessPlanCostTreatment;
+  /** Tắt thì không chọn được cho dòng mới; dòng cũ vẫn hiện tên. */
+  readonly active: boolean;
+}
+
+/** Danh sách khi công ty chưa cấu hình. */
+export const DEFAULT_BUSINESS_PLAN_COST_KINDS: readonly BusinessPlanCostKindDef[] = [
+  { code: 'DISCOUNT', label: 'Chiết khấu', treatment: 'DISCOUNT', active: true },
+  { code: 'PRICE_REDUCTION', label: 'Giảm giá', treatment: 'DISCOUNT', active: true },
+  { code: 'SUBCONTRACT', label: 'Thầu phụ', treatment: 'COST', active: true },
+  { code: 'OTHER', label: 'Chi phí khác', treatment: 'COST', active: true },
+];
+
+export function businessPlanCostKindLabel(kinds: readonly BusinessPlanCostKindDef[], code: BusinessPlanCostKind): string {
+  return (
+    kinds.find((kind) => kind.code === code)?.label ?? DEFAULT_BUSINESS_PLAN_COST_KINDS.find((kind) => kind.code === code)?.label ?? code
+  );
+}
 
 export const BUSINESS_PLAN_STATUSES = ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED'] as const;
 export type BusinessPlanStatus = (typeof BUSINESS_PLAN_STATUSES)[number];
@@ -114,6 +143,8 @@ export interface BusinessPlanDetail {
   readonly rounds: readonly BusinessPlanRound[];
   /** Sửa được: PAKD đang soạn hoặc bị từ chối, và phiên bản báo giá còn Nháp. */
   readonly editable: boolean;
+  /** Lập lại được: PAKD đã duyệt và phiên bản báo giá còn Nháp (đưa về đang soạn để sửa rồi trình lại). */
+  readonly reopenable?: boolean;
   /** So với PAKD đã duyệt gần nhất của phiên bản trước; rỗng khi chưa có hoặc không có quyền xem giá vốn. */
   readonly deviation: BusinessPlanDeviation | null;
   readonly createdAt: string;
@@ -141,6 +172,59 @@ export interface BusinessPlanVersionRequest {
 
 export interface BusinessPlanDecisionRequest extends BusinessPlanVersionRequest {
   readonly reason?: string | null;
+}
+
+/** Lập lại PAKD đã duyệt khi báo giá còn Nháp; phải ghi lý do. */
+export type BusinessPlanReopenRequest = BusinessPlanDecisionRequest;
+
+// ---------------------------------------------------------------------------
+// Quy định của công ty về PAKD (Cấu hình → Quy trình bán hàng)
+// ---------------------------------------------------------------------------
+
+/**
+ * `OFF`: công ty không dùng PAKD (báo giá đi thẳng trình duyệt); `OPTIONAL`: lập khi cần, đi cùng báo giá (mặc định, như trước);
+ * `REQUIRED`: phải có PAKD đã duyệt rồi mới trình duyệt được báo giá.
+ */
+export const BUSINESS_PLAN_MODES = ['OFF', 'OPTIONAL', 'REQUIRED'] as const;
+export type BusinessPlanMode = (typeof BUSINESS_PLAN_MODES)[number];
+export const BUSINESS_PLAN_MODE_LABELS: Readonly<Record<BusinessPlanMode, string>> = {
+  OFF: 'Không dùng',
+  OPTIONAL: 'Tuỳ chọn',
+  REQUIRED: 'Bắt buộc duyệt trước báo giá',
+};
+
+export interface BusinessPlanProcessSettings {
+  readonly mode: BusinessPlanMode;
+  /** Chỉ khi `REQUIRED`: áp cho các loại báo giá này; rỗng là mọi loại. */
+  readonly requiredQuoteTypeIds: readonly string[];
+  /** Chỉ khi `REQUIRED`: áp từ giá trị chưa VAT này trở lên; rỗng là mọi giá trị. */
+  readonly requiredMinAmount: number | null;
+  /** Tỷ suất lợi nhuận tối thiểu của PAKD (%), để báo "Đảm bảo / Không đảm bảo" và làm điều kiện duyệt; rỗng là không xét. */
+  readonly minMarginPercent: number | null;
+  readonly costKinds: readonly BusinessPlanCostKindDef[];
+}
+
+export const DEFAULT_BUSINESS_PLAN_PROCESS_SETTINGS: BusinessPlanProcessSettings = {
+  mode: 'OPTIONAL',
+  requiredQuoteTypeIds: [],
+  requiredMinAmount: null,
+  minMarginPercent: null,
+  costKinds: DEFAULT_BUSINESS_PLAN_COST_KINDS,
+};
+
+export const BUSINESS_PLAN_COST_KINDS_MAX = 30;
+
+/** Quy định PAKD áp cho một phiên bản báo giá (kèm chi tiết báo giá). */
+export interface QuoteBusinessPlanGate {
+  readonly mode: BusinessPlanMode;
+  /** Phiên bản này phải có PAKD đã duyệt mới trình duyệt được. */
+  readonly required: boolean;
+  /** Vì sao chưa trình duyệt được báo giá (câu cho người dùng, không kèm số giá vốn); rỗng là không vướng. */
+  readonly blocker: string | null;
+  /** PAKD trình riêng của phiên bản đang duyệt theo luồng nào; rỗng là duyệt trực tiếp trong Kinh doanh. */
+  readonly flowName: string | null;
+  /** Phiên bản báo giá có PAKD đã duyệt đang áp dụng: chính phiên bản này, không thì phiên bản trước gần nhất; rỗng là chưa có. */
+  readonly approvedVersionNo: number | null;
 }
 
 // ---------------------------------------------------------------------------
