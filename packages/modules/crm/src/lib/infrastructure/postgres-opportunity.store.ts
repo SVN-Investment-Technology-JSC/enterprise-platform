@@ -36,7 +36,7 @@ import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import { writeCrmOutbox } from './crm-outbox.js';
 import { declineQuotesForLostOpportunity, ensureDraftQuoteForOpportunity, insertQuote } from './postgres-quote.store.js';
 import type { CrmDatabase } from './crm.database.js';
-import { SqlConditions, cursorAt, nameSearchCondition, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
+import { prefixPattern, SqlConditions, cursorAt, nameSearchCondition, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
 interface OpportunityRow {
   id: string;
@@ -1083,9 +1083,14 @@ async function recordStageChange(client: CrmSqlClient, opportunityId: string, ch
   });
 }
 
-/** Chuỗi chỉ có ký tự đặc biệt (`%`, `_`) vẫn là điều kiện tìm, không bị bỏ qua. */
+/**
+ * Tìm theo tên dự án, tên khách (gõ lẫn cả hai được) hoặc đầu mã khách. Chuỗi chỉ có ký tự đặc biệt (`%`, `_`) vẫn là
+ * điều kiện tìm, không bị bỏ qua.
+ */
 function addNameSearch(where: SqlConditions, q: string | undefined): void {
-  if (q) where.add(nameSearchCondition(where, 'o.name', q));
+  if (!q) return;
+  const name = nameSearchCondition(where, "concat_ws(' ', o.name, c.name)", q);
+  where.add(`(${name} OR lower(c.code) LIKE ${where.param(prefixPattern(q.toLowerCase()))})`);
 }
 
 function opportunityValues(record: OpportunityRecord): unknown[] {

@@ -154,7 +154,7 @@ export function OpportunitiesPage({
               </div>
             }
           >
-            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo tên dự án bán hàng…" aria-label="Tìm dự án bán hàng" />
+            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo tên dự án, tên khách, mã khách…" aria-label="Tìm dự án bán hàng" />
             <FilterItem wide>
               <PersonSelect people={people} currentUserId={currentUserId} value={ownerUserId} placeholder="Mọi người phụ trách" onChange={setOwnerUserId} />
             </FilterItem>

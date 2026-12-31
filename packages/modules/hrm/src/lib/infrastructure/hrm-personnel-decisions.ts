@@ -18,6 +18,7 @@ import {
 import type { Pool, PoolClient } from 'pg';
 import {
   DECISION_TYPES,
+  DECISION_TYPE_LABELS,
   type DecisionType,
   blocksOtherDecisions,
   carriesAllowances,
@@ -61,20 +62,6 @@ type Row = Record<string, any>;
 
 const TODAY_SQL = `(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
 const OPEN_STATUSES = ['DRAFT', 'APPROVED', 'APPLY_PENDING'];
-const DECISION_TITLES: Record<string, string> = {
-  APPOINT: 'Bổ nhiệm',
-  PROMOTE: 'Thăng chức',
-  TRANSFER: 'Điều chuyển',
-  CONCURRENT: 'Kiêm nhiệm',
-  DISMISS: 'Miễn nhiệm',
-  REVOKE: 'Bãi nhiệm',
-  CHANGE_MANAGER: 'Đổi quản lý trực tiếp',
-  SALARY_ADJUST: 'Điều chỉnh lương',
-  REWARD: 'Khen thưởng',
-  DISCIPLINE: 'Kỷ luật',
-  RECEPTION: 'Tiếp nhận',
-  TERMINATION: 'Chấm dứt HĐLĐ',
-};
 
 const INACTIVE_EMPLOYMENT = ['RESIGNED', 'TERMINATED'];
 
@@ -365,7 +352,7 @@ export async function listCareerEvents(
         id: r.id,
         source: 'DECISION',
         kind: r.decision_type,
-        title: DECISION_TITLES[r.decision_type as string] ?? 'Quyết định nhân sự',
+        title: DECISION_TYPE_LABELS[r.decision_type as DecisionType] ?? 'Quyết định nhân sự',
         effectiveDate: isoDate(r.effective_date),
         endDate: null,
         positionName: r.to_position_name ?? r.from_position_name ?? null,
