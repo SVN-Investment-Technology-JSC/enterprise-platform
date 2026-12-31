@@ -81,7 +81,7 @@ integration('Thông báo: mã hoá nội dung khi lưu (PostgreSQL)', () => {
     setMessageCryptoConfigForTests(null);
     await pool?.end();
     if (!/^notification_test_[a-f0-9]{32}$/.test(databaseName)) throw new Error('Unsafe test database name');
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     await admin?.end();
   }, 60_000);
 

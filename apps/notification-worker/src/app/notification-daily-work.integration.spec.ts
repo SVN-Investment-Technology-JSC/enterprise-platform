@@ -54,7 +54,7 @@ const root = resolve(process.cwd(), '../..');
 
   afterAll(async () => {
     await pool?.end();
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     await admin?.end();
   }, 60_000);
 
