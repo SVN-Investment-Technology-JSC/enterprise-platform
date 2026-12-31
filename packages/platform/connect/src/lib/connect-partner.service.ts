@@ -1,4 +1,5 @@
 import {
+  CONNECT_ALIAS_MAX_LENGTH,
   CONNECT_FEATURE_KEY,
   CONNECT_PARTNER_ERRORS,
   CONNECT_PARTNER_MAX_TENANTS,
@@ -38,6 +39,8 @@ export interface PartnerStaff {
 
 /** Phiên khách do cầu nối tạo ở DB của doanh nghiệp B: không có thẻ nào được cấp ra ngoài (refresh là chuỗi ngẫu nhiên bỏ đi), không hết hạn theo thời gian thực tế. */
 const BRIDGE_SESSION_DAYS = 3650;
+/** Tên mặc định khi ERP không có họ tên: không dùng để ghi đè tên khách. */
+const ERP_FALLBACK_NAME = 'Người dùng ERP';
 export const bridgeUserAgent = (tenantSlug: string): string => `SVN ERP (${tenantSlug})`.slice(0, 300);
 
 const partnerError = (status: HttpStatus, code: string, message: string) => new HttpException({ statusCode: status, code, message }, status);
@@ -59,7 +62,7 @@ export class ConnectPartnerBridge {
     private readonly platform: ConnectPlatformStore,
     private readonly auth: ConnectAuthService,
     private readonly accounts: Pick<ConnectAccountService, 'joinCompany' | 'limitShortCode' | 'resolveInviteCode'>,
-    private readonly accountStore: Pick<ConnectAccountStore, 'byId'>,
+    private readonly accountStore: Pick<ConnectAccountStore, 'byId'> & Partial<Pick<ConnectAccountStore, 'updateProfile'>>,
     private readonly databases: ConnectDatabases,
     private readonly otp: Pick<ConnectOtpService, 'tenantOrThrow' | 'throttle' | 'hashIp'>,
     private readonly customers: Pick<ConnectCustomerService, 'list'>,
@@ -74,7 +77,7 @@ export class ConnectPartnerBridge {
       throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (ERP Connect).');
     }
     if (!(await this.links.isReady())) throw partnerError(HttpStatus.SERVICE_UNAVAILABLE, CONNECT_PARTNER_ERRORS.notReady, 'Máy chủ chưa cập nhật CSDL cho tính năng này (platform 0043). Vui lòng thử lại sau.');
-    return { tenantId: principal.tenantId, tenantSlug: principal.tenantSlug, userId: principal.userId, displayName: (principal.displayName || '').trim() || 'Người dùng ERP' };
+    return { tenantId: principal.tenantId, tenantSlug: principal.tenantSlug, userId: principal.userId, displayName: (principal.displayName || '').trim() || ERP_FALLBACK_NAME };
   }
 
   requireCsrf(request: Request): void {
@@ -106,13 +109,14 @@ export class ConnectPartnerBridge {
   private async openSession(tenant: TenantRef, identityId: string, accountId: string, staff: PartnerStaff, context: OtpRequestContext): Promise<CustomerPrincipal> {
     const db = await this.databases.pool(tenant.id);
     const userAgent = bridgeUserAgent(staff.tenantSlug);
-    const account = (await db.query<{ display_name: string; status: string; identity_id: string | null }>(
-      `SELECT display_name, status, identity_id FROM connect_schema.customer_accounts WHERE id = $1`,
+    const account = (await db.query<{ display_name: string; status: string; identity_id: string | null; created_by_user_id: string | null }>(
+      `SELECT display_name, status, identity_id, created_by_user_id FROM connect_schema.customer_accounts WHERE id = $1`,
       [accountId],
     )).rows[0];
     if (!account || account.identity_id !== identityId) throw notMember();
     if (account.status === 'blocked') throw ConnectAuthService.accountLocked();
     if (account.status !== 'active') throw notMember();
+    const displayName = await this.syncErpName(tenant.id, db, identityId, accountId, account, staff, clientIp(context.ip));
     const live = async (q: store.Db) => (await q.query<{ id: string }>(
       `SELECT id FROM connect_schema.customer_sessions WHERE account_id = $1 AND user_agent = $2 AND identity_session_id IS NULL AND revoked_at IS NULL AND expires_at > now()
         ORDER BY created_at DESC LIMIT 1`,
@@ -140,7 +144,43 @@ export class ConnectPartnerBridge {
       }
     }
     void store.touchAccount(db, accountId).catch(() => undefined);
-    return { kind: 'customer', tenantId: tenant.id, accountId, sessionId, displayName: account.display_name };
+    return { kind: 'customer', tenantId: tenant.id, accountId, sessionId, displayName };
+  }
+
+  /**
+   * Khách là người dùng ERP: tên mọi người ở doanh nghiệp B thấy là HỌ TÊN THẬT trên ERP của họ (cập nhật mỗi lần qua cầu nối nếu khác, kể cả khi họ đổi tên ở ERP).
+   * Tên nhân viên B gõ lúc tạo sẵn khách (vd "Trinh D6", "Chị Ngọc (POSO)") không mất: thành TÊN GỢI NHỚ RIÊNG của chính nhân viên đó (như Zalo, chỉ người đó thấy),
+   * trừ khi người đó đã tự đặt tên gợi nhớ khác. Danh tính khách (dùng chung mọi doanh nghiệp) cũng lấy tên ERP. Trả tên hiện tại của tài khoản.
+   */
+  private async syncErpName(
+    tenantId: string,
+    db: store.Db,
+    identityId: string,
+    accountId: string,
+    account: { readonly display_name: string; readonly created_by_user_id: string | null },
+    staff: PartnerStaff,
+    ip: string | null,
+  ): Promise<string> {
+    const name = staff.displayName.replace(/\s+/g, ' ').trim().slice(0, 80);
+    const old = (account.display_name ?? '').trim();
+    if (!name || name === ERP_FALLBACK_NAME || name === old) return account.display_name;
+    await this.databases.transaction(tenantId, async (tx) => {
+      if (account.created_by_user_id && old && (await store.hasColumn(tx, 'conversation_prefs', 'alias'))) {
+        const direct = await directOf(tx, accountId);
+        if (direct) {
+          await tx.query(`INSERT INTO connect_schema.conversation_prefs (conversation_id, participant_type, participant_id) VALUES ($1, 'staff', $2) ON CONFLICT DO NOTHING`, [direct.id, account.created_by_user_id]);
+          await tx.query(
+            `UPDATE connect_schema.conversation_prefs SET alias = $3, updated_at = now()
+              WHERE conversation_id = $1 AND participant_type = 'staff' AND participant_id = $2 AND (alias IS NULL OR btrim(alias) = '')`,
+            [direct.id, account.created_by_user_id, old.slice(0, CONNECT_ALIAS_MAX_LENGTH)],
+          );
+        }
+      }
+      await tx.query(`UPDATE connect_schema.customer_accounts SET display_name = $2, updated_at = now() WHERE id = $1 AND display_name IS DISTINCT FROM $2`, [accountId, name]);
+      await store.audit(tx, { actorType: 'system', actorId: null, action: 'customer.erp-name', targetType: 'customer', targetId: accountId, detail: { from: old, to: name, aliasFor: account.created_by_user_id }, ip });
+    });
+    await this.accountStore.updateProfile?.(identityId, { displayName: name }).catch(() => undefined);
+    return name;
   }
 
   /** Doanh nghiệp + lời mời cho hộp "Tham gia <doanh nghiệp>?" (trước khi bấm). Giới hạn theo người dùng. */

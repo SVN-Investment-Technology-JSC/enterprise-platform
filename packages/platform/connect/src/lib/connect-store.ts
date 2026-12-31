@@ -1177,6 +1177,43 @@ export async function staffNames(db: Db, ids: readonly string[]): Promise<Map<st
   return map;
 }
 
+/**
+ * Tên gợi nhớ RIÊNG của một nhân viên cho các khách (như Zalo: chỉ người đặt thấy, thấy ở mọi chỗ — danh sách, thành viên nhóm, người gửi, chờ duyệt). Lưu ở
+ * `conversation_prefs.alias` của nhân viên đó trên hội thoại 1-1 của khách (kênh chính, hoặc 1-1 riêng với chính nhân viên đó). DB chưa có cột (core 0070): rỗng.
+ */
+export async function staffCustomerAliases(db: Db, staffId: string, customerIds: readonly string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = [...new Set(customerIds.filter(Boolean))];
+  if (!staffId || unique.length === 0) return map;
+  try {
+    const result = await db.query<{ customer_id: string; alias: string }>(
+      `SELECT DISTINCT ON (c.customer_id) c.customer_id, p.alias
+         FROM connect_schema.conversations c
+         JOIN connect_schema.conversation_prefs p ON p.conversation_id = c.id AND p.participant_type = 'staff' AND p.participant_id = $1
+        WHERE c.kind = 'direct' AND c.customer_id = ANY($2::uuid[]) AND (c.peer_staff_id IS NULL OR c.peer_staff_id = $1)
+          AND p.alias IS NOT NULL AND btrim(p.alias) <> ''
+        ORDER BY c.customer_id, (c.peer_staff_id IS NULL), p.updated_at DESC`,
+      [staffId, unique],
+    );
+    for (const row of result.rows) map.set(row.customer_id, row.alias.trim());
+  } catch (error) {
+    if (!isMissingColumn(error)) throw error;
+  }
+  return map;
+}
+
+/** Đổi tên khách trong danh sách người theo tên gợi nhớ riêng của nhân viên đang xem (khách xem thì giữ nguyên). */
+export async function applyStaffAliases<T extends { readonly id: string; readonly type: 'staff' | 'customer'; readonly displayName: string }>(
+  db: Db,
+  viewer: { readonly type: string; readonly id: string },
+  people: readonly T[],
+): Promise<T[]> {
+  if (viewer.type !== 'staff') return [...people];
+  const aliases = await staffCustomerAliases(db, viewer.id, people.filter((p) => p.type === 'customer').map((p) => p.id));
+  if (aliases.size === 0) return [...people];
+  return people.map((p) => (p.type === 'customer' && aliases.has(p.id) ? { ...p, displayName: aliases.get(p.id) as string } : p));
+}
+
 export async function activeStaffIds(db: Db, ids: readonly string[]): Promise<Set<string>> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return new Set();

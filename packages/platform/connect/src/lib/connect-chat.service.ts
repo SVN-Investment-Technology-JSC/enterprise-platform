@@ -199,7 +199,7 @@ export class ConnectChat {
 
   /* ----------------------------------- Dựng DTO ----------------------------------- */
 
-  private async peopleOf(db: store.Db, participants: Awaited<ReturnType<typeof store.activeParticipants>>, extra: Array<{ type: 'staff' | 'customer'; id: string; name: string }> = []): Promise<ConnectPerson[]> {
+  private async peopleOf(db: store.Db, viewer: Viewer, participants: Awaited<ReturnType<typeof store.activeParticipants>>, extra: Array<{ type: 'staff' | 'customer'; id: string; name: string }> = []): Promise<ConnectPerson[]> {
     const names = await store.staffNames(db, participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id));
     const people = new Map<string, ConnectPerson>();
     for (const m of participants) {
@@ -207,7 +207,8 @@ export class ConnectChat {
     }
     // Người đã rời nhóm vẫn còn tin cũ: tên lấy từ tên chụp lúc gửi.
     for (const e of extra) if (e.id && !people.has(e.id)) people.set(e.id, { id: e.id, type: e.type, displayName: e.name || (e.type === 'staff' ? 'Nhân viên' : 'Khách') });
-    return [...people.values()];
+    // Nhân viên xem: khách mình đã đặt tên gợi nhớ thì hiện tên gợi nhớ (chỉ mình thấy).
+    return store.applyStaffAliases(db, viewer, [...people.values()]);
   }
 
   /** Dựng danh sách `ConnectConversationView` cho nhiều hội thoại của một người xem (gom truy vấn, không N+1 theo số tin). */
@@ -265,6 +266,8 @@ export class ConnectChat {
     const posters = viewer.type === 'customer' ? await this.staffPosters(db, ids) : null;
     const staffIds = [...allParticipants.filter((p) => p.participant_type === 'staff').map((p) => p.participant_id), ...rows.flatMap((r) => [r.assigned_user_id ?? '', r.peer_staff_id ?? ''])];
     const names = await store.staffNames(db, staffIds);
+    // Nhân viên xem: tên gợi nhớ riêng của mình cho các khách (như Zalo).
+    const aliases = viewer.type === 'staff' ? await store.staffCustomerAliases(db, viewer.id, allParticipants.filter((p) => p.participant_type === 'customer').map((p) => p.participant_id)) : new Map<string, string>();
     const tenantName = await this.tenantName(tenantId);
     const out: ConnectConversationView[] = [];
     for (const id of ids) {
@@ -295,7 +298,7 @@ export class ConnectChat {
         lastMessageAt: store.iso(lastRow?.created_at ?? row.last_message_at), createdAt: store.iso(row.created_at) as string, avatarVersion: row.avatar_version,
         canManage: row.kind === 'group' ? isChatGroupAdmin(mineRole) || Boolean(viewer.groupAdmin && viewer.type === 'staff') : false,
         groupSettings: { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(row.group_settings as object) },
-        people: people.map((p) => ({ id: p.participant_id, type: p.participant_type, displayName: p.participant_type === 'staff' ? (names.get(p.participant_id) ?? 'Nhân viên') : (p.display_name ?? 'Khách') })),
+        people: people.map((p) => ({ id: p.participant_id, type: p.participant_type, displayName: p.participant_type === 'staff' ? (names.get(p.participant_id) ?? 'Nhân viên') : (aliases.get(p.participant_id) ?? p.display_name ?? 'Khách') })),
         // Tên gợi nhớ của CHÍNH người xem (mỗi người một dòng `conversation_prefs`), chỉ hội thoại 1-1.
         alias: row.kind === 'direct' ? (pref?.alias ?? null) : null,
         dissolvedAt: store.iso(row.dissolved_at),
@@ -519,7 +522,7 @@ export class ConnectChat {
     const [conversation] = await this.conversationViews(tenantId, viewer, [access.conversation.id]);
     const posters = viewer.type === 'customer' && access.conversation.kind === 'direct' ? await this.staffPosters(db, [access.conversation.id]) : null;
     const participants = await store.activeParticipants(db, access.conversation.id);
-    const people = await this.peopleOf(db, posters ? participants.filter((m) => m.participant_type !== 'staff' || posters.has(`${access.conversation.id}:${m.participant_id}`)) : participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
+    const people = await this.peopleOf(db, viewer, posters ? participants.filter((m) => m.participant_type !== 'staff' || posters.has(`${access.conversation.id}:${m.participant_id}`)) : participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
     const reads = (await db.query<{ participant_id: string; participant_type: string; last_read_seq: string; updated_at: Date; delivered_at: Date | null }>(`SELECT participant_id, participant_type, last_read_seq::text, updated_at, delivered_at FROM connect_schema.reads WHERE conversation_id = $1`, [access.conversation.id])).rows;
     // Khách tắt "Hiện 'Đã xem'": người khác không thấy vị trí đã đọc của khách đó (vẫn thấy "Đã nhận").
     const privacy = await this.privacy.of(tenantId, db, participants.filter((m) => m.participant_type === 'customer' && m.participant_id !== viewer.id).map((m) => m.participant_id));

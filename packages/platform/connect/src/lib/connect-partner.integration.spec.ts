@@ -105,6 +105,51 @@ integration('ERP Connect: tài khoản ERP làm khách của doanh nghiệp khá
     expect(page.messages.some((m) => m.body === 'Chào anh Minh')).toBe(true);
   });
 
+  it('tên khách là người dùng ERP: mọi người ở B thấy họ tên thật trên ERP; tên nhân viên gõ lúc tạo sẵn thành tên gợi nhớ riêng của chính người đó (như Zalo)', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const hoang = await owner(b, 'Hà Nguyên Hoàng');
+    const khac = await owner(b, 'Trần Quốc Khánh');
+    const made = await h.staff.createCustomer(hoang, { displayName: 'Trinh D6' }, b.slug);
+    const trinh = await partnerStaff(a, 'Phan Huỳnh Uyên Trinh');
+    const joined = await bridge.join(trinh, { tenantCode: b.slug, invitationCode: made.code }, CTX(freshIp()));
+    expect(joined.customerId).toBe(made.customer.id);
+    const account = (await b.pool.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [made.customer.id])).rows[0];
+    expect(account.display_name).toBe('Phan Huỳnh Uyên Trinh');
+    const link = await links.activeByUser(a.id, trinh.userId);
+    expect((await h.platformPool.query<{ display_name: string }>(`SELECT display_name FROM connect_platform_schema.connect_identities WHERE id = $1`, [link?.identity_id])).rows[0].display_name).toBe('Phan Huỳnh Uyên Trinh');
+
+    // Người tạo sẵn (anh Hoàng) giữ tên mình đặt làm tên gợi nhớ, ở mọi chỗ; người khác thấy tên thật.
+    const viewOf = async (p: StaffPrincipal) => {
+      const { tenantId, viewer, chat } = await h.staff.chatFor(p);
+      return (await chat.conversationViews(tenantId, viewer, [made.conversationId]))[0];
+    };
+    const mine = await viewOf(hoang);
+    expect(mine.alias).toBe('Trinh D6');
+    expect(mine.people.find((x) => x.id === made.customer.id)?.displayName).toBe('Trinh D6');
+    const other = await viewOf(khac);
+    expect(other.alias).toBeNull();
+    expect(other.title).toBe('Phan Huỳnh Uyên Trinh');
+    expect(other.people.find((x) => x.id === made.customer.id)?.displayName).toBe('Phan Huỳnh Uyên Trinh');
+
+    // Trong nhóm: anh Hoàng thấy tên gợi nhớ ở danh sách tên thành viên và ở hàng chờ duyệt; người khác thấy tên thật.
+    const group = await h.staff.createGroup(hoang, { title: 'Triển khai ERP', staffUserIds: [khac.userId] });
+    await b.pool.query(`INSERT INTO connect_schema.group_join_requests (conversation_id, customer_id, requested_at) VALUES ($1, $2, now())`, [group.id, made.customer.id]);
+    const infoOf = async (p: StaffPrincipal) => {
+      const { tenantId, viewer, chat } = await h.staff.chatFor(p);
+      return chat.groups.info(tenantId, viewer, group.id);
+    };
+    expect((await infoOf(hoang)).joinRequests.map((r) => r.name)).toEqual(['Trinh D6']);
+    expect((await infoOf(khac)).joinRequests.map((r) => r.name)).toEqual(['Phan Huỳnh Uyên Trinh']);
+
+    // Tên gợi nhớ người đó tự đặt sau này không bị ghi đè; đổi tên ở ERP thì mọi người thấy tên mới.
+    const { tenantId, viewer, chat } = await h.staff.chatFor(hoang);
+    await chat.updatePrefs(tenantId, viewer, made.conversationId, { alias: 'Trinh kế toán POSO' });
+    await bridge.principalFor({ ...trinh, displayName: 'Phan Huỳnh Uyên Trinh (KT)' }, b.slug, CTX(freshIp()));
+    expect((await viewOf(hoang)).alias).toBe('Trinh kế toán POSO');
+    expect((await viewOf(khac)).title).toBe('Phan Huỳnh Uyên Trinh (KT)');
+  });
+
   it('B khoá khách → 403 company_blocked; mở khoá thì vào lại (phiên mới); thu hồi liên kết → 404 và phiên ở B bị thu hồi', async () => {
     const a = h.tenants.a;
     const b = h.tenants.b;
