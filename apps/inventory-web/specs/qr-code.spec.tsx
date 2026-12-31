@@ -5,7 +5,7 @@ import { TextEncoder as NodeTextEncoder } from 'util';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import jsQR from 'jsqr';
 import { buildQrMatrix, qrFileName, qrPixels, qrSvgMarkup, qrSvgPath } from '../../../packages/features/inventory/src/lib/qr-code.model';
-import { clampCopies, expandLabels, paginateLabels, labelSizeOf, printCss, QR_LABEL_SIZES } from '../../../packages/features/inventory/src/lib/qr-label.model';
+import { clampCopies, clampSkip, expandLabels, layoutLabelPages, pageCountFor, paginateLabels, labelSizeOf, printCss, QR_LABEL_SIZES } from '../../../packages/features/inventory/src/lib/qr-label.model';
 import { PrintQrDialog } from '../../../packages/features/inventory/src/lib/components/print-qr-dialog';
 
 // jsdom không có TextEncoder (trình duyệt thật có).
@@ -72,6 +72,22 @@ describe('khổ tem và chia trang', () => {
     expect(a4.map((page) => page.length)).toEqual([24, 6]);
   });
 
+  it('nhiều lần chọn dồn chung một lô: 12 tem vào đúng một trang A4, ô bỏ qua để dùng lại tờ dở', () => {
+    const a4 = labelSizeOf('a4-3x8');
+    const labels = Array.from({ length: 12 }, (_, index) => index);
+    expect(layoutLabelPages(labels, a4)).toHaveLength(1);
+    expect(pageCountFor(12, a4)).toBe(1);
+    expect(pageCountFor(12, labelSizeOf('50x30'))).toBe(12);
+    // Bỏ 20 ô đầu: tờ đã in dở còn 4 ô, 12 tem tràn sang trang hai.
+    const skipped = layoutLabelPages(labels, a4, 20);
+    expect(skipped.map((page) => page.length)).toEqual([24, 8]);
+    expect(skipped[0].slice(0, 20).every((cell) => cell === null)).toBe(true);
+    expect(skipped[0].slice(20)).toEqual([0, 1, 2, 3]);
+    expect(clampSkip(99, a4)).toBe(23);
+    expect(clampSkip(-3, a4)).toBe(0);
+    expect(clampSkip(5, labelSizeOf('50x30'))).toBe(0);
+  });
+
   it('có ba khổ và CSS in chỉ in vùng tem đúng khổ giấy', () => {
     expect(QR_LABEL_SIZES.map((size) => size.id)).toEqual(['50x30', '70x40', 'a4-3x8']);
     const css = printCss(labelSizeOf('70x40'), 'root');
@@ -109,6 +125,24 @@ describe('hộp thoại in mã QR', () => {
     expect(screen.getByText('Tổng 30 tem, 30 trang.')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Giấy A4, lưới 3 × 8 (24 tem)'));
     expect(screen.getByText('Tổng 30 tem, 2 trang.')).toBeTruthy();
+  });
+
+  it('khổ cuộn tem tốn nhiều trang: gợi ý dùng A4 và bấm là chuyển khổ', () => {
+    render(<PrintQrDialog items={items} onClose={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Số bản mỗi mã'), { target: { value: '6' } });
+    expect(screen.getByText('Tổng 12 tem, 12 trang.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Dùng Giấy A4/ }));
+    expect(screen.getByText('Tổng 12 tem, 1 trang.')).toBeTruthy();
+    expect(within(screen.getByTestId('qr-preview')).getAllByTestId('qr-page')).toHaveLength(1);
+  });
+
+  it('A4: đặt ô bắt đầu thì bỏ qua các ô đầu trang', () => {
+    render(<PrintQrDialog items={items} onClose={jest.fn()} />);
+    fireEvent.click(screen.getByLabelText('Giấy A4, lưới 3 × 8 (24 tem)'));
+    fireEvent.change(screen.getByLabelText('Bắt đầu từ ô số'), { target: { value: '24' } });
+    const preview = within(screen.getByTestId('qr-preview'));
+    expect(preview.getAllByTestId('qr-blank')).toHaveLength(23);
+    expect(screen.getByText('Tổng 2 tem, 2 trang.')).toBeTruthy();
   });
 
   it('In gọi window.print và có bản in riêng chỉ chứa tem', () => {

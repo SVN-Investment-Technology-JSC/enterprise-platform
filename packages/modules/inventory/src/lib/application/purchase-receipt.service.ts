@@ -27,6 +27,7 @@ import {
   type ProcedureInstanceReader,
   type ProcedurePurchaseOrder,
 } from './procedure-instance-reader.port.js';
+import type { MaterialProposalService } from './material-proposal.service.js';
 import { StockDocumentService } from './stock-document.service.js';
 import { STOCK_DOCUMENT_STORE, type StockDocumentStore } from './stock-document-store.port.js';
 
@@ -61,7 +62,7 @@ interface NormalizedRequest {
 }
 
 /** Gộp dòng mua theo mã vật tư (một hồ sơ có thể ghi cùng mã nhiều dòng). */
-function orderedByMaterial(order: Pick<ProcedurePurchaseOrder, 'lines'>): Map<string, { quantity: number; materialName?: string; unit?: string }> {
+export function orderedByMaterial(order: Pick<ProcedurePurchaseOrder, 'lines'>): Map<string, { quantity: number; materialName?: string; unit?: string }> {
   const merged = new Map<string, { quantity: number; materialName?: string; unit?: string }>();
   for (const line of order.lines) {
     const code = line.materialCode?.trim();
@@ -145,6 +146,7 @@ export class PurchaseReceiptService {
     private readonly inventory: InventoryApplication,
     private readonly stockDocuments: StockDocumentService,
     @Inject(PROCEDURE_INSTANCE_READER) private readonly procedures: ProcedureInstanceReader,
+    private readonly proposals?: MaterialProposalService,
   ) {}
 
   /** Hồ sơ mua còn phải nhập, mới nhất trước; `includeReceived` gồm cả hồ sơ đã nhập đủ. */
@@ -256,6 +258,8 @@ export class PurchaseReceiptService {
       actor.userId,
       { origin: 'procedure_purchase', ...(counterparty ? { counterparty } : {}) },
     );
+    // Đề xuất vật tư gắn hồ sơ này đã nhập đủ thì tự đóng. Lỗi ở đây không làm hỏng phiếu nhập đã ghi sổ.
+    await this.proposals?.settleFulfilledByPurchase(actor.tenantId, request.instanceId).catch(() => undefined);
     return this.result(actor.tenantId, orderCode, request.instanceId, posted.document.id, false, order);
   }
 

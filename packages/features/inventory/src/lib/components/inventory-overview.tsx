@@ -2,25 +2,24 @@
 
 import type { StockDocument } from '@enterprise-platform/contracts-inventory';
 import { formatDate, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRight, ChevronRight, Eye, FilePlus2, RotateCw, TriangleAlert, Warehouse as WarehouseIcon } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleCheck, Eye, ShoppingCart, FilePlus2, RotateCw, TriangleAlert, Warehouse as WarehouseIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { QUEUE_KIND_LABEL, mineCount, type QueueItem } from '../approval-queue.model';
+import { loadApprovalQueue, queueLoadWarning } from '../approval-queue.loader';
 import {
   loadStockDocument,
   loadStockDocuments,
-  loadStockMovements,
   type InventoryLedgerRow,
   type InventoryWorkspace,
 } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
 import {
-  OVERVIEW_TABS,
   lowStockRows,
   rowFromDocument,
-  rowFromEntry,
+  materialDemandRows,
   warehouseSummaries,
   type LowStockRow,
   type OverviewRow,
-  type OverviewTab,
   type WarehouseSummary,
 } from '../inventory-overview.model';
 import { useInventoryPermissions } from '../inventory-permissions';
@@ -30,13 +29,13 @@ import { cn } from '../ui/cn';
 import { DataTable, type DataColumn } from '../ui/data-table';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '../ui/sheet';
 import { useFillViewportHeight } from '../ui/use-fill-viewport';
-import { MovementDetailDrawer } from './movement-detail-drawer';
+import { useUserLabel } from '../user-names';
+import { QueueStatusBadge } from './approval-queue-detail';
 import { StockDocumentDetail } from './stock-document-detail';
-import { DocumentStatusBadge } from './stock-document-parts';
 
 /**
  * Tổng quan Kho: một khung hình, không cuộn trang. Trên cùng là thanh số liệu bấm được; dưới là hai khung cao bằng nhau:
- * bên trái các phiếu kho (Chờ duyệt, Yêu cầu xuất từ đơn bán, Gần đây) có XEM NHANH ngay trên dòng; bên phải các kho
+ * bên trái các phiếu kho cần duyệt của người xem (lấy từ cùng nguồn với hàng đợi Cần xử lý) có XEM NHANH ngay trên dòng; bên phải các kho
  * (bấm để xem nhanh tồn từng kho) và vật tư dưới mức tối thiểu cần bổ sung.
  */
 
@@ -50,6 +49,21 @@ export interface InventoryOverviewProps {
   /** Sau khi ghi sổ từ xem nhanh: nạp lại tồn và sổ cái. */
   readonly onStockChanged?: () => void;
   readonly onRefresh?: () => void;
+}
+
+// ---------------------------------------------------------------- Điều hướng bằng hash
+
+/** Hash các màn đích mà Tổng quan mở thẳng, không qua `onNavigate` (màn Kho tự đọc hash). */
+export const OVERVIEW_HASH = {
+  queue: '#stock/queue',
+  /** Hash cũ vẫn mở Cần xử lý với bộ lọc loại "Phiếu yêu cầu vật tư". */
+  requests: '#stock/demand',
+  warehouse: '#stock/warehouse',
+  purchaseOrders: '#stock/purchase-orders',
+} as const;
+
+function goHash(hash: string) {
+  if (typeof window !== 'undefined') window.location.hash = hash;
 }
 
 // ---------------------------------------------------------------- Khung dùng chung
@@ -207,28 +221,32 @@ function WarehouseQuickView({
 // ---------------------------------------------------------------- Khung phiếu kho
 
 interface Lists {
-  readonly recent: readonly OverviewRow[];
-  readonly pending: readonly OverviewRow[];
   readonly requests: readonly OverviewRow[];
-  readonly pendingCount: number;
+  /** Phiếu yêu cầu xuất đang chờ (có dòng), để cộng nhu cầu theo vật tư. */
+  readonly requestDocuments: readonly StockDocument[];
+  /** Việc đang chờ chính người xem, đúng tab "Chờ tôi xử lý" của hàng đợi Cần xử lý. */
+  readonly queue: readonly QueueItem[];
+  readonly mine: number;
+  /** Nguồn của hàng đợi không tải được (danh sách có thể còn thiếu). */
+  readonly queueWarning?: string;
 }
 
-const DIRECTION_SIGN: Readonly<Record<OverviewRow['direction'], string>> = { in: '+', out: '−', transfer: '⇄ ', adjust: '± ' };
-const DIRECTION_TONE: Readonly<Record<OverviewRow['direction'], string>> = { in: 'text-emerald-700', out: 'text-red-700', transfer: 'text-blue-700', adjust: 'text-amber-700' };
-
-export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovement, onOpenDocument, onStockChanged, onRefresh }: InventoryOverviewProps) {
+export function InventoryOverview({ workspace, onNavigate, onOpenMovement, onOpenDocument, onStockChanged, onRefresh }: InventoryOverviewProps) {
   const permissions = useInventoryPermissions();
+  const userLabel = useUserLabel();
   const capabilities = {
     canWriteTransactions: permissions.canWriteTransactions,
     canApproveDocuments: permissions.canApproveDocuments,
     canReverseDocuments: permissions.canReverseDocuments,
   };
+  const viewer = useMemo(
+    () => ({ canWriteTransactions: permissions.canWriteTransactions, canApproveDocuments: permissions.canApproveDocuments }),
+    [permissions.canWriteTransactions, permissions.canApproveDocuments],
+  );
   const [lists, setLists] = useState<Lists>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-  const [tab, setTab] = useState<OverviewTab>();
   const [quickDoc, setQuickDoc] = useState<StockDocument>();
-  const [legacyRow, setLegacyRow] = useState<InventoryLedgerRow>();
   const [opening, setOpening] = useState<string>();
   const [quickWarehouse, setQuickWarehouse] = useState<{ code: string; onlyLow: boolean }>();
 
@@ -236,145 +254,131 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
     setLoading(true);
     setError(undefined);
     try {
-      const [recent, pending, requests, returns] = await Promise.all([
-        loadStockMovements({ limit: 200 }),
-        loadStockMovements({ status: 'PENDING', limit: 200 }),
+      const [requests, returns, queue] = await Promise.all([
         loadStockDocuments({ docTypes: [...ISSUE_REQUEST_TYPES], status: 'DRAFT', limit: 200 }),
         // Phiếu nhập trả nháp do Bán hàng yêu cầu: danh sách phụ, lỗi thì bỏ qua.
         loadStockDocuments({ docType: 'RECEIPT_SALES_RETURN', status: 'DRAFT', sourceType: 'crm_delivery', limit: 100 }).catch(() => ({ items: [] as StockDocument[] })),
+        // Cùng nguồn và cùng cách dựng với màn Cần xử lý, để hai nơi cho cùng danh sách và cùng số việc.
+        loadApprovalQueue(viewer),
       ]);
+      // Khung này chỉ liệt kê phiếu kho cần duyệt của chính người xem; đề xuất, đơn mua xem ở Cần xử lý.
+      const mine = queue.items.filter((item) => item.bucket === 'MINE' && (item.source.kind === 'DOCUMENT' || item.source.kind === 'ISSUE_REQUEST'));
       setLists({
-        recent: recent.rows.map(rowFromEntry),
-        pending: pending.rows.map(rowFromEntry),
         requests: [...requests.items, ...returns.items].map(rowFromDocument),
-        pendingCount: recent.pendingCount,
+        requestDocuments: requests.items,
+        queue: mine,
+        mine: mineCount(queue.items),
+        queueWarning: queueLoadWarning(queue.failed, undefined, queue.reasons),
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không tải được danh sách phiếu kho.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [viewer]);
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Tab mở sẵn: việc đang chờ trước, không có thì phiếu gần đây. Chỉ chọn một lần; người dùng chọn rồi thì giữ.
-  const activeTab: OverviewTab = tab ?? (lists ? (lists.pending.length > 0 ? 'pending' : lists.requests.length > 0 ? 'requests' : 'recent') : 'pending');
-  const rows = lists?.[activeTab] ?? [];
-
-  const openRow = async (row: OverviewRow) => {
-    if (row.kind === 'document') {
-      setOpening(row.id);
-      try {
-        setQuickDoc(await loadStockDocument(row.id));
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : 'Không mở được chứng từ.');
-      } finally {
-        setOpening(undefined);
-      }
-      return;
+  const openDocument = async (id: string) => {
+    setOpening(id);
+    try {
+      setQuickDoc(await loadStockDocument(id));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'Không mở được chứng từ.');
+    } finally {
+      setOpening(undefined);
     }
-    const entry = ledger.find((item) => item.id === row.id);
-    if (entry) setLegacyRow(entry);
-    else onNavigate('transactions');
+  };
+
+  /** Bấm một việc trong khung Cần xử lý: phiếu kho xem nhanh ngay tại đây, đề xuất và đơn mua mở đúng chỗ trong Cần xử lý. */
+  const openQueueItem = (item: QueueItem) => {
+    if (item.source.kind === 'DOCUMENT' || item.source.kind === 'ISSUE_REQUEST') void openDocument(item.source.document.id);
+    else if (item.source.kind === 'PROPOSAL') goHash('#stock/proposals');
+    else goHash(OVERVIEW_HASH.queue);
   };
 
   const warehouseName = useMemo(() => new Map(workspace.warehouses.map((warehouse) => [warehouse.code, warehouse.name])), [workspace.warehouses]);
-  const unitByCode = useMemo(() => new Map(workspace.materials.map((material) => [material.code, material.unit])), [workspace.materials]);
-  /** Đơn vị của dòng: có sẵn từ chứng từ; dòng gộp từ máy chủ chỉ biết mặt hàng đầu nên chỉ tin khi phiếu có một dòng. */
-  const unitOf = (row: OverviewRow): string | undefined => row.unit ?? (row.lineCount === 1 && row.materialCode ? unitByCode.get(row.materialCode) : undefined);
-  const columns = useMemo<DataColumn<OverviewRow>[]>(
+  const queueColumns = useMemo<DataColumn<QueueItem>[]>(
     () => [
       {
         key: 'doc',
-        header: 'Chứng từ',
-        width: 250,
+        header: 'Mã và nội dung',
+        width: 260,
         minWidth: 190,
-        sortValue: (row) => row.occurredAt,
+        sortValue: (row) => row.code,
         render: (row) => (
           <span className="flex flex-col">
             <span className="break-words text-sm font-semibold text-blue-700">{row.code}</span>
-            <span className="break-words text-xs text-slate-500">{row.typeLabel} · {formatDate(row.date)}</span>
-            {row.sourceType !== 'manual' ? <span className="break-words text-xs text-slate-500">Nguồn: {row.sourceLabel}</span> : null}
+            <span className="break-words text-xs text-slate-500">{row.title}</span>
           </span>
         ),
       },
+      { key: 'kind', header: 'Loại', width: 170, minWidth: 120, sortValue: (row) => QUEUE_KIND_LABEL[row.kind], render: (row) => <span className="text-slate-700">{QUEUE_KIND_LABEL[row.kind]}</span> },
       {
-        key: 'warehouse',
-        header: 'Kho',
-        width: 120,
-        minWidth: 90,
-        sortValue: (row) => row.warehouseCode,
+        key: 'creator',
+        header: 'Người lập',
+        width: 140,
+        minWidth: 100,
+        sortValue: (row) => (row.createdBy ? userLabel(row.createdBy) : ''),
+        render: (row) => (row.createdBy ? userLabel(row.createdBy) : '—'),
+      },
+      { key: 'createdAt', header: 'Thời gian', width: 104, minWidth: 92, sortValue: (row) => row.createdAt, render: (row) => formatDate(row.createdAt) },
+      {
+        key: 'status',
+        header: 'Trạng thái',
+        width: 190,
+        minWidth: 130,
+        sortValue: (row) => row.statusLabel,
         render: (row) => (
-          <span className="flex flex-col">
-            <span className="break-words">{warehouseName.get(row.warehouseCode) ?? row.warehouseCode}</span>
-            {row.targetWarehouseCode ? <span className="break-words text-xs text-slate-500">→ {warehouseName.get(row.targetWarehouseCode) ?? row.targetWarehouseCode}</span> : null}
+          <span className="flex flex-col items-start gap-0.5">
+            <QueueStatusBadge label={row.statusLabel} tone={row.tone} />
+            <span className="break-words text-xs text-slate-500">{row.step}</span>
           </span>
         ),
       },
       {
-        key: 'item',
-        header: 'Vật tư',
-        width: 220,
-        minWidth: 150,
-        sortValue: (row) => row.materialCode,
-        render: (row) =>
-          row.materialCode ? (
-            <span className="flex flex-col">
-              <span className="break-words font-medium">{row.materialCode}{row.lineCount > 1 ? <span className="font-normal text-slate-500"> +{row.lineCount - 1} dòng</span> : null}</span>
-              {row.materialName ? <span className="break-words text-xs text-slate-500">{row.materialName}</span> : null}
-            </span>
-          ) : (
-            <span className="text-slate-400">—</span>
-          ),
-      },
-      {
-        key: 'qty',
-        header: 'Số lượng',
-        width: 104,
-        minWidth: 92,
-        align: 'right',
-        sortValue: (row) => row.quantityTotal,
-        render: (row) =>
-          row.unitMixed ? (
-            <span className="text-slate-400" title="Phiếu có nhiều đơn vị tính, xem chi tiết">—</span>
-          ) : (
-            <span className={cn('font-semibold tabular-nums', DIRECTION_TONE[row.direction])}>{DIRECTION_SIGN[row.direction]}{formatNumber(Math.abs(row.quantityTotal))}</span>
-          ),
-      },
-      {
-        key: 'unit',
-        header: 'ĐVT',
-        width: 80,
-        minWidth: 72,
-        sortValue: (row) => unitOf(row) ?? '',
-        render: (row) => (row.unitMixed ? <span className="text-slate-500">nhiều ĐVT</span> : <span className="text-slate-600">{unitOf(row) || '—'}</span>),
-      },
-      { key: 'status', header: 'Trạng thái', width: 120, minWidth: 108, sortValue: (row) => row.status, render: (row) => <DocumentStatusBadge status={row.status} /> },
-      {
-        key: 'view',
-        header: 'Xem nhanh',
+        key: 'act',
+        header: 'Thao tác',
         label: 'Thao tác',
-        width: 104,
+        width: 110,
         minWidth: 96,
         sortValue: false,
-        render: (row) => (
-          <Button type="button" variant="outline" size="sm" disabled={opening === row.id} aria-label={`Xem nhanh ${row.code}`} onClick={(event) => { event.stopPropagation(); void openRow(row); }}>
-            <Eye size={14} />
-            {opening === row.id ? 'Đang mở…' : 'Xem'}
-          </Button>
-        ),
+        render: (row) => {
+          const documentId = row.source.kind === 'DOCUMENT' || row.source.kind === 'ISSUE_REQUEST' ? row.source.document.id : undefined;
+          const isDocument = documentId !== undefined;
+          const approvable = row.source.kind === 'DOCUMENT' && row.source.document.status === 'PENDING' && permissions.canApproveDocuments;
+          const busy = isDocument && opening === documentId;
+          const label = approvable ? 'Duyệt' : isDocument ? 'Xem' : 'Mở';
+          return (
+            <Button
+              type="button"
+              variant={approvable ? 'default' : 'outline'}
+              size="sm"
+              disabled={busy}
+              aria-label={approvable ? `Duyệt ${row.code}` : isDocument ? `Xem nhanh ${row.code}` : `Mở ${row.code} trong Cần xử lý`}
+              onClick={(event) => {
+                event.stopPropagation();
+                openQueueItem(row);
+              }}
+            >
+              {approvable ? <CircleCheck size={14} /> : <Eye size={14} />}
+              {busy ? 'Đang mở…' : label}
+            </Button>
+          );
+        },
       },
     ],
-    // `openRow` đổi mỗi lần dựng nhưng chỉ dùng sổ cái và hàm điều hướng hiện tại; cột dựng lại khi sổ cái đổi là đủ.
-    [warehouseName, unitByCode, opening, ledger],
+    // `openQueueItem` chỉ dùng hàm điều hướng và nạp chứng từ hiện tại; cột dựng lại khi người dùng hay trạng thái mở đổi là đủ.
+    [userLabel, opening, permissions.canApproveDocuments],
   );
 
   // Số liệu
   const lowRows = useMemo(() => lowStockRows(workspace.stock, workspace.materials, workspace.warehouses), [workspace]);
   const summaries = useMemo(() => warehouseSummaries(workspace.warehouses, workspace.stock, workspace.materials), [workspace]);
   const totalAvailable = workspace.stock.reduce((sum, row) => sum + row.available, 0);
+  const demandRows = useMemo(() => materialDemandRows(lists?.requestDocuments ?? [], workspace.stock, workspace.materials), [lists, workspace.stock, workspace.materials]);
+  const shortDemand = demandRows.filter((row) => row.shortage > 0).length;
   const lowMaterials = new Set(lowRows.map((row) => row.materialCode)).size;
   const missingTasks = workspace.assets.filter((asset) => (asset.taskTemplate?.length ?? 0) === 0).length;
   const activeMaterials = workspace.materials.filter((material) => material.isActive !== false).length;
@@ -422,6 +426,20 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
       { key: 'unit', header: 'ĐVT', width: 76, minWidth: 72, sortValue: (row) => row.unit, render: (row) => <span className="text-slate-600">{row.unit || '—'}</span> },
       { key: 'available', header: 'Còn', width: 72, minWidth: 64, align: 'right', sortValue: (row) => row.available, render: (row) => <span className="font-bold tabular-nums text-red-700">{formatNumber(row.available)}</span> },
       { key: 'min', header: 'Cần', width: 72, minWidth: 64, align: 'right', sortValue: (row) => row.minStock, render: (row) => <span className="tabular-nums text-slate-700">{formatNumber(row.minStock)}</span> },
+      {
+        key: 'buy',
+        header: 'Thao tác',
+        label: 'Thao tác',
+        width: 96,
+        minWidth: 90,
+        sortValue: false,
+        render: (row) => (
+          <Button type="button" variant="outline" size="sm" aria-label={`Mua bổ sung ${row.materialCode}`} onClick={(event) => { event.stopPropagation(); goHash(OVERVIEW_HASH.purchaseOrders); }}>
+            <ShoppingCart size={14} />
+            Mua
+          </Button>
+        ),
+      },
     ],
     [warehouseName],
   );
@@ -442,6 +460,11 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
             <RotateCw size={14} className={loading ? 'animate-spin' : undefined} />
             {loading ? 'Đang làm mới…' : 'Làm mới'}
           </Button>
+          <Button type="button" variant="outline" onClick={() => goHash(OVERVIEW_HASH.queue)}>
+            <CircleCheck size={14} />
+            Cần xử lý
+            {lists && lists.mine > 0 ? <span className="rounded-full bg-amber-500 px-1.5 text-xs font-semibold tabular-nums text-white">{lists.mine}</span> : null}
+          </Button>
           {onOpenMovement ? (
             <Button type="button" onClick={onOpenMovement}>
               <FilePlus2 size={14} />
@@ -451,40 +474,28 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
         </div>
       </div>
 
-      <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:grid-cols-5 lg:divide-y-0">
-        <Stat label="Tồn khả dụng" value={formatNumber(totalAvailable)} tone="slate" sub={`${formatNumber(activeMaterials)} mã vật tư · ${workspace.warehouses.length} kho`} onClick={() => onNavigate('stock')} />
+      <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:grid-cols-6 lg:divide-y-0">
+        <Stat label="Tồn khả dụng" value={formatNumber(totalAvailable)} tone="slate" sub={`${formatNumber(activeMaterials)} mã vật tư · ${workspace.warehouses.length} kho`} onClick={() => goHash(OVERVIEW_HASH.warehouse)} />
         <Stat label="Dưới mức tối thiểu" value={formatNumber(lowRows.length)} tone={lowRows.length > 0 ? 'red' : 'green'} sub={lowRows.length === 0 ? 'Không có vật tư thiếu' : `${lowMaterials} vật tư cần bổ sung`} onClick={() => onNavigate('reorder')} />
-        <Stat label="Chờ duyệt" value={lists ? formatNumber(lists.pendingCount) : '—'} tone={lists && lists.pendingCount > 0 ? 'amber' : 'green'} sub={permissions.canApproveDocuments ? 'Bạn có quyền duyệt' : 'Chờ người có quyền duyệt'} onClick={() => setTab('pending')} />
-        <Stat label="Yêu cầu xuất từ đơn bán" value={lists ? formatNumber(lists.requests.length) : '—'} tone={lists && lists.requests.length > 0 ? 'blue' : 'green'} sub="Phiếu nháp Bán hàng gửi sang" onClick={() => setTab('requests')} />
+        <Stat label="Chờ tôi xử lý" value={lists ? formatNumber(lists.mine) : '—'} tone={lists && lists.mine > 0 ? 'amber' : 'green'} sub={lists && lists.mine === 0 ? 'Không có việc chờ bạn' : 'Phiếu, đề xuất, đơn mua đang chờ bạn'} onClick={() => goHash(OVERVIEW_HASH.queue)} />
+        <Stat label="Yêu cầu xuất từ đơn bán" value={lists ? formatNumber(lists.requests.length) : '—'} tone={lists && lists.requests.length > 0 ? 'blue' : 'green'} sub="Phiếu nháp Bán hàng gửi sang" onClick={() => goHash(OVERVIEW_HASH.requests)} />
+        <Stat
+          label="Nhu cầu vật tư"
+          value={lists ? formatNumber(demandRows.length) : '—'}
+          tone={shortDemand > 0 ? 'red' : demandRows.length > 0 ? 'blue' : 'green'}
+          sub={!lists ? 'Đang tải' : demandRows.length === 0 ? 'Không có yêu cầu đang chờ' : shortDemand > 0 ? `${shortDemand} vật tư không đủ tồn` : 'Tồn đủ cho mọi yêu cầu'}
+          onClick={() => goHash(OVERVIEW_HASH.requests)}
+        />
         <Stat label="Vật tư lắp đặt" value={formatNumber(workspace.assets.length)} tone={missingTasks > 0 ? 'amber' : 'slate'} sub={missingTasks > 0 ? `${missingTasks} chưa có đầu việc` : 'Đều đã có đầu việc'} onClick={() => onNavigate('assets')} />
       </div>
 
       <div ref={gridRef} className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="min-h-[28rem] xl:min-h-0">
           <Panel
-            title="Phiếu kho"
+            title="Phiếu kho cần duyệt"
             icon={<FilePlus2 size={16} className="text-slate-400" />}
             className="h-full"
-            aside={
-              <div role="tablist" aria-label="Nhóm phiếu" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-                {OVERVIEW_TABS.map((entry) => {
-                  const count = entry.id === 'pending' ? (lists?.pendingCount ?? lists?.pending.length) : lists?.[entry.id].length;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === entry.id}
-                      className={cn('inline-flex cursor-pointer items-center gap-1.5 rounded-md border-0 px-2.5 py-1 text-xs font-semibold transition-colors', activeTab === entry.id ? 'bg-white text-slate-900 shadow-sm' : 'bg-transparent text-slate-600 hover:text-slate-900')}
-                      onClick={() => setTab(entry.id)}
-                    >
-                      {entry.label}
-                      {count !== undefined && entry.id !== 'recent' ? <span className={cn('rounded-full px-1.5 text-xs tabular-nums', activeTab === entry.id ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700')}>{count}</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
-            }
+            aside={lists ? <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold tabular-nums text-white" aria-label={`${lists.queue.length} phiếu cần duyệt`}>{lists.queue.length}</span> : undefined}
           >
             {error ? (
               <div role="alert" className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
@@ -492,19 +503,22 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
                 <Button type="button" variant="outline" size="sm" onClick={() => void load()}>Thử lại</Button>
               </div>
             ) : null}
+            {lists?.queueWarning ? (
+              <p role="alert" className="mx-3 mb-2 mt-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{lists.queueWarning}</p>
+            ) : null}
             <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-              <DataTable<OverviewRow>
-                tableId={`inventory.overview.documents.${activeTab}`}
-                aria-label="Danh sách phiếu kho"
-                columns={columns}
-                rows={rows}
-                rowKey={(row) => `${row.kind}:${row.id}`}
-                onRowClick={(row) => void openRow(row)}
+              <DataTable<QueueItem>
+                tableId="inventory.overview.queue"
+                aria-label="Phiếu kho cần duyệt"
+                columns={queueColumns}
+                rows={lists?.queue ?? []}
+                rowKey={(row) => row.key}
+                onRowClick={openQueueItem}
                 loading={loading}
                 className="min-h-0 flex-1"
                 pagination={{ defaultPageSize: 10 }}
-                empty={activeTab === 'pending' ? 'Không có phiếu nào đang chờ duyệt.' : activeTab === 'requests' ? 'Chưa có yêu cầu xuất nào từ đơn bán.' : 'Chưa có phiếu kho nào.'}
-                footerExtra={<Button type="button" variant="outline" size="sm" onClick={() => onNavigate('transactions')}>Mở Xuất/nhập kho <ArrowRight size={14} /></Button>}
+                empty="Không có phiếu kho nào cần duyệt."
+                footerExtra={<Button type="button" variant="outline" size="sm" onClick={() => goHash(OVERVIEW_HASH.queue)}>Mở Cần xử lý <ArrowRight size={14} /></Button>}
               />
             </div>
           </Panel>
@@ -570,15 +584,14 @@ export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovemen
           onClose={() => setQuickDoc(undefined)}
         />
       ) : null}
-      {legacyRow ? <MovementDetailDrawer transaction={legacyRow} workspace={workspace} ledger={ledger} onClose={() => setLegacyRow(undefined)} onSelectTransaction={setLegacyRow} /> : null}
-      {quickSummary && quickWarehouse ? (
+            {quickSummary && quickWarehouse ? (
         <WarehouseQuickView
           key={`${quickWarehouse.code}:${quickWarehouse.onlyLow}`}
           summary={quickSummary}
           workspace={workspace}
           onlyLow={quickWarehouse.onlyLow}
           onClose={() => setQuickWarehouse(undefined)}
-          onOpenStock={() => { setQuickWarehouse(undefined); onNavigate('stock'); }}
+          onOpenStock={() => { setQuickWarehouse(undefined); goHash(OVERVIEW_HASH.warehouse); }}
         />
       ) : null}
     </div>

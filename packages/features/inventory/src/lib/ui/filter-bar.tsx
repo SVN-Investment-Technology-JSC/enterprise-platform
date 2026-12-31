@@ -138,6 +138,7 @@ export function FilterReset({ onClick }: { readonly onClick: () => void }) {
   return (
     <Button type="button" variant="outline" size="lg" className="shrink-0 rounded-md px-2.5" aria-label="Xoá bộ lọc" title="Xoá bộ lọc" onClick={onClick}>
       <RotateCcw size={14} aria-hidden="true" />
+      Xoá lọc
     </Button>
   );
 }

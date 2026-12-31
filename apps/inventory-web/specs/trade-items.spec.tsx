@@ -7,6 +7,7 @@ import {
   categoryChoices,
   filterTradeItems,
   formatVatRate,
+  importSummary,
   paginate,
   parseImportRows,
   parseVatRateInput,
@@ -22,6 +23,11 @@ const mockRetire = jest.fn();
 const mockReactivate = jest.fn();
 const mockDelete = jest.fn();
 const mockHistory = jest.fn();
+// Không ghi tệp Excel thật khi chạy test.
+jest.mock('xlsx', () => ({
+  utils: { json_to_sheet: () => ({}), book_new: () => ({}), book_append_sheet: () => undefined },
+  writeFile: jest.fn(),
+}));
 
 jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({
   loadTradeItems: () => mockLoadItems(),
@@ -278,7 +284,7 @@ describe('TradeItemsPage', () => {
     expect(headers).toEqual(['', 'Mã', 'Tên', 'Nhóm', 'Phân loại', 'ĐVT', 'Sử dụng', 'Giá', 'Trạng thái']);
     expect(screen.queryByText('Mã cũ')).toBeNull();
     expect(screen.getByRole('button', { name: /Nhập Excel/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Xuất Excel/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Export/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Tạo mới/ })).toBeTruthy();
     expect(screen.getByText('45.000 đ')).toBeTruthy();
     // Mã cũ SALE_ONLY hiển thị bằng nhãn; barcode không còn là cột.
@@ -286,12 +292,21 @@ describe('TradeItemsPage', () => {
     expect(screen.queryByText('893001')).toBeNull();
   });
 
+  it('nút Export mở menu Xuất tất cả và Chọn trường để export', async () => {
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }));
+    expect(await screen.findByText('Xuất tất cả')).toBeTruthy();
+    fireEvent.click(screen.getByText('Chọn trường để export'));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
   it('không có quyền quản lý: chỉ xuất, không nhập hay tạo', async () => {
     render(<TradeItemsPage canManage={false} warehouses={warehouses} />);
     await screen.findByText('Cáp điện', { selector: 'td span' });
     expect(screen.queryByRole('button', { name: /Nhập Excel/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Tạo mới/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Xuất Excel/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Export/ })).toBeTruthy();
   });
 
   it('lọc theo sử dụng, nhóm, phân loại và tìm kiếm', async () => {
@@ -411,8 +426,9 @@ describe('TradeItemsPage', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Mã/), { target: { value: 'vt-vat' } });
     fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Hàng VAT' } });
     fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Cái' } });
-    expect(within(dialog).getByText('Bỏ trống: bên bán tính 10%')).toBeTruthy();
+    expect(within(dialog).getByText(/bên bán tính 10%/)).toBeTruthy();
     const vat = within(dialog).getByLabelText('Thuế suất VAT (%)') as HTMLInputElement;
+    expect(vat.value).toBe('');
     fireEvent.change(vat, { target: { value: '150' } });
     expect(within(dialog).getByRole('alert').textContent).toBe(
       'Thuế suất VAT phải từ 0 đến 100, tối đa 2 chữ số thập phân.',
@@ -426,7 +442,20 @@ describe('TradeItemsPage', () => {
     expect(mockCreate.mock.calls[0][0]).toMatchObject({ code: 'VT-VAT', vatRate: 8.5 });
   });
 
-  it('tạo mới: bỏ trống thuế suất VAT thì không gửi giá trị', async () => {
+  it('tạo mới: không nhập thuế suất VAT thì không gửi giá trị (backend quyết định)', async () => {
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo mới/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tạo hàng hóa' });
+    fireEvent.change(within(dialog).getByLabelText(/^Mã/), { target: { value: 'vt-10' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Hàng 10' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Cái' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo mới' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0][0].vatRate).toBeUndefined();
+  });
+
+  it('tạo mới: xoá trống ô thuế suất VAT thì không gửi giá trị', async () => {
     render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
     await screen.findByText('Cáp điện', { selector: 'td span' });
     fireEvent.click(screen.getByRole('button', { name: /Tạo mới/ }));
@@ -434,6 +463,7 @@ describe('TradeItemsPage', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Mã/), { target: { value: 'vt-0' } });
     fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Hàng' } });
     fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Cái' } });
+    fireEvent.change(within(dialog).getByLabelText('Thuế suất VAT (%)'), { target: { value: '' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo mới' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(mockCreate.mock.calls[0][0].vatRate).toBeUndefined();
@@ -804,5 +834,43 @@ describe('TradeItemsPage', () => {
       expect(within(drawer).queryByRole('button', { name: 'Xóa' })).toBeNull();
       expect(within(drawer).queryByRole('button', { name: 'Dùng lại' })).toBeNull();
     });
+  });
+  it('thứ tự nút: In mã QR, Export, Nhập Excel, Tạo mới', async () => {
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    const names = ['In mã QR', 'Export', 'Nhập Excel', 'Tạo mới'];
+    const buttons = screen.getAllByRole('button').filter((button) => names.some((name) => (button.textContent ?? '').includes(name)));
+    expect(buttons.map((button) => names.find((name) => (button.textContent ?? '').includes(name)))).toEqual(names);
+  });
+
+  it('Xuất Excel mở hộp chọn cột: mặc định chín cột, bỏ bớt cột thì lưu lựa chọn cho lần sau', async () => {
+    window.localStorage.clear();
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }));
+    fireEvent.click(await screen.findByText('Chọn trường để export'));
+    const dialog = await screen.findByRole('dialog', { name: 'Xuất hàng hóa ra Excel' });
+    expect(within(dialog).getAllByRole('checkbox').filter((box) => (box as HTMLInputElement).checked)).toHaveLength(9);
+    for (const name of ['Tên', 'Barcode', 'Nhóm', 'Phân loại', 'Đơn vị', 'Cách theo dõi', 'Sử dụng']) fireEvent.click(within(dialog).getByLabelText(name));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Xuất Excel/ }));
+    await waitFor(() => expect(window.localStorage.getItem('inventory.goods.export-columns')).toBe(JSON.stringify(['code', 'price'])));
+  });
+
+  it('bỏ hết cột thì không cho xuất', async () => {
+    window.localStorage.clear();
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }));
+    fireEvent.click(await screen.findByText('Chọn trường để export'));
+    const dialog = await screen.findByRole('dialog', { name: 'Xuất hàng hóa ra Excel' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Bỏ chọn' }));
+    expect((within(dialog).getByRole('button', { name: /^Xuất Excel/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('câu báo nhập Excel xong (toast) tóm tắt số tạo, cập nhật, bỏ qua', () => {
+    expect(importSummary({ created: 2, updated: 0, skipped: [] })).toBe('Đã tạo 2 mặt hàng.');
+    expect(importSummary({ created: 5, updated: 3, skipped: [{ line: 4, message: 'Trùng mã' }] })).toBe(
+      'Đã tạo 5 mặt hàng, cập nhật 3 mã có sẵn, bỏ qua 1 dòng trùng mã.',
+    );
   });
 });

@@ -144,50 +144,15 @@ describe('Duyệt chứng từ kho và bốn loại tồn', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it.each([
-    [true, true],
-    [false, false],
-  ])('canApproveDocuments=%s thì nút Duyệt, Từ chối hiện=%s', async (canApproveDocuments, visible) => {
-    window.history.replaceState(null, '', '/#approvals');
-    const calls = mockFetch({ canManage: false, canWriteTransactions: false, canApproveDocuments });
-    render(<Page />);
-    await waitFor(() => expect(screen.getAllByText('PK-0001').length).toBeGreaterThan(0), { timeout: 4000 });
-    expect(calls.some((call) => call.includes('/stock-documents?status=PENDING'))).toBe(true);
-    expect(Boolean(screen.queryByRole('button', { name: 'Duyệt' }))).toBe(visible);
-    expect(Boolean(screen.queryByRole('button', { name: 'Từ chối' }))).toBe(visible);
-    if (!visible) expect(screen.getByText(/duyệt hoặc từ chối cần quyền/)).toBeTruthy();
-  });
-
-  it('lỗi server khi duyệt hiện nguyên văn', async () => {
-    window.history.replaceState(null, '', '/#approvals');
-    mockFetch(
-      { canManage: false, canWriteTransactions: false, canApproveDocuments: true },
-      {
-        '/approve': () =>
-          ({
-            ok: false,
-            status: 403,
-            json: async () => ({ message: 'Không được tự duyệt chứng từ do mình lập.' }),
-          }) as Response,
-      },
-    );
-    // Lỗi thao tác hiện bằng toast (như HRM), nguyên văn thông báo của máy chủ.
-    const errorSpy = jest.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
-    render(<Page />);
-    const approve = await screen.findByRole('button', { name: 'Duyệt' }, { timeout: 4000 });
-    fireEvent.click(approve);
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Không được tự duyệt chứng từ do mình lập.'));
-    errorSpy.mockRestore();
-  });
-
-  it('tab Nhà kho: bảng có định mức, drawer có bốn loại tồn kèm giải thích và không có đang vận chuyển', async () => {
+  it('tab Nhà kho: bảng không có định mức, drawer có bốn loại tồn kèm giải thích và không có đang vận chuyển', async () => {
     window.history.replaceState(null, '', '/#stock');
     mockFetch({ canManage: false, canWriteTransactions: false });
     render(<Page />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tồn kho' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Nhà kho' }));
     expect(
       (await screen.findAllByRole('columnheader')).map((th) => th.textContent),
-    ).toEqual(['Mã vật tư', 'Tên vật tư', 'ĐVT', 'Tồn thực tế', 'Khả dụng', 'Tối thiểu', 'Tối đa', 'Thiếu', 'Đề xuất nhập', 'Trạng thái']);
+    ).toEqual(['Mã vật tư', 'Tên vật tư', 'Phân loại', 'ĐVT', 'Tồn thực tế', 'Khả dụng', 'Trạng thái']);
     fireEvent.click(await screen.findByText('QA Mực in'));
     const drawer = await screen.findByRole('dialog', { name: 'Tồn QA-KHO-MUC' });
     const hinted = (label: string, pattern: RegExp) =>

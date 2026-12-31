@@ -37,7 +37,8 @@ export function StorageLocationPanel({
   material,
   warehouses,
   templateLevels = [],
-  canManage,
+  canManage: canManageProp,
+  requireEditMode = false,
   onChanged,
 }: {
   material: Pick<Material, 'code' | 'kind'>;
@@ -45,8 +46,12 @@ export function StorageLocationPanel({
   /** Mẫu tên cấp của tenant (Cài đặt); kho không có tên cấp riêng thì dùng mẫu này. */
   templateLevels?: readonly string[];
   canManage: boolean;
+  /** Bật thì chỉ khi bấm "Chỉnh sửa" mới khai báo, thêm hoặc bỏ vị trí; mặc định mở sẵn chế độ sửa cho người có quyền. */
+  requireEditMode?: boolean;
   onChanged?: () => void;
 }) {
+  const [editing, setEditing] = useState(!requireEditMode);
+  const canManage = canManageProp && editing;
   const [locations, setLocations] = useState<readonly MaterialStorageLocation[]>();
   const [error, setError] = useState<string>();
   const [edits, setEdits] = useState<Readonly<Record<string, WarehouseDraft>>>({});
@@ -155,11 +160,24 @@ export function StorageLocationPanel({
 
   return (
     <div className="flex flex-col gap-4">
+      {requireEditMode && canManageProp ? (
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+              if (editing) {
+                setEdits({});
+                setAddedCodes([]);
+              }
+              setEditing((value) => !value);
+            }}>
+            {editing ? 'Xong' : 'Chỉnh sửa'}
+          </Button>
+        </div>
+      ) : null}
       <p className="m-0 text-sm leading-normal text-slate-500">
         Thông tin tùy chọn để người kiểm kê và người lấy hàng biết đi đâu. Không ảnh hưởng tồn kho, nhập chuỗi tự do.
       </p>
 
-      {shownCodes.length === 0 ? <p className="m-0 text-sm italic text-slate-400">Chưa khai vị trí ở kho nào.</p> : null}
+      {shownCodes.length === 0 ? <p className="m-0 text-sm italic text-slate-400">Chưa khai báo vị trí ở kho nào.</p> : null}
 
       {shownCodes.map((code) => {
         const warehouse = warehouseByCode.get(code);
@@ -181,7 +199,18 @@ export function StorageLocationPanel({
               </span>
             </div>
 
-            {drafts.map((draft, index) => (
+            {!canManage
+              ? drafts.map((draft) => (
+                  <div key={draft.key} className="flex flex-col gap-0.5 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800">
+                    <span>
+                      {draft.parts.filter(Boolean).join(' / ') || draft.text || '—'}
+                      {draft.isPrimary && drafts.length > 1 ? <span className="ml-2 text-xs font-semibold text-slate-500">Chính</span> : null}
+                    </span>
+                    {draft.note ? <span className="text-xs text-slate-500">{draft.note}</span> : null}
+                  </div>
+                ))
+              : null}
+            {canManage ? drafts.map((draft, index) => (
               <div key={draft.key} className="flex flex-col gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   {levels.length > 0 ? (
@@ -270,7 +299,7 @@ export function StorageLocationPanel({
                   }
                 />
               </div>
-            ))}
+            )) : null}
 
             {canManage ? (
               <div className="flex flex-wrap items-center justify-between gap-2">

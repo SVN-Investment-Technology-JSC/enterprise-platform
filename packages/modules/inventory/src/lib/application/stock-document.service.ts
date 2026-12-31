@@ -12,7 +12,12 @@ import {
   type InternalStockDocumentRequest,
   type InternalStockDocumentResult,
   type InventoryStockEventLine,
+  type IssueReadiness,
+  type IssueReadinessCompetingRequest,
+  type IssueReadinessLine,
+  type IssueReadinessTier,
   type PostedStockDocument,
+  type RejectIssueRequestRequest,
   type RejectStockDocumentRequest,
   type StockDocument,
   type StockDocumentLineInput,
@@ -53,6 +58,92 @@ import {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_LINES = 500;
+const MAX_READINESS_DOCUMENTS = 100;
+/** Số phiếu chờ tối đa mỗi trạng thái khi cộng dồn nhu cầu (giới hạn trang của store). */
+const MAX_OPEN_REQUESTS = 200;
+
+const roundQuantity = (value: number): number => Math.round(value * 1000) / 1000;
+
+const READINESS_SEVERITY: Readonly<Record<IssueReadinessTier, number>> = { READY: 0, TRANSFER_NEEDED: 1, SHORTAGE: 2 };
+
+/** Nhu cầu còn mở của một phiếu chờ theo vật tư: materialId -> các phiếu đang chờ (kể cả phiếu đang xét). */
+export type OpenIssueDemand = ReadonlyMap<string, readonly IssueReadinessCompetingRequest[]>;
+
+/** Số còn cần xuất của từng vật tư trên một phiếu (bỏ dòng đã gắn giữ hàng của đơn cũ). */
+function openQuantities(document: StockDocument): Map<string, number> {
+  const open = new Map<string, number>();
+  for (const line of document.lines) {
+    if (line.reservationId) continue;
+    open.set(line.materialId, (open.get(line.materialId) ?? 0) + line.quantity);
+  }
+  return open;
+}
+
+/** Gom nhu cầu còn mở của các phiếu chờ theo vật tư. */
+export function openIssueDemandOf(documents: readonly StockDocument[]): OpenIssueDemand {
+  const demand = new Map<string, IssueReadinessCompetingRequest[]>();
+  for (const document of documents) {
+    for (const [materialId, quantity] of openQuantities(document)) {
+      if (quantity <= 0) continue;
+      const entries = demand.get(materialId) ?? [];
+      entries.push({ documentId: document.id, documentCode: document.code, documentDate: document.documentDate, quantity: roundQuantity(quantity) });
+      demand.set(materialId, entries);
+    }
+  }
+  return demand;
+}
+
+/**
+ * Tình trạng hàng của một phiếu từ bảng tồn (materialId, kho, khả dụng); các dòng cùng vật tư gộp lại.
+ * `demand` là nhu cầu của mọi phiếu chờ để cộng dồn: hai phiếu cùng thấy đủ hàng nhưng cộng lại thì thiếu.
+ */
+export function issueReadinessOf(
+  document: StockDocument,
+  stock: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  demand: OpenIssueDemand = new Map(),
+): IssueReadiness {
+  const grouped = new Map<string, { line: StockDocument['lines'][number]; needed: number; held: number }>();
+  for (const line of document.lines) {
+    const entry = grouped.get(line.materialId) ?? { line, needed: 0, held: 0 };
+    entry.needed += line.quantity;
+    // Dòng gắn giữ hàng (đơn cũ): hàng đã được dành riêng, không tính lại vào tồn khả dụng.
+    if (line.reservationId) entry.held += line.quantity;
+    grouped.set(line.materialId, entry);
+  }
+  const lines: IssueReadinessLine[] = [...grouped.entries()].map(([materialId, { line, needed, held }]) => {
+    const byWarehouse = [...(stock.get(materialId) ?? new Map<string, number>()).entries()]
+      .map(([warehouseCode, available]) => ({ warehouseCode, available: roundQuantity(available) }))
+      .sort((left, right) => left.warehouseCode.localeCompare(right.warehouseCode));
+    const availableHere = byWarehouse.find((item) => item.warehouseCode === document.warehouseCode)?.available ?? 0;
+    const availableTotal = roundQuantity(byWarehouse.reduce((sum, item) => sum + item.available, 0));
+    const open = roundQuantity(needed - held);
+    const tier: IssueReadinessTier = availableTotal < open ? 'SHORTAGE' : availableHere < open ? 'TRANSFER_NEEDED' : 'READY';
+    const competing = (demand.get(materialId) ?? [])
+      .filter((entry) => entry.documentId !== document.id)
+      .sort((left, right) => left.documentDate.localeCompare(right.documentDate) || left.documentCode.localeCompare(right.documentCode));
+    const openDemand = roundQuantity(open + competing.reduce((sum, entry) => sum + entry.quantity, 0));
+    return {
+      materialCode: line.materialCode,
+      materialName: line.materialName,
+      unit: line.unit ?? null,
+      needed: roundQuantity(needed),
+      availableHere,
+      availableTotal,
+      shortage: roundQuantity(Math.max(0, open - availableTotal)),
+      tier,
+      byWarehouse,
+      competing,
+      openDemand,
+      cumulativeShortage: roundQuantity(Math.max(0, openDemand - availableTotal)),
+    };
+  });
+  const tier = lines.reduce<IssueReadinessTier>(
+    (worst, line) => (READINESS_SEVERITY[line.tier] > READINESS_SEVERITY[worst] ? line.tier : worst),
+    'READY',
+  );
+  const contested = lines.some((line) => line.competing.length > 0 && line.cumulativeShortage > 0);
+  return { documentId: document.id, warehouseCode: document.warehouseCode, tier, contested, lines };
+}
 
 /**
  * Chứng từ kho: lập, sửa nháp, gửi duyệt, duyệt, từ chối, ghi sổ, huỷ, đảo.
@@ -186,14 +277,43 @@ export class StockDocumentService {
     return result.document;
   }
 
+  /**
+   * Người lập (hoặc người gửi duyệt, hoặc người quản lý Kho) thu hồi chứng từ đang Chờ duyệt về Nháp để sửa rồi gửi lại.
+   * Chờ duyệt nghĩa là chưa ai quyết định (duyệt thì sang Đã duyệt, từ chối thì sang Từ chối), nên không có quyết định
+   * nào bị bỏ; chứng từ chưa ghi sổ nên tồn không đổi. Nhật ký ghi `WITHDRAWN`.
+   */
+  async withdraw(actor: InventoryActor, key: string): Promise<StockDocument> {
+    requireStockWriter(actor);
+    const result = await this.documents.change(actor.tenantId, key, (current) => {
+      const owner = current.createdBy === actor.userId || current.submittedBy === actor.userId;
+      if (!owner && !actor.canManage) {
+        throw new InventoryError('FORBIDDEN', 'Chỉ người lập chứng từ hoặc người quản lý Kho mới thu hồi được chứng từ đang chờ duyệt.', 403);
+      }
+      if (current.status !== 'PENDING') {
+        throw new InventoryError('STOCK_DOCUMENT_INVALID_TRANSITION', 'Chỉ thu hồi được chứng từ đang Chờ duyệt. Tải lại để xem trạng thái mới.', 409);
+      }
+      assertTransition(current, 'DRAFT');
+      return { kind: 'withdraw', actorId: actor.userId };
+    });
+    return result.document;
+  }
+
   async approve(actor: InventoryActor, key: string): Promise<StockDocument> {
     requireApprover(actor);
     await this.assertAssignedApprover(actor, key);
     // Người lập chứng từ được tự duyệt (Posotec, 2026-12-13): không còn chặn; nhật ký chứng từ ghi `selfApproved`.
-    const result = await this.documents.change(actor.tenantId, key, (current) => {
-      assertTransition(current, 'APPROVED');
-      return { kind: 'transition', to: 'APPROVED', actorId: actor.userId };
-    });
+    // Duyệt là ghi sổ luôn (2026-12-30): không còn bước "Ghi sổ" riêng sau khi duyệt. Hai việc chung một transaction;
+    // ghi sổ lỗi (thiếu tồn...) thì phiếu vẫn Chờ duyệt. Phiếu Đã duyệt từ dữ liệu cũ vẫn ghi sổ được qua `post`.
+    const approvalWaivedFor = await this.approvalWaivedFor(actor.tenantId);
+    const result = await this.documents.change(
+      actor.tenantId,
+      key,
+      (current) => {
+        assertTransition(current, 'APPROVED');
+        return { kind: 'transition', to: 'APPROVED', actorId: actor.userId, postAfter: true };
+      },
+      { approvalWaivedFor },
+    );
     return result.document;
   }
 
@@ -210,6 +330,73 @@ export class StockDocumentService {
       return { kind: 'transition', to: 'REJECTED', actorId: actor.userId, reason };
     });
     return result.document;
+  }
+
+  /**
+   * Thủ kho từ chối phiếu yêu cầu xuất do phân hệ khác gửi sang (chưa ghi sổ). Lý do bắt buộc: người bán đọc lý do để
+   * sửa đơn rồi gửi lại. Phiếu thành Đã huỷ và phát `inventory.stock-document.cancelled` kèm lý do; khác với phân hệ
+   * nguồn tự rút yêu cầu (`cancelIssueRequest`), sự kiện không đánh dấu `cancelledBySource`.
+   */
+  async rejectIssueRequest(actor: InventoryActor, key: string, input: RejectIssueRequestRequest): Promise<StockDocument> {
+    requireStockWriter(actor);
+    const reason = input?.reason?.trim().slice(0, 500);
+    if (!reason) throw new InventoryError('VALIDATION', 'Phải ghi lý do từ chối yêu cầu xuất.');
+    const result = await this.documents.change(actor.tenantId, key, (current) => {
+      if (!isIssueType(current.docType) || !current.sourceType || !current.sourceId) {
+        throw new InventoryError('NOT_AN_ISSUE_REQUEST', 'Chỉ từ chối được yêu cầu xuất do phân hệ khác gửi sang.', 409);
+      }
+      assertTransition(current, 'CANCELLED');
+      return { kind: 'transition', to: 'CANCELLED', actorId: actor.userId, reason };
+    });
+    return result.document;
+  }
+
+  /**
+   * Tình trạng hàng của các phiếu yêu cầu xuất chưa ghi sổ so với tồn khả dụng hiện tại (tối đa 100 phiếu một lần):
+   * đủ ở kho của phiếu, phải đổi kho hoặc chuyển kho, hay thiếu trên toàn hệ thống. Dòng đã gắn giữ hàng (đơn cũ)
+   * coi như đã có hàng nên không tính vào nhu cầu. Chứng từ đã ghi sổ, đã huỷ hoặc không phải phiếu xuất thì bỏ qua.
+   */
+  async issueReadiness(actor: InventoryActor, ids: readonly string[]): Promise<IssueReadiness[]> {
+    const unique = [...new Set(ids.map((id) => id.trim().toLowerCase()).filter(Boolean))];
+    if (unique.length > MAX_READINESS_DOCUMENTS) {
+      throw new InventoryError('VALIDATION', `Mỗi lần chỉ xem tối đa ${MAX_READINESS_DOCUMENTS} phiếu.`);
+    }
+    if (unique.some((id) => !UUID_PATTERN.test(id))) {
+      throw new InventoryError('VALIDATION', 'Mã chứng từ không hợp lệ.');
+    }
+    const fetched = await Promise.all(unique.map((id) => this.documents.get(actor.tenantId, id)));
+    const documents = fetched.filter(
+      (document): document is StockDocument =>
+        document !== null && isIssueType(document.docType) && document.status !== 'POSTED' && document.status !== 'CANCELLED',
+    );
+    if (!documents.length) return [];
+
+    const materialIds = new Set(documents.flatMap((document) => document.lines.map((line) => line.materialId)));
+    const warehouses = await this.inventory.warehouse.list(actor.tenantId);
+    // materialId -> kho -> tồn khả dụng
+    const stock = new Map<string, Map<string, number>>();
+    for (const warehouse of warehouses) {
+      const rows = await this.inventory.inventory.listByWarehouse(actor.tenantId, warehouse.code);
+      for (const row of rows) {
+        if (!materialIds.has(row.materialId)) continue;
+        const byWarehouse = stock.get(row.materialId) ?? new Map<string, number>();
+        byWarehouse.set(warehouse.code, (byWarehouse.get(warehouse.code) ?? 0) + row.available);
+        stock.set(row.materialId, byWarehouse);
+      }
+    }
+    const demand = openIssueDemandOf(await this.openIssueRequests(actor.tenantId));
+    return documents.map((document) => issueReadinessOf(document, stock, demand));
+  }
+
+  /** Mọi phiếu yêu cầu xuất do phân hệ khác gửi sang còn chờ (chưa ghi sổ, chưa huỷ); phiếu tự lập ở kho không tính. */
+  private async openIssueRequests(tenantId: string): Promise<StockDocument[]> {
+    const docTypes = STOCK_DOCUMENT_TYPES.filter((docType) => isIssueType(docType));
+    const open: StockDocument[] = [];
+    for (const status of ['DRAFT', 'PENDING', 'APPROVED'] as const) {
+      const page = await this.documents.list(tenantId, { docTypes, status, limit: MAX_OPEN_REQUESTS });
+      open.push(...page.items.filter((document) => document.sourceType && document.sourceId));
+    }
+    return open;
   }
 
   async post(actor: InventoryActor, key: string): Promise<PostedStockDocument> {
@@ -266,7 +453,9 @@ export class StockDocumentService {
     if (docType !== 'ISSUE_SALES' && docType !== 'ISSUE_WARRANTY') {
       throw new InventoryError('VALIDATION', 'Yêu cầu xuất chỉ nhận loại xuất bán hoặc xuất bảo hành.');
     }
-    const header = normalizeInternalHeader(input);
+    // Bán hàng không chọn kho (Q-10): Kho nhận kho tạm, thủ kho đổi ở màn yêu cầu xuất. Khoá chống lặp so nội dung
+    // gửi sang (không so kho tạm), để thêm kho mới giữa hai lần gửi không làm lệch.
+    const header = normalizeInternalHeader(input, { warehouseOptional: true });
     const lines = normalizeLines(
       docType,
       (input.lines ?? []).map((line) => ({
@@ -279,14 +468,24 @@ export class StockDocumentService {
       })),
     );
     const requestHash = internalRequestHash([docType, header, lines]);
+    const warehouseCode = header.warehouseCode ?? (await this.defaultIssueWarehouse(actor.tenantId));
     const document = await this.documents.create(actor.tenantId, {
       docType,
       ...header,
+      warehouseCode,
       requestHash,
       createdBy: actor.userId,
       lines,
     });
     return internalResult(document);
+  }
+
+  /** Kho tạm của yêu cầu xuất không kèm kho: kho đang hoạt động có mã nhỏ nhất. */
+  private async defaultIssueWarehouse(tenantId: string): Promise<string> {
+    const warehouses = await this.inventory.warehouse.list(tenantId);
+    const active = warehouses.filter((warehouse) => warehouse.isActive).sort((left, right) => left.code.localeCompare(right.code));
+    if (!active.length) throw new InventoryError('VALIDATION', 'Chưa có kho nào đang hoạt động để nhận yêu cầu xuất.');
+    return active[0].code;
   }
 
   /**
@@ -554,7 +753,7 @@ export class StockDocumentService {
     const requestHash = internalRequestHash([docType, header, targetWarehouseCode ?? null, lines]);
     const document = { docType, ...header, targetWarehouseCode, requestHash, createdBy: actor.userId, lines };
     if (docType === 'TRANSFER') {
-      const posted = await this.documents.createAndPost(actor.tenantId, document, actor.userId);
+      const posted = await this.documents.createAndPost(actor.tenantId, document, actor.userId, { origin: 'internal_transfer' });
       return internalResult(posted.document);
     }
     const created = await this.documents.create(actor.tenantId, document);
@@ -710,14 +909,30 @@ function normalizeDate(value: string | undefined): string | undefined {
 }
 
 /** Phần đầu chung của hai API nội bộ: khoá chống lặp, kho, nguồn bắt buộc. */
-function normalizeInternalHeader(input: {
+interface InternalHeaderInput {
   readonly idempotencyKey?: string;
   readonly warehouseCode?: string;
   readonly sourceType?: string;
   readonly sourceId?: string;
   readonly documentDate?: string;
   readonly note?: string;
-}) {
+}
+
+interface InternalHeader {
+  readonly idempotencyKey: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly documentDate: string | undefined;
+  readonly note: string | undefined;
+}
+
+function normalizeInternalHeader(input: InternalHeaderInput): InternalHeader & { readonly warehouseCode: string };
+/** Yêu cầu xuất từ Bán hàng có thể không kèm kho (Q-10): `warehouseCode` rỗng, Kho chọn kho tạm. */
+function normalizeInternalHeader(
+  input: InternalHeaderInput,
+  options: { readonly warehouseOptional: true },
+): InternalHeader & { readonly warehouseCode: string | undefined };
+function normalizeInternalHeader(input: InternalHeaderInput, options: { readonly warehouseOptional?: boolean } = {}) {
   const idempotencyKey = input?.idempotencyKey?.trim();
   if (!idempotencyKey) throw new InventoryError('VALIDATION', 'Thiếu khoá chống lặp (idempotencyKey).');
   if (idempotencyKey.length > 200) {
@@ -731,7 +946,10 @@ function normalizeInternalHeader(input: {
   }
   return {
     idempotencyKey,
-    warehouseCode: requireCode(input.warehouseCode, 'Kho không được để trống.'),
+    warehouseCode:
+      options.warehouseOptional && !input.warehouseCode?.trim()
+        ? undefined
+        : requireCode(input.warehouseCode, 'Kho không được để trống.'),
     sourceType,
     sourceId,
     documentDate: normalizeDate(input.documentDate),

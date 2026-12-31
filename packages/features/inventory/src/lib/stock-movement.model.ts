@@ -61,6 +61,17 @@ export function movementHashTarget(hash: string): MovementHashTarget | undefined
   return view === 'all' ? { view, documentKey: decode(second) } : { view };
 }
 
+/** Hash mở thẳng một chứng từ kho trong hàng đợi Cần xử lý. */
+export function queueDocumentHash(documentId: string): string {
+  return `#stock/queue/DOCUMENT/${encodeURIComponent(documentId)}`;
+}
+
+/** Hash của Cần xử lý thay cho hash cũ của tab Xuất/nhập kho đã bỏ. */
+export function queueHashForMovementTarget(target: MovementHashTarget): string {
+  if (target.documentKey) return queueDocumentHash(target.documentKey);
+  return target.view === 'requests' ? '#stock/demand' : '#stock/queue';
+}
+
 /** Nguồn phát sinh hay gặp, cho bộ lọc. Giá trị là mã đã chuẩn hoá của server. */
 export const MOVEMENT_SOURCE_CODES = [
   'manual',

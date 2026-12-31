@@ -209,17 +209,29 @@ export function parseVatRateInput(canonical: string): { value?: number; invalid:
 // Xuất / nhập Excel
 // ---------------------------------------------------------------------------
 
-const EXPORT_HEADERS = {
-  code: 'Mã',
-  name: 'Tên',
-  barcode: 'Barcode',
-  group: 'Nhóm',
-  category: 'Phân loại',
-  unit: 'Đơn vị',
-  tracking: 'Cách theo dõi',
-  usage: 'Sử dụng',
-  price: 'Giá bán',
-} as const;
+/** Cột xuất Excel; thứ tự ở đây là thứ tự cột trong tệp. */
+export const EXPORT_COLUMNS = [
+  { key: 'code', header: 'Mã' },
+  { key: 'name', header: 'Tên' },
+  { key: 'barcode', header: 'Barcode' },
+  { key: 'group', header: 'Nhóm' },
+  { key: 'category', header: 'Phân loại' },
+  { key: 'unit', header: 'Đơn vị' },
+  { key: 'tracking', header: 'Cách theo dõi' },
+  { key: 'usage', header: 'Sử dụng' },
+  { key: 'price', header: 'Giá bán' },
+  { key: 'vat', header: 'Thuế VAT (%)' },
+] as const;
+
+export type ExportColumnKey = (typeof EXPORT_COLUMNS)[number]['key'];
+
+/** Tiêu đề cột theo khoá, dùng chung cho xuất và đọc lại tệp (nhập). */
+const EXPORT_HEADERS = Object.fromEntries(EXPORT_COLUMNS.map((column) => [column.key, column.header])) as Record<ExportColumnKey, string>;
+
+/** Cột xuất mặc định: chín cột của tệp mẫu nhập; thuế VAT chọn thêm khi cần. */
+export const DEFAULT_EXPORT_COLUMNS: readonly ExportColumnKey[] = EXPORT_COLUMNS.filter((column) => column.key !== 'vat').map(
+  (column) => column.key,
+);
 
 export const TRACKING_MODE_DISPLAY_LABEL: Readonly<Record<MaterialTrackingMode, string>> = {
   NONE: 'Số lượng',
@@ -227,24 +239,54 @@ export const TRACKING_MODE_DISPLAY_LABEL: Readonly<Record<MaterialTrackingMode, 
   SERIAL: 'Serial',
 };
 
-export function toExportRows(items: readonly Material[]): Record<string, string | number>[] {
-  return items.map((item) => ({
-    [EXPORT_HEADERS.code]: item.code,
-    [EXPORT_HEADERS.name]: item.name,
-    [EXPORT_HEADERS.barcode]: item.barcode ?? '',
-    [EXPORT_HEADERS.group]: TRADE_GROUP_LABEL[tradeGroupOf(item)],
-    [EXPORT_HEADERS.category]: item.tradeCategory ?? '',
-    [EXPORT_HEADERS.unit]: item.unit,
-    [EXPORT_HEADERS.tracking]: TRACKING_MODE_DISPLAY_LABEL[resolveTrackingMode(item)],
-    [EXPORT_HEADERS.usage]: usageLabel(item.tradeMode),
-    [EXPORT_HEADERS.price]: item.salePrice ?? '',
-  }));
+function exportValue(item: Material, key: ExportColumnKey): string | number {
+  switch (key) {
+    case 'code':
+      return item.code;
+    case 'name':
+      return item.name;
+    case 'barcode':
+      return item.barcode ?? '';
+    case 'group':
+      return TRADE_GROUP_LABEL[tradeGroupOf(item)];
+    case 'category':
+      return item.tradeCategory ?? '';
+    case 'unit':
+      return item.unit;
+    case 'tracking':
+      return TRACKING_MODE_DISPLAY_LABEL[resolveTrackingMode(item)];
+    case 'usage':
+      return usageLabel(item.tradeMode);
+    case 'price':
+      return item.salePrice ?? '';
+    case 'vat':
+      return item.vatRate ?? '';
+  }
 }
 
-export async function exportTradeItems(items: readonly Material[]): Promise<void> {
+/** Chuẩn hoá lựa chọn cột: bỏ khoá lạ, giữ thứ tự chuẩn; rỗng thì về mặc định. */
+export function normalizeExportColumns(columns: readonly string[] | undefined): ExportColumnKey[] {
+  const wanted = new Set(columns ?? []);
+  const picked = EXPORT_COLUMNS.filter((column) => wanted.has(column.key)).map((column) => column.key);
+  return picked.length > 0 ? picked : [...DEFAULT_EXPORT_COLUMNS];
+}
+
+export function toExportRows(
+  items: readonly Material[],
+  columns: readonly ExportColumnKey[] = DEFAULT_EXPORT_COLUMNS,
+): Record<string, string | number>[] {
+  const picked = normalizeExportColumns(columns);
+  return items.map((item) =>
+    Object.fromEntries(picked.map((key) => [EXPORT_COLUMNS.find((column) => column.key === key)?.header ?? key, exportValue(item, key)])),
+  );
+}
+
+export async function exportTradeItems(items: readonly Material[], columns: readonly ExportColumnKey[] = DEFAULT_EXPORT_COLUMNS): Promise<void> {
   const XLSX = await import('xlsx');
-  const ws = XLSX.utils.json_to_sheet(toExportRows(items));
-  ws['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 18 }, { wch: 12 }, { wch: 20 }, { wch: 10 }, { wch: 18 }, { wch: 14 }];
+  const picked = normalizeExportColumns(columns);
+  const ws = XLSX.utils.json_to_sheet(toExportRows(items, picked));
+  const widths: Readonly<Record<ExportColumnKey, number>> = { code: 16, name: 40, barcode: 18, group: 12, category: 20, unit: 10, tracking: 18, usage: 14, price: 14, vat: 14 };
+  ws['!cols'] = picked.map((key) => ({ wch: widths[key] }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'HangHoa');
   const d = new Date();

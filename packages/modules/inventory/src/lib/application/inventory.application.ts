@@ -43,6 +43,7 @@ import type {
   StockDocumentType,
   ApprovalPolicyChange,
   ApprovalPositionOption,
+  ApprovalProcedureOption,
   InventoryTransaction,
   LotAllocationInput,
   CustodyAsset,
@@ -116,6 +117,7 @@ import {
   todayInVietnam,
 } from '../domain/traceability-policy.js';
 import type { TraceabilityStore } from './traceability-store.port.js';
+import type { ProcedureApprovalPort, ProcedureApprovalSession } from './procedure-approval.port.js';
 import type { InventoryOrganizationPort } from './organization.port.js';
 import { filterWarehouseCatalog } from '../domain/inventory-report.js';
 import {
@@ -176,6 +178,18 @@ export interface InventoryActor {
   readonly canApproveStocktake?: boolean;
 }
 
+/** Một dòng chuyển kho (`POST /v1/transfers`). */
+interface TransferInput {
+  fromWarehouseCode: string;
+  toWarehouseCode: string;
+  materialCode: string;
+  quantity: number;
+  note?: string;
+  lots?: readonly LotAllocationInput[];
+  /** Serial chuyển, số phần tử bằng số lượng; bắt buộc với hàng theo serial (ISS-BE-005). */
+  serials?: readonly string[];
+}
+
 @Injectable()
 export class InventoryApplication {
   constructor(
@@ -187,6 +201,8 @@ export class InventoryApplication {
     private readonly organization?: InventoryOrganizationPort,
     /** Kiểm lại cảnh báo sắp hết sau khi đổi tối thiểu/tối đa; thiếu thì bỏ qua bước này. */
     private readonly levels?: { onLevelsChanged(tenantId: string, materialCode: string): Promise<void> },
+    /** Quy trình duyệt: kiểm quy trình đã công bố khi cấu hình "Theo quy trình" và liệt kê để chọn. */
+    private readonly procedures?: ProcedureApprovalPort,
   ) {}
 
   /**
@@ -1252,17 +1268,28 @@ export class InventoryApplication {
    */
   async transferStock(
     actor: InventoryActor,
-    input: {
-      fromWarehouseCode: string;
-      toWarehouseCode: string;
-      materialCode: string;
-      quantity: number;
-      note?: string;
-      lots?: readonly LotAllocationInput[];
-      /** Serial chuyển, số phần tử bằng số lượng; bắt buộc với hàng theo serial (ISS-BE-005). */
-      serials?: readonly string[];
-    },
+    input: TransferInput,
   ): Promise<{ out: InventoryTransaction; in: InventoryTransaction }> {
+    const {
+      transactions: [out, inbound],
+    } = await this.createTransferDocument(actor, input, 'internal_transfer');
+    return { out, in: inbound };
+  }
+
+  /**
+   * Chuyển kho một dòng do người dùng lập (`POST /v1/transfers`): chứng từ TRANSFER phải qua người duyệt (2026-12-30),
+   * nên chỉ tạo và gửi duyệt, trả chứng từ Chờ duyệt với `transactions: []`. Tồn và sổ cái chỉ đổi khi duyệt (duyệt là
+   * ghi sổ luôn). Không tenant nào áp dụng duyệt thì `documents.approval` cho ghi sổ ngay như trước.
+   */
+  async requestTransfer(actor: InventoryActor, input: TransferInput): Promise<PostedStockDocument> {
+    return this.createTransferDocument(actor, input, undefined);
+  }
+
+  private async createTransferDocument(
+    actor: InventoryActor,
+    input: TransferInput,
+    origin: 'internal_transfer' | undefined,
+  ): Promise<PostedStockDocument> {
     this.requireStockWriter(actor);
     this.requirePositive(input.quantity);
     if (input.fromWarehouseCode === input.toWarehouseCode) {
@@ -1270,17 +1297,18 @@ export class InventoryApplication {
     }
     const lines = await this.outboundLines(actor, input);
 
-    const {
-      transactions: [out, inbound],
-    } = await this.postLegacyDocument(actor, {
-      docType: 'TRANSFER',
-      warehouseCode: input.fromWarehouseCode,
-      targetWarehouseCode: input.toWarehouseCode,
-      note: input.note,
-      createdBy: actor.userId,
-      lines,
-    });
-    return { out, in: inbound };
+    return this.postLegacyDocument(
+      actor,
+      {
+        docType: 'TRANSFER',
+        warehouseCode: input.fromWarehouseCode,
+        targetWarehouseCode: input.toWarehouseCode,
+        note: input.note,
+        createdBy: actor.userId,
+        lines,
+      },
+      origin ? { origin } : undefined,
+    );
   }
 
   /**
@@ -2087,6 +2115,13 @@ export class InventoryApplication {
     return this.organization.positions(actor.tenantId);
   }
 
+  /** Các quy trình đã công bố (theo phiên của người cấu hình) để chọn làm quy trình duyệt đề xuất, đơn mua. */
+  async listApprovalProcedures(actor: InventoryActor, session: ProcedureApprovalSession): Promise<ApprovalProcedureOption[]> {
+    this.requireManager(actor);
+    if (!this.procedures) return [];
+    return this.procedures.listPublished(actor.tenantId, session);
+  }
+
   /** Chức danh người duyệt phải có thật trong sơ đồ tổ chức; chức danh dự phòng không trùng chức danh chính. */
   private async requireKnownApprovers(tenantId: string, policy: InventoryDocumentApprovalSettings): Promise<void> {
     const routes = Object.values(policy.approvers);
@@ -2100,6 +2135,56 @@ export class InventoryApplication {
         if (id && !known.has(id)) {
           throw new InventoryError('VALIDATION', 'Chức danh người duyệt không còn trong sơ đồ tổ chức. Hãy chọn lại.');
         }
+      }
+    }
+  }
+
+  /**
+   * Cách duyệt đơn mua: quản lý trực tiếp và quy trình chưa dùng được; chức danh phải có thật; duyệt song song (ALL)
+   * phải có đủ hai người duyệt để đơn không kẹt vĩnh viễn.
+   */
+  private async requirePurchaseApprovalValid(
+    tenantId: string,
+    policy: InventorySettings['purchase.approval'],
+    subject = 'đơn mua',
+  ): Promise<void> {
+    if (policy.mode === 'DIRECT_MANAGER') {
+      throw new InventoryError(
+        'VALIDATION',
+        `Cách duyệt "Quản lý trực tiếp" chưa dùng được cho ${subject}. Hãy chọn Chức danh, Người đích danh, Theo quy trình hoặc Không áp dụng.`,
+      );
+    }
+    if (policy.mode === 'PROCEDURE') {
+      if (!policy.procedureDefinitionId) throw new InventoryError('VALIDATION', `Chọn quy trình duyệt ${subject}.`);
+      if (!this.procedures) {
+        throw new InventoryError('PROCEDURE_UNAVAILABLE', 'Chưa kết nối Quy trình nên chưa chọn được quy trình duyệt.', 503);
+      }
+      const definition = await this.procedures.publishedDefinition(tenantId, policy.procedureDefinitionId);
+      if (!definition) {
+        throw new InventoryError('VALIDATION', 'Quy trình đã chọn không tồn tại hoặc chưa công bố. Hãy chọn quy trình khác.');
+      }
+    }
+    if (policy.mode === 'POSITION') {
+      if (!policy.positionId) {
+        throw new InventoryError('VALIDATION', 'Chọn chức danh duyệt đơn mua.');
+      }
+      if (policy.requirement === 'ALL' && !policy.fallbackPositionId) {
+        throw new InventoryError('VALIDATION', 'Duyệt song song cần chọn cả chức danh dự phòng (hai chức danh cùng duyệt).');
+      }
+      if (!this.organization) {
+        throw new InventoryError('ORGANIZATION_UNAVAILABLE', 'Chưa kết nối sơ đồ tổ chức nên chưa khai báo được người duyệt.', 503);
+      }
+      const known = new Set((await this.organization.positions(tenantId)).map((position) => position.id));
+      for (const id of [policy.positionId, policy.fallbackPositionId]) {
+        if (id && !known.has(id)) {
+          throw new InventoryError('VALIDATION', 'Chức danh người duyệt không còn trong sơ đồ tổ chức. Hãy chọn lại.');
+        }
+      }
+    }
+    if (policy.mode === 'USERS') {
+      if (policy.userIds.length === 0) throw new InventoryError('VALIDATION', 'Chọn ít nhất một người duyệt đơn mua.');
+      if (policy.requirement === 'ALL' && policy.userIds.length < 2) {
+        throw new InventoryError('VALIDATION', 'Duyệt song song cần chọn đủ hai người duyệt.');
       }
     }
   }
@@ -2169,6 +2254,12 @@ export class InventoryApplication {
         actor.tenantId,
         value as InventorySettings['notifications.recipients'],
       );
+    }
+    if (key === 'purchase.approval') {
+      await this.requirePurchaseApprovalValid(actor.tenantId, value as InventorySettings['purchase.approval']);
+    }
+    if (key === 'proposal.approval') {
+      await this.requirePurchaseApprovalValid(actor.tenantId, value as InventorySettings['proposal.approval'], 'đề xuất vật tư');
     }
     // version 0 nghĩa là "lúc đọc chưa có dòng nào". Vẫn phải gửi xuống SQL chứ
     // không được bỏ qua: không dòng nào mang version 0, nên mệnh đề WHERE sẽ

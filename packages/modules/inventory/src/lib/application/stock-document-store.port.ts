@@ -122,7 +122,14 @@ export type StockDocumentChange =
       readonly eventActorId?: string | null;
       /** Phân hệ nguồn tự huỷ qua API nội bộ: ghi `cancelledBySource` vào sự kiện huỷ. */
       readonly bySource?: boolean;
+      /**
+       * Chỉ với `to: 'APPROVED'`: duyệt xong ghi sổ luôn trong CÙNG transaction. Ghi sổ lỗi (thiếu tồn...) thì cả duyệt
+       * lẫn ghi sổ cùng rollback, chứng từ vẫn Chờ duyệt.
+       */
+      readonly postAfter?: boolean;
     }
+  /** Người lập thu hồi chứng từ Chờ duyệt về Nháp (chưa ghi sổ nên không đụng tồn); ghi nhật ký `WITHDRAWN`. */
+  | { readonly kind: 'withdraw'; readonly actorId: string }
   | { readonly kind: 'post'; readonly actorId: string };
 
 /** Chứng từ tìm theo khoá chống lặp (ISS-BE-031): đủ để biết đã cấp chưa và đối dấu nội dung. */

@@ -4,6 +4,8 @@ import { AssetDocumentService } from './application/asset-document.service.js';
 import { InventoryApplication } from './application/inventory.application.js';
 import { INVENTORY_STORE, type InventoryStore } from './application/inventory-store.port.js';
 import { INVENTORY_ORGANIZATION, type InventoryOrganizationPort } from './application/organization.port.js';
+import { PROCEDURE_APPROVAL, type ProcedureApprovalPort } from './application/procedure-approval.port.js';
+import { HttpProcedureApprovalClient } from './infrastructure/http-procedure-approval.client.js';
 import { HttpInventoryOrganizationReader } from './infrastructure/http-organization.reader.js';
 import { StockDocumentService } from './application/stock-document.service.js';
 import {
@@ -65,6 +67,18 @@ import {
 } from './application/inventory-insight-store.port.js';
 import { PostgresInventoryInsightStore } from './infrastructure/postgres-inventory-insight.store.js';
 import { InventoryInsightController } from './presentation/inventory-insight.controller.js';
+import { MaterialProposalService } from './application/material-proposal.service.js';
+import { MATERIAL_PROPOSAL_STORE, type MaterialProposalStore } from './application/material-proposal-store.port.js';
+import { PostgresMaterialProposalStore } from './infrastructure/postgres-material-proposal.store.js';
+import { MaterialProposalController } from './presentation/material-proposal.controller.js';
+import { PurchasingService } from './application/purchasing.service.js';
+import { PURCHASING_STORE, type PurchasingStore } from './application/purchasing-store.port.js';
+import { PostgresPurchasingStore } from './infrastructure/postgres-purchasing.store.js';
+import { PurchasingController } from './presentation/purchasing.controller.js';
+import { InventoryCommentService } from './application/inventory-comment.service.js';
+import { INVENTORY_COMMENT_STORE, type InventoryCommentStore } from './application/inventory-comment-store.port.js';
+import { PostgresInventoryCommentStore } from './infrastructure/postgres-inventory-comment.store.js';
+import { InventoryCommentController } from './presentation/inventory-comment.controller.js';
 
 @Module({
   controllers: [
@@ -85,6 +99,9 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     RequisitionController,
     PurchaseReceiptController,
     LinkableController,
+    MaterialProposalController,
+    PurchasingController,
+    InventoryCommentController,
   ],
   providers: [
     TenantDatabaseRegistry,
@@ -101,6 +118,87 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
       useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
         new PostgresStockDocumentStore(references, pools),
       inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: MATERIAL_PROPOSAL_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresMaterialProposalStore(references, pools),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: INVENTORY_COMMENT_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresInventoryCommentStore(references, pools),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: InventoryCommentService,
+      useFactory: (store: InventoryCommentStore) => new InventoryCommentService(store),
+      inject: [INVENTORY_COMMENT_STORE],
+    },
+    {
+      provide: PURCHASING_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresPurchasingStore(references, pools),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: PurchasingService,
+      useFactory: (
+        store: PurchasingStore,
+        inventory: InventoryStore,
+        organization: InventoryOrganizationPort,
+        documents: StockDocumentStore,
+        application: InventoryApplication,
+        stockDocuments: StockDocumentService,
+        proposals: MaterialProposalService,
+        procedureApproval: ProcedureApprovalPort,
+      ) =>
+        new PurchasingService(
+          store,
+          inventory,
+          organization,
+          { documents, store: inventory, inventory: application, stockDocuments, proposals },
+          procedureApproval,
+          proposals,
+        ),
+      inject: [
+        PURCHASING_STORE,
+        INVENTORY_STORE,
+        INVENTORY_ORGANIZATION,
+        STOCK_DOCUMENT_STORE,
+        InventoryApplication,
+        StockDocumentService,
+        MaterialProposalService,
+        PROCEDURE_APPROVAL,
+      ],
+    },
+    { provide: PROCEDURE_APPROVAL, useFactory: () => new HttpProcedureApprovalClient() },
+    {
+      provide: MaterialProposalService,
+      useFactory: (
+        store: MaterialProposalStore,
+        procedures: ProcedureInstanceReader,
+        documents: StockDocumentStore,
+        purchasing: PurchasingStore,
+        inventory: InventoryStore,
+        organization: InventoryOrganizationPort,
+        procedureApproval: ProcedureApprovalPort,
+      ) =>
+        new MaterialProposalService(store, procedures, documents, purchasing, {
+          inventory,
+          organization,
+          procedures: procedureApproval,
+        }),
+      inject: [
+        MATERIAL_PROPOSAL_STORE,
+        PROCEDURE_INSTANCE_READER,
+        STOCK_DOCUMENT_STORE,
+        PURCHASING_STORE,
+        INVENTORY_STORE,
+        INVENTORY_ORGANIZATION,
+        PROCEDURE_APPROVAL,
+      ],
     },
     {
       provide: INVENTORY_INSIGHT_STORE,
@@ -121,8 +219,16 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
         traceability: TraceabilityStore,
         organization: InventoryOrganizationPort,
         insight: InventoryInsightService,
-      ) => new InventoryApplication(store, documents, traceability, organization, insight),
-      inject: [INVENTORY_STORE, STOCK_DOCUMENT_STORE, TRACEABILITY_STORE, INVENTORY_ORGANIZATION, InventoryInsightService],
+        procedureApproval: ProcedureApprovalPort,
+      ) => new InventoryApplication(store, documents, traceability, organization, insight, procedureApproval),
+      inject: [
+        INVENTORY_STORE,
+        STOCK_DOCUMENT_STORE,
+        TRACEABILITY_STORE,
+        INVENTORY_ORGANIZATION,
+        InventoryInsightService,
+        PROCEDURE_APPROVAL,
+      ],
     },
     { provide: INVENTORY_ORGANIZATION, useFactory: () => new HttpInventoryOrganizationReader() },
     {
@@ -141,7 +247,7 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     {
       provide: StocktakeService,
       useFactory: (stocktakes: StocktakeStore, documents: StockDocumentStore, store: InventoryStore) =>
-        new StocktakeService(stocktakes, documents, store),
+        new StocktakeService(stocktakes, documents),
       inject: [STOCKTAKE_STORE, STOCK_DOCUMENT_STORE, INVENTORY_STORE],
     },
     {
@@ -225,8 +331,16 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
         inventory: InventoryApplication,
         stockDocuments: StockDocumentService,
         procedures: ProcedureInstanceReader,
-      ) => new PurchaseReceiptService(documents, store, inventory, stockDocuments, procedures),
-      inject: [STOCK_DOCUMENT_STORE, INVENTORY_STORE, InventoryApplication, StockDocumentService, PROCEDURE_INSTANCE_READER],
+        proposals: MaterialProposalService,
+      ) => new PurchaseReceiptService(documents, store, inventory, stockDocuments, procedures, proposals),
+      inject: [
+        STOCK_DOCUMENT_STORE,
+        INVENTORY_STORE,
+        InventoryApplication,
+        StockDocumentService,
+        PROCEDURE_INSTANCE_READER,
+        MaterialProposalService,
+      ],
     },
   ],
   exports: [

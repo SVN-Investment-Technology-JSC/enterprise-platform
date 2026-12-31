@@ -116,6 +116,36 @@ export function paginateLabels<T>(labels: readonly T[], size: QrLabelSize): T[][
   return pages;
 }
 
+/** Số tem mỗi trang của khổ giấy (cuộn tem là 1). */
+export function labelsPerPage(size: QrLabelSize): number {
+  return size.columns * size.rows;
+}
+
+/** Số ô đầu trang cần bỏ qua hợp lệ: 0 đến (số tem mỗi trang - 1); khổ cuộn tem luôn là 0. */
+export function clampSkip(value: unknown, size: QrLabelSize): number {
+  const skip = Math.trunc(Number(value));
+  if (!Number.isFinite(skip) || skip < 0) return 0;
+  return Math.min(skip, labelsPerPage(size) - 1);
+}
+
+/** Số trang cần in cho `count` tem (kể cả `skip` ô đầu bỏ trống để dùng lại tờ giấy đã in dở). */
+export function pageCountFor(count: number, size: QrLabelSize, skip = 0): number {
+  if (count <= 0) return 0;
+  return Math.ceil((count + clampSkip(skip, size)) / labelsPerPage(size));
+}
+
+/**
+ * Sắp tem vào lưới của các trang, liền nhau từ ô đầu (hoặc sau `skip` ô trống để dùng lại tờ A4 đã in dở): mọi mã,
+ * mọi lần chọn dồn chung vào một lô nên không tốn trang cho từng mã. Ô trống là `null`.
+ */
+export function layoutLabelPages<T>(labels: readonly T[], size: QrLabelSize, skip = 0): (T | null)[][] {
+  const cells: (T | null)[] = [...Array.from({ length: clampSkip(skip, size) }, () => null), ...labels];
+  const perPage = labelsPerPage(size);
+  const pages: (T | null)[][] = [];
+  for (let start = 0; start < cells.length; start += perPage) pages.push(cells.slice(start, start + perPage));
+  return pages;
+}
+
 /** CSS in: chỉ in vùng tem, vừa khổ giấy/tem. `rootId` là phần tử chứa các trang tem. */
 export function printCss(size: QrLabelSize, rootId: string): string {
   return [

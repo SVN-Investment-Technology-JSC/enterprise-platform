@@ -4,15 +4,12 @@ import { toast } from '@enterprise-platform/shared-ui';
 import {
   InventoryPermissionsContext,
   StocktakeHub,
-  isSelfApprovalBlocked,
 } from '@enterprise-platform/feature-inventory';
 
-// Màn kiểm kê (ISS-BE-001): ẩn nút tự duyệt, nút ghi sổ lại cho đợt đã duyệt, lý do huỷ bắt buộc, lỗi hiện bằng toast.
+// Màn kiểm kê (ISS-BE-001): người lập được tự duyệt, nút ghi sổ lại cho đợt đã duyệt, lý do huỷ bắt buộc, lỗi hiện bằng toast.
 const mockApi = {
   loadStocktakes: jest.fn(),
   loadStocktakeLines: jest.fn(),
-  loadCurrentUserId: jest.fn(),
-  loadInventorySettings: jest.fn(),
   approveAndPostStocktake: jest.fn(),
   postStocktake: jest.fn(),
   cancelStocktakeSession: jest.fn(),
@@ -21,8 +18,6 @@ const mockApi = {
 jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({
   loadStocktakes: (...args: unknown[]) => mockApi.loadStocktakes(...args),
   loadStocktakeLines: (...args: unknown[]) => mockApi.loadStocktakeLines(...args),
-  loadCurrentUserId: (...args: unknown[]) => mockApi.loadCurrentUserId(...args),
-  loadInventorySettings: (...args: unknown[]) => mockApi.loadInventorySettings(...args),
   approveAndPostStocktake: (...args: unknown[]) => mockApi.approveAndPostStocktake(...args),
   postStocktake: (...args: unknown[]) => mockApi.postStocktake(...args),
   cancelStocktakeSession: (...args: unknown[]) => mockApi.cancelStocktakeSession(...args),
@@ -58,10 +53,6 @@ function session(patch: Record<string, unknown> = {}) {
   };
 }
 
-function settings(allowSelfApproval: boolean) {
-  return { 'documents.approval': { value: { allowSelfApproval }, version: 1 } };
-}
-
 function line(patch: Record<string, unknown> = {}) {
   return {
     id: 'l-1',
@@ -83,15 +74,11 @@ async function setup(options: {
   sessions?: Record<string, unknown>[];
   open?: boolean;
   session?: Record<string, unknown>;
-  viewerId?: string;
-  allowSelfApproval?: boolean;
   canApprove?: boolean;
   canCreate?: boolean;
 }) {
   mockApi.loadStocktakes.mockResolvedValue(options.sessions ?? [session(options.session)]);
   mockApi.loadStocktakeLines.mockResolvedValue(options.lines ?? []);
-  mockApi.loadCurrentUserId.mockResolvedValue(options.viewerId);
-  mockApi.loadInventorySettings.mockResolvedValue(settings(options.allowSelfApproval ?? false));
   const onNotice = jest.fn();
   render(
     <InventoryPermissionsContext.Provider
@@ -115,11 +102,6 @@ async function setup(options: {
   return { onNotice };
 }
 
-async function waitForSettings() {
-  await waitFor(() => expect(mockApi.loadInventorySettings).toHaveBeenCalled());
-  await waitFor(() => expect(mockApi.loadCurrentUserId).toHaveBeenCalled());
-}
-
 describe('StocktakeHub', () => {
   let alertSpy: jest.SpyInstance;
 
@@ -133,34 +115,16 @@ describe('StocktakeHub', () => {
     alertSpy.mockRestore();
   });
 
-  it('isSelfApprovalBlocked chỉ chặn người lập/gửi duyệt khi không cho tự duyệt', () => {
-    const s = { createdBy: 'a', submittedBy: 'b' };
-    expect(isSelfApprovalBlocked(s, 'a', false)).toBe(true);
-    expect(isSelfApprovalBlocked(s, 'b', false)).toBe(true);
-    expect(isSelfApprovalBlocked(s, 'c', false)).toBe(false);
-    expect(isSelfApprovalBlocked(s, 'a', true)).toBe(false);
-    // Chưa biết người xem thì để server quyết.
-    expect(isSelfApprovalBlocked(s, undefined, false)).toBe(false);
-  });
-
-  it('người lập đợt không thấy nút "Duyệt & Ghi sổ" khi tắt tự duyệt', async () => {
-    await setup({ viewerId: 'u-creator' });
-    await screen.findByText('Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.');
-    expect(screen.queryByRole('button', { name: /Duyệt & Ghi sổ/ })).toBeNull();
-  });
-
-  it('người lập thấy nút duyệt khi cấu hình cho tự duyệt', async () => {
-    await setup({ viewerId: 'u-creator', allowSelfApproval: true });
-    await waitForSettings();
+  it('người lập đợt cũng thấy nút "Duyệt & Ghi sổ", không còn chặn tự duyệt', async () => {
+    await setup({});
     expect(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ })).toBeTruthy();
-    expect(screen.queryByText('Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.')).toBeNull();
+    expect(screen.queryByText(/cần người khác duyệt/)).toBeNull();
   });
 
   it('người duyệt khác thấy nút, lỗi duyệt hiện bằng toast thay vì alert', async () => {
     const errorSpy = jest.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     mockApi.approveAndPostStocktake.mockRejectedValue(new Error('Bạn không có quyền duyệt và ghi sổ kiểm kê kho.'));
-    await setup({ viewerId: 'u-approver' });
-    await waitForSettings();
+    await setup({});
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
     // Popconfirm hỏi lại; nút xác nhận cùng nhãn.
     const confirmButtons = await screen.findAllByRole('button', { name: /Duyệt & Ghi sổ/ });
@@ -181,7 +145,7 @@ describe('StocktakeHub', () => {
         resolvePost = resolve;
       }),
     );
-    const { onNotice } = await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver' });
+    const { onNotice } = await setup({ session: { status: 'APPROVED' } });
     const button = await screen.findByRole('button', { name: /^Ghi sổ$/ });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -212,7 +176,7 @@ describe('StocktakeHub', () => {
       session: session({ status: 'POSTED', documentCode: 'DC-0001' }),
       reservationShortfalls: [shortfall(), shortfall({ materialCode: 'VT-002', shortfall: 1.5, reservationCodes: [] })],
     });
-    const { onNotice } = await setup({ viewerId: 'u-approver' });
+    const { onNotice } = await setup({});
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
     const confirmButtons = await screen.findAllByRole('button', { name: /Duyệt & Ghi sổ/ });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
@@ -234,7 +198,7 @@ describe('StocktakeHub', () => {
       session: session({ status: 'POSTED' }),
       reservationShortfalls: [shortfall()],
     });
-    await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver' });
+    await setup({ session: { status: 'APPROVED' } });
     fireEvent.click(await screen.findByRole('button', { name: /^Ghi sổ$/ }));
     expect((await screen.findByRole('status')).textContent).toContain('Có 1 giữ chỗ không còn đủ hàng sau điều chỉnh');
   });
@@ -244,7 +208,7 @@ describe('StocktakeHub', () => {
       session: session({ status: 'POSTED' }),
       reservationShortfalls: Array.from({ length: 7 }, (_, index) => shortfall({ materialCode: `VT-${index + 1}` })),
     });
-    await setup({ viewerId: 'u-approver' });
+    await setup({});
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
     const confirmButtons = await screen.findAllByRole('button', { name: /Duyệt & Ghi sổ/ });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
@@ -256,14 +220,14 @@ describe('StocktakeHub', () => {
   });
 
   it('không có quyền duyệt thì không có nút "Ghi sổ" cho đợt APPROVED', async () => {
-    await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver', canApprove: false });
+    await setup({ session: { status: 'APPROVED' }, canApprove: false });
     await screen.findByText('KK-0001', { selector: 'h2' });
     expect(screen.queryByRole('button', { name: /^Ghi sổ$/ })).toBeNull();
   });
 
   it('huỷ đợt bắt buộc nhập lý do và gửi đúng lý do người dùng nhập', async () => {
     mockApi.cancelStocktakeSession.mockResolvedValue(session({ status: 'CANCELLED', cancelReason: 'Sai phạm vi kho' }));
-    const { onNotice } = await setup({ session: { status: 'DRAFT' }, canCreate: true, viewerId: 'u-creator' });
+    const { onNotice } = await setup({ session: { status: 'DRAFT' }, canCreate: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Hủy đợt' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy đợt' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Vui lòng nhập lý do hủy đợt kiểm kê.');
@@ -313,8 +277,19 @@ describe('StocktakeHub', () => {
     expect(screen.getByText('Đợt Bắc')).toBeTruthy();
   });
 
+  it('bấm một đợt mở drawer chi tiết, danh sách vẫn nằm phía sau; đóng drawer thì về danh sách', async () => {
+    await setup({ session: { status: 'COUNTING' }, canCreate: true, lines: [line()] });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('[data-slot="sheet-content"]') ?? dialog.closest('[data-slot="sheet-content"]') ?? dialog).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'Bảng kiểm đếm' })).toBeTruthy();
+    expect(screen.getAllByRole('table', { hidden: true }).some((t) => t.getAttribute('aria-label') === 'Danh sách đợt kiểm kê')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng chi tiết đợt kiểm kê' }));
+    await waitFor(() => expect(screen.queryByRole('table', { name: 'Bảng kiểm đếm' })).toBeNull());
+    expect(screen.getByRole('table', { name: 'Danh sách đợt kiểm kê' })).toBeTruthy();
+  });
+
   it('bảng kiểm đếm: ô thực đếm căn phải, nhập số tính ngay chênh lệch và đánh dấu có thay đổi', async () => {
-    await setup({ session: { status: 'COUNTING' }, canCreate: true, viewerId: 'u-creator', lines: [line()] });
+    await setup({ session: { status: 'COUNTING' }, canCreate: true, lines: [line()] });
     const table = await screen.findByRole('table', { name: 'Bảng kiểm đếm' });
     // Tiêu đề cột số cùng căn phải với ô dữ liệu.
     expect(screen.getByRole('columnheader', { name: /Thực đếm/ }).className).toContain('text-right');

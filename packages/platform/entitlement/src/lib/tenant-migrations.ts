@@ -832,6 +832,13 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0031-normalize-asset-status', path: 'tenant/inventory/0031-normalize-asset-status.sql' },
     { version: '0032-stock-document-numbering', path: 'tenant/inventory/0032-stock-document-numbering.sql' },
     { version: '0033-stock-document-events', path: 'tenant/inventory/0033-stock-document-events.sql' },
+    { version: '0034-material-proposals', path: 'tenant/inventory/0034-material-proposals.sql' },
+    { version: '0035-material-proposal-purchases', path: 'tenant/inventory/0035-material-proposal-purchases.sql' },
+    { version: '0036-purchasing', path: 'tenant/inventory/0036-purchasing.sql' },
+    { version: '0037-purchase-approvals', path: 'tenant/inventory/0037-purchase-approvals.sql' },
+    { version: '0038-approvals-purposes', path: 'tenant/inventory/0038-approvals-purposes.sql' },
+    { version: '0039-comments', path: 'tenant/inventory/0039-comments.sql' },
+    { version: '0040-stock-document-withdrawn', path: 'tenant/inventory/0040-stock-document-withdrawn.sql' },
     // 0007-drop-legacy-assets CỐ Ý chưa có mặt: bảng cũ là đường lui duy nhất
     // của lượt gộp 0006, chỉ đăng ký sau khi bản gộp chạy ổn một chu kỳ vận hành.
   ],

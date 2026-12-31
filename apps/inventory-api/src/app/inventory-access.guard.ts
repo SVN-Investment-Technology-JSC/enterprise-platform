@@ -25,6 +25,8 @@ function requiredInventoryPermission(request: Request): string | undefined {
   // chỉ người lập đợt kiểm kê cần, nên không mở cho mọi người chỉ có quyền xem kho.
   if (request.method === 'GET' && /\/auditor-candidates\/?$/.test(path)) return 'inventory.stocktake.create';
   if (request.method === 'GET') return undefined;
+  // Gửi ý kiến vào chứng từ: ai vào được Kho đều góp ý được (người duyệt có thể không phải thủ kho). Nội dung chỉ ghi thêm.
+  if (/\/v1\/comments\/?$/.test(path)) return undefined;
 
   // Đổi trạng thái chất lượng lô, serial (Cách ly, Lỗi, Chờ kiểm định): quyền
   // riêng của người kiểm định, không đi theo quyền ghi phát sinh tồn kho.
@@ -49,6 +51,33 @@ function requiredInventoryPermission(request: Request): string | undefined {
   // Cấp vật tư theo yêu cầu đã duyệt của Quy trình (ISS-BE-031): việc của thủ kho,
   // khai tường minh để không rơi xuống quyền quản lý danh mục. Xem trạng thái là GET (quyền đọc).
   if (/\/requisitions\/[^/]+\/fulfil\/?$/.test(path)) {
+    return 'inventory.transaction.write';
+  }
+  // Thủ kho lập đề xuất vật tư (từ phiếu yêu cầu xuất thiếu hàng, hoặc tự lập): quyền ghi phát sinh, không cần quản lý.
+  // Đóng, huỷ, gắn hồ sơ mua là route con nên vẫn theo quyền quản lý.
+  // Sửa nội dung đề xuất Bị từ chối (PATCH /material-proposals/:id) cũng là việc của người lập.
+  if (/\/material-proposals(\/[^/]+)?\/?$/.test(path)) {
+    return 'inventory.transaction.write';
+  }
+  // Duyệt, từ chối đề xuất vật tư: quyền duyệt chứng từ; gửi duyệt và thu hồi là việc của người lập (thủ kho).
+  if (/\/material-proposals\/[^/]+\/(approve|reject)\/?$/.test(path)) {
+    return 'inventory.document.approve';
+  }
+  if (/\/material-proposals\/[^/]+\/(submit|withdraw)\/?$/.test(path)) {
+    return 'inventory.transaction.write';
+  }
+  // Duyệt, từ chối đơn mua: quyền duyệt chứng từ như phiếu kho (người duyệt không nhất thiết là thủ kho); service còn
+  // kiểm người đó có phải người duyệt được chỉ định (cài đặt purchase.approval) hay không.
+  if (/\/purchase-orders\/[^/]+\/(approve|reject)\/?$/.test(path)) {
+    return 'inventory.document.approve';
+  }
+  // Mua hàng của Kho (nhà cung cấp, đơn mua kể cả gửi duyệt, thu hồi và huỷ): việc của thủ kho, quyền ghi phát sinh. Xem là GET (quyền đọc).
+  if (/\/(suppliers|purchase-orders)(\/|$)/.test(path)) {
+    return 'inventory.transaction.write';
+  }
+  // Vị trí lưu trữ (kho, ngăn kệ) của mặt hàng là việc của tồn kho: thủ kho sửa bằng quyền ghi phát sinh. Tên cấp của kho
+  // (`location-levels`) là cấu trúc kho nên vẫn theo quyền quản lý.
+  if (/\/(materials\/[^/]+\/storage-locations\/[^/]+|storage-locations\/bulk)\/?$/.test(path)) {
     return 'inventory.transaction.write';
   }
   // Nhập mua theo hồ sơ mua đã duyệt của Quy trình: việc của thủ kho như cấp vật tư. Xem danh sách là GET (quyền đọc).

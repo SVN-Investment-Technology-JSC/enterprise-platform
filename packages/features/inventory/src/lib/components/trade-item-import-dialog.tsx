@@ -6,7 +6,7 @@ import type {
   ImportMaterialRow,
   InventoryTradeCatalog,
 } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect, CloseGuard } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, CloseGuard, toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
 import {
   buildImportRows,
@@ -58,6 +58,14 @@ function decisionOf(value: string): ValueDecision {
   if (value === BLANK) return { action: 'blank' };
   if (value === ADD || value === '') return { action: 'add' };
   return { action: 'map', to: value };
+}
+
+/** Câu tóm tắt kết quả nhập, dùng cho toast khi nhập xong không lỗi. */
+export function importSummary(result: Pick<ImportResult, 'created' | 'updated' | 'skipped'>): string {
+  const parts = [`Đã tạo ${result.created} mặt hàng`];
+  if (result.updated > 0) parts.push(`cập nhật ${result.updated} mã có sẵn`);
+  if (result.skipped.length > 0) parts.push(`bỏ qua ${result.skipped.length} dòng trùng mã`);
+  return `${parts.join(', ')}.`;
 }
 
 const LIST_CLASS = 'm-0 mt-2 max-h-[160px] overflow-y-auto pl-[1.2rem] text-red-700';
@@ -188,7 +196,14 @@ export function TradeItemImportDialog({
     setBusy(true);
     try {
       const rows = valid.map((row) => row.input as ImportMaterialRow);
-      setResult(await onImport(rows, catalogAdditionsFor(valid, options), conflictPolicy));
+      const outcome = await onImport(rows, catalogAdditionsFor(valid, options), conflictPolicy);
+      if (outcome.failures.length === 0) {
+        // Nhập sạch lỗi: đóng form và báo bằng toast; còn dòng lỗi thì giữ form để người dùng xem và tải về.
+        toast.success(importSummary(outcome));
+        onCancel();
+        return;
+      }
+      setResult(outcome);
     } finally {
       setBusy(false);
     }

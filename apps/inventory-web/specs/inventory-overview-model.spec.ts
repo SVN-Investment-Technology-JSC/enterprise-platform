@@ -2,6 +2,7 @@ import type { Material, StockDocument, StockMovementEntry, Warehouse } from '@en
 import {
   directionOfType,
   lowStockRows,
+  materialDemandRows,
   rowFromDocument,
   rowFromEntry,
   warehouseSummaries,
@@ -85,5 +86,60 @@ describe('Tổng quan Kho: dưới mức tối thiểu và tóm tắt kho', () =
     const summaries = warehouseSummaries(warehouses, stock, materials);
     expect(summaries[0]).toMatchObject({ quantity: 12, available: 12, reserved: 0, items: 3, belowMin: 2 });
     expect(summaries[1]).toMatchObject({ quantity: 51, reserved: 45, available: 6, items: 3, belowMin: 2 });
+  });
+});
+
+describe('Tổng quan Kho: nhu cầu vật tư', () => {
+  const request = (id: string, status: string, lines: { materialId: string; quantity: number; direction?: string }[]) =>
+    ({
+      id,
+      code: id,
+      docType: 'ISSUE_SALES',
+      status,
+      lines: lines.map((line, index) => ({
+        id: `${id}-${index}`,
+        lineNo: index + 1,
+        materialCode: `VT-${line.materialId}`,
+        materialName: `Tên ${line.materialId}`,
+        direction: 'OUT',
+        ...line,
+      })),
+    }) as unknown as StockDocument;
+  const materials = [material('a', 'VT-A', 0, { unit: 'Cái' }), material('b', 'VT-B', 0, { unit: 'Mét' })];
+  const stock = [stockRow('w1', 'a', 100, 10), stockRow('w2', 'a', 20), stockRow('w1', 'b', 50)];
+
+  it('cộng nhu cầu của mọi phiếu chờ theo vật tư, so với tồn khả dụng mọi kho', () => {
+    const rows = materialDemandRows(
+      [request('p1', 'DRAFT', [{ materialId: 'a', quantity: 70 }]), request('p2', 'PENDING', [{ materialId: 'a', quantity: 60 }, { materialId: 'b', quantity: 5 }])],
+      stock,
+      materials,
+    );
+    const a = rows.find((row) => row.materialId === 'a');
+    expect(a).toMatchObject({ demand: 130, requestCount: 2, onHand: 120, available: 110, shortage: 20, unit: 'Cái' });
+    expect(rows.find((row) => row.materialId === 'b')).toMatchObject({ demand: 5, available: 50, shortage: 0, unit: 'Mét' });
+  });
+
+  it('dòng thiếu hàng xếp trước dòng đủ, dù nhu cầu nhỏ hơn', () => {
+    const rows = materialDemandRows(
+      [request('p1', 'DRAFT', [{ materialId: 'a', quantity: 200 }, { materialId: 'b', quantity: 900 }])],
+      [stockRow('w1', 'a', 100), stockRow('w1', 'b', 1000)],
+      materials,
+    );
+    expect(rows.map((row) => row.materialId)).toEqual(['a', 'b']);
+  });
+
+  it('bỏ phiếu đã ghi sổ, đã huỷ, bị từ chối và dòng nhập; vật tư chưa có tồn thì thiếu toàn bộ', () => {
+    const rows = materialDemandRows(
+      [
+        request('p1', 'POSTED', [{ materialId: 'a', quantity: 5 }]),
+        request('p2', 'CANCELLED', [{ materialId: 'a', quantity: 5 }]),
+        request('p3', 'REJECTED', [{ materialId: 'a', quantity: 5 }]),
+        request('p4', 'DRAFT', [{ materialId: 'a', quantity: 3, direction: 'IN' }, { materialId: 'c', quantity: 4 }]),
+      ],
+      stock,
+      materials,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ materialId: 'c', materialCode: 'VT-c', demand: 4, onHand: 0, available: 0, shortage: 4, unit: '' });
   });
 });

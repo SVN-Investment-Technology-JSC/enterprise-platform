@@ -29,10 +29,12 @@ describe('Inventory capability-driven controls', () => {
     });
     render(<Page />);
     // Trang Kho hàng: tab Hàng hóa (quyền quản lý danh mục) rồi tab Nhà kho (quyền ghi giao dịch).
-    const warehouseTab = await screen.findByRole('button', { name: 'Nhà kho' });
+    // Kho hàng chia bốn nhóm; Nhà kho nằm trong nhóm Tồn kho.
+    const stockGroup = await screen.findByRole('button', { name: 'Tồn kho' });
     expect(Boolean(screen.queryByRole('button', { name: /Tạo mới/ }))).toBe(canManage);
-    fireEvent.click(warehouseTab);
-    expect(Boolean(screen.queryByRole('button', { name: /Nhập kho/ }))).toBe(canWriteTransactions);
-    expect(Boolean(screen.queryByRole('button', { name: /Xuất kho/ }))).toBe(canWriteTransactions);
+    fireEvent.click(stockGroup);
+    fireEvent.click(screen.getByRole('button', { name: 'Nhà kho' }));
+    // Nhập, xuất, chuyển, kiểm kê gom trong một nút "Tạo phiếu" chỉ hiện với người có quyền ghi giao dịch.
+    expect(Boolean(screen.queryByRole('button', { name: 'Tạo phiếu' }))).toBe(canWriteTransactions);
   });
 });

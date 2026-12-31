@@ -433,7 +433,6 @@ integration('API nội bộ Kho cho Bán hàng (T1-24 đến T1-27)', () => {
       expect(await serialState('SN033')).toMatchObject({ stock_state: 'IN_STOCK', quality_status: 'DEFECTIVE' });
 
       await documents.approve(admin, result.documentId);
-      await documents.post(clerk, result.documentId);
       expect(await serialState('SN033')).toMatchObject({ stock_state: 'ISSUED', quality_status: 'DEFECTIVE' });
       const events = await outbox('inventory.stock.issued', result.documentId);
       expect(events).toHaveLength(1);

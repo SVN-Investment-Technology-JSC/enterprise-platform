@@ -19,7 +19,7 @@ export const STOCK_LEVEL_FILTERS: readonly { id: StockLevelFilterId; label: stri
 ];
 
 /** Đoạn sau `#stock/` đã có nghĩa riêng: tab con của trang Kho hàng và hash cũ `reorder`. */
-const STOCK_HASH_RESERVED: ReadonlySet<string> = new Set(['goods', 'warehouse', 'serials', 'movements', 'history', 'stocktakes', 'reorder']);
+const STOCK_HASH_RESERVED: ReadonlySet<string> = new Set(['goods', 'warehouse', 'serials', 'movements', 'history', 'stocktake', 'stocktakes', 'proposals', 'reorder', 'queue', 'intake', 'demand', 'purchase-orders', 'purchase-demand', 'suppliers']);
 
 /**
  * Mặt hàng cần mở từ hash `#stock/<id mặt hàng>` (thông báo "Tồn kho dưới ngưỡng", `/inventory/materials/<id>`): trang
@@ -69,34 +69,74 @@ function stamp(date: Date): string {
   return `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}_${two(date.getHours())}${two(date.getMinutes())}`;
 }
 
-/** Dòng Excel của danh sách cần nhập: có đủ cột để lập đề nghị mua. */
-export function needOrderSheetRows(rows: readonly StockLevelRow[]): Record<string, string | number>[] {
-  return rows.map((row, index) => ({
-    STT: index + 1,
-    'Mã vật tư': row.code,
-    'Tên vật tư': row.name,
-    'Phân loại': row.category ?? '',
-    ĐVT: row.unit,
-    'Tồn thực tế': row.onHand,
-    'Giữ chỗ': row.reserved,
-    'Khả dụng': row.available,
-    'Tối thiểu': row.minStock,
-    'Tối đa': row.maxStock,
-    Thiếu: row.shortage,
-    'Đề xuất nhập': row.suggestedOrder,
-    'Trạng thái': STOCK_LEVEL_STATUS_LABEL[row.status],
-  }));
+/** Cột xuất Excel của bảng tồn kho; thứ tự ở đây là thứ tự cột trong tệp. `warehouseOnHand` chỉ có khi đang lọc một kho. */
+export const STOCK_EXPORT_COLUMNS = [
+  { key: 'code', header: 'Mã vật tư' },
+  { key: 'name', header: 'Tên vật tư' },
+  { key: 'category', header: 'Phân loại' },
+  { key: 'unit', header: 'ĐVT' },
+  { key: 'warehouseOnHand', header: 'Tồn tại kho' },
+  { key: 'onHand', header: 'Tồn thực tế' },
+  { key: 'reserved', header: 'Đã giữ' },
+  { key: 'available', header: 'Khả dụng' },
+  { key: 'minStock', header: 'Tồn tối thiểu' },
+  { key: 'status', header: 'Trạng thái' },
+] as const;
+
+export type StockExportColumnKey = (typeof STOCK_EXPORT_COLUMNS)[number]['key'];
+
+export const DEFAULT_STOCK_EXPORT_COLUMNS: readonly StockExportColumnKey[] = ['code', 'name', 'category', 'unit', 'onHand', 'available', 'status'];
+
+function stockExportValue(row: StockLevelRow, key: StockExportColumnKey): string | number {
+  switch (key) {
+    case 'code':
+      return row.code;
+    case 'name':
+      return row.name;
+    case 'category':
+      return row.category ?? '';
+    case 'unit':
+      return row.unit;
+    case 'warehouseOnHand':
+      return row.warehouseOnHand ?? '';
+    case 'onHand':
+      return row.onHand;
+    case 'reserved':
+      return row.reserved;
+    case 'available':
+      return row.available;
+    case 'minStock':
+      return row.minStock > 0 ? row.minStock : '';
+    case 'status':
+      return STOCK_LEVEL_STATUS_LABEL[row.status];
+  }
 }
 
-/** Xuất danh sách vật tư cần nhập ra Excel; trả tên tệp. */
-export async function exportNeedOrderToExcel(rows: readonly StockLevelRow[], now = new Date()): Promise<string> {
+/** Dòng Excel của bảng tồn kho theo các cột đã chọn (thứ tự chuẩn, không theo thứ tự bấm); không có cột nào thì dùng mặc định. */
+export function stockSheetRows(
+  rows: readonly StockLevelRow[],
+  columns: readonly StockExportColumnKey[] = DEFAULT_STOCK_EXPORT_COLUMNS,
+): Record<string, string | number>[] {
+  const wanted = new Set(columns);
+  const picked = STOCK_EXPORT_COLUMNS.filter((column) => wanted.has(column.key));
+  const use = picked.length > 0 ? picked : STOCK_EXPORT_COLUMNS.filter((column) => DEFAULT_STOCK_EXPORT_COLUMNS.includes(column.key));
+  return rows.map((row) => Object.fromEntries(use.map((column) => [column.header, stockExportValue(row, column.key)])));
+}
+
+/** Xuất bảng tồn kho (đúng các dòng đang lọc) ra Excel; trả tên tệp. */
+export async function exportStockLevelsToExcel(
+  rows: readonly StockLevelRow[],
+  columns: readonly StockExportColumnKey[] = DEFAULT_STOCK_EXPORT_COLUMNS,
+  now = new Date(),
+): Promise<string> {
   const XLSX = await import('xlsx');
-  const data = needOrderSheetRows(rows);
+  const data = stockSheetRows(rows, columns);
   const sheet = XLSX.utils.json_to_sheet(data);
-  sheet['!cols'] = [6, 16, 38, 18, 8, 12, 10, 12, 12, 12, 10, 14, 18].map((wch) => ({ wch }));
+  const widths: Readonly<Record<string, number>> = { 'Mã vật tư': 16, 'Tên vật tư': 38, 'Phân loại': 18, 'ĐVT': 8 };
+  sheet['!cols'] = Object.keys(data[0] ?? {}).map((header) => ({ wch: widths[header] ?? 14 }));
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Cần nhập');
-  const fileName = `Vat_tu_can_nhap_${stamp(now)}.xlsx`;
+  XLSX.utils.book_append_sheet(book, sheet, 'Tồn kho');
+  const fileName = `Ton_kho_${stamp(now)}.xlsx`;
   XLSX.writeFile(book, fileName);
   return fileName;
 }

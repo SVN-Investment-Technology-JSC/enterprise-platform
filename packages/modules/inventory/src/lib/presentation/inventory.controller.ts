@@ -313,7 +313,7 @@ export class InventoryController {
     @Req() request: InventoryRequest,
     @Body() body: TransferStockRequest,
   ) {
-    return this.execute(() => this.app.transferStock(this.actor(request), body));
+    return this.execute(() => this.app.requestTransfer(this.actor(request), body));
   }
 
   @Post('reservations')
@@ -562,6 +562,21 @@ export class InventoryController {
   @Get('settings-approval-positions')
   approvalPositions(@Req() request: InventoryRequest) {
     return this.execute(() => this.app.listApprovalPositions(this.actor(request)));
+  }
+
+  /**
+   * Quy trình đã công bố để chọn làm quy trình duyệt (Cài đặt Kho, mục Duyệt). Đường dẫn `approval/...` nằm ngoài các
+   * chuỗi quyền ghi của guard; guard xếp vào quyền quản lý.
+   */
+  @Get('approval/procedures')
+  approvalProcedures(@Req() request: InventoryRequest & { headers?: Record<string, string | string[] | undefined> }) {
+    const header = (name: string) => {
+      const value = request.headers?.[name];
+      return typeof value === 'string' ? value : undefined;
+    };
+    return this.execute(() =>
+      this.app.listApprovalProcedures(this.actor(request), { cookie: header('cookie'), authorization: header('authorization') }),
+    );
   }
 
   @Get('settings-approval-policy-log')

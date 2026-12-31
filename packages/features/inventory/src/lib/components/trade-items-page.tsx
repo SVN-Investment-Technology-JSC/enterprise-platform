@@ -11,7 +11,7 @@ import type {
   Warehouse,
 } from '@enterprise-platform/contracts-inventory';
 import { toast } from '@enterprise-platform/shared-ui';
-import { Download, Plus, QrCode, Upload } from 'lucide-react';
+import { ChevronDown, Download, Plus, QrCode, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   createMaterial,
@@ -26,7 +26,9 @@ import {
   updateMaterial,
 } from '../inventory-api';
 import {
+  DEFAULT_EXPORT_COLUMNS,
   EMPTY_FILTER,
+  EXPORT_COLUMNS,
   TRADE_STATUS_LABEL,
   TRADE_GROUP_LABEL,
   categoryChoices,
@@ -36,10 +38,12 @@ import {
   tradeGroupOf,
   usageChoices,
   usageLabel,
+  type ExportColumnKey,
   type TradeFilter,
   type TradeGroup,
   type TradeStatus,
 } from '../trade-items.model';
+import { ExportColumnsDialog } from './export-columns-dialog';
 import type { StockRow } from './material-drawer-sections';
 import { PrintQrDialog } from './print-qr-dialog';
 import { TradeItemDrawer } from './trade-item-drawer';
@@ -47,6 +51,7 @@ import { TradeItemFormDialog } from './trade-item-form-dialog';
 import { TradeStatusBadge } from './trade-status-badge';
 import { TradeItemImportDialog } from './trade-item-import-dialog';
 import type { CatalogAdditions } from '../trade-import.model';
+import { ActionMenu } from '../ui/action-menu';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { DataTable, type DataColumn } from '../ui/data-table';
@@ -100,7 +105,7 @@ export function TradeItemsPage({
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<TradeFilter>(EMPTY_FILTER);
   const [selectedCode, setSelectedCode] = useState<string>();
-  const [dialog, setDialog] = useState<{ kind: 'form' } | { kind: 'import' }>();
+  const [dialog, setDialog] = useState<{ kind: 'form' } | { kind: 'import' } | { kind: 'export' }>();
   /** Mã đang tích chọn để in tem QR (giữ khi đổi bộ lọc). */
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [printing, setPrinting] = useState(false);
@@ -432,20 +437,30 @@ export function TradeItemsPage({
           {isFiltered ? <FilterReset onClick={() => change(EMPTY_FILTER)} /> : null}
           </div>
           <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={checked.size === 0} onClick={openPrint}>
+              <QrCode size={14} />
+              In mã QR{checked.size > 0 ? ` (${checked.size})` : ''}
+            </Button>
+            <ActionMenu
+              label="Export"
+              trigger={
+                <>
+                  <Download size={14} />
+                  Export
+                  <ChevronDown size={14} />
+                </>
+              }
+              items={[
+                { key: 'all', label: 'Xuất tất cả', hidden: filtered.length === 0, onSelect: () => void exportTradeItems(filtered, DEFAULT_EXPORT_COLUMNS) },
+                { key: 'pick', label: 'Chọn trường để export', hidden: filtered.length === 0, onSelect: () => setDialog({ kind: 'export' }) },
+              ]}
+            />
             {canManage ? (
               <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'import' })}>
                 <Upload size={14} />
                 Nhập Excel
               </Button>
             ) : null}
-            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={checked.size === 0} onClick={openPrint}>
-              <QrCode size={14} />
-              In mã QR{checked.size > 0 ? ` (${checked.size})` : ''}
-            </Button>
-            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={filtered.length === 0} onClick={() => void exportTradeItems(filtered)}>
-              <Download size={14} />
-              Xuất Excel
-            </Button>
             {canManage ? (
               <Button type="button" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'form' })}>
                 <Plus size={14} />
@@ -528,6 +543,17 @@ export function TradeItemsPage({
           onCreate={(input: CreateMaterialRequest) =>
             save(async () => `Đã tạo ${(await createMaterial(input)).code}.`)
           }
+        />
+      ) : null}
+      {dialog?.kind === 'export' ? (
+        <ExportColumnsDialog
+          title="Xuất hàng hóa ra Excel"
+          rowCount={filtered.length}
+          options={EXPORT_COLUMNS.map((column) => ({ key: column.key, label: column.header }))}
+          defaults={DEFAULT_EXPORT_COLUMNS}
+          storageKey="inventory.goods.export-columns"
+          onExport={(keys) => exportTradeItems(filtered, keys as ExportColumnKey[])}
+          onClose={() => setDialog(undefined)}
         />
       ) : null}
       {dialog?.kind === 'import' ? (

@@ -313,7 +313,7 @@ export function TradeItemFormDialog({
                   </span>
                 ) : (
                   <span id="trade-vat-hint" className="text-xs text-slate-500">
-                    Bỏ trống: bên bán tính {DEFAULT_SALE_VAT_RATE}%
+                    Bỏ trống là chưa khai, bên bán tính {DEFAULT_SALE_VAT_RATE}%; nhập nếu mặt hàng chịu thuế suất khác
                   </span>
                 )}
               </div>

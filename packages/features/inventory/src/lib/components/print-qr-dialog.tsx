@@ -10,8 +10,10 @@ import {
   MAX_QR_COPIES,
   QR_LABEL_SIZES,
   clampCopies,
+  clampSkip,
   expandLabels,
   labelSizeOf,
+  pageCountFor,
   printCss,
   type QrLabelItem,
   type QrLabelSizeId,
@@ -53,13 +55,23 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
   const [prefs] = useState(readPrefs);
   const [sizeId, setSizeId] = useState<QrLabelSizeId>(prefs.size);
   const [copies, setCopies] = useState(prefs.copies);
+  /** Số ô đầu trang A4 bỏ trống để dùng lại tờ đã in dở. */
+  const [skipCells, setSkipCells] = useState(0);
   const [downloadCode, setDownloadCode] = useState(items[0]?.code ?? '');
   const [error, setError] = useState<string>();
   const copiesId = useId();
   const size = labelSizeOf(sizeId);
   const labels = useMemo(() => expandLabels(items, copies), [items, copies]);
   const uniqueCodes = useMemo(() => [...new Set(items.map((item) => item.code.trim()).filter(Boolean))], [items]);
-  const pageCount = Math.ceil(labels.length / (size.columns * size.rows));
+  const perPage = size.columns * size.rows;
+  const skip = clampSkip(skipCells, size);
+  const pageCount = pageCountFor(labels.length, size, skip);
+  // Khổ tiết kiệm giấy nhất cho lô tem này: gợi ý khi khổ đang chọn tốn nhiều trang hơn hẳn.
+  const bestSize = useMemo(
+    () => QR_LABEL_SIZES.reduce((best, option) => (pageCountFor(labels.length, option) < pageCountFor(labels.length, best) ? option : best), size),
+    [labels.length, size],
+  );
+  const savedPages = pageCount - pageCountFor(labels.length, bestSize);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => setMounted(true), []);
@@ -106,6 +118,16 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
                   {option.label}
                 </label>
               ))}
+              {savedPages > 0 ? (
+                <div role="status" className="flex flex-col gap-1 rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                  <span>
+                    {labels.length} tem cần {pageCount} trang ở khổ này, nhưng chỉ {pageCountFor(labels.length, bestSize)} trang nếu dùng {bestSize.label}.
+                  </span>
+                  <Button type="button" variant="outline" className="h-7 self-start px-2 text-xs" onClick={() => setSizeId(bestSize.id)}>
+                    Dùng {bestSize.label}
+                  </Button>
+                </div>
+              ) : null}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={copiesId}>Số bản mỗi mã</Label>
@@ -122,6 +144,21 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
                 Tổng {labels.length} tem{pageCount > 1 || size.columns > 1 ? `, ${pageCount} trang` : ''}.
               </span>
             </div>
+            {perPage > 1 ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${copiesId}-skip`}>Bắt đầu từ ô số</Label>
+                <Input
+                  id={`${copiesId}-skip`}
+                  type="number"
+                  min={1}
+                  max={perPage}
+                  inputMode="numeric"
+                  value={skip + 1}
+                  onChange={(event) => setSkipCells(clampSkip(Number(event.target.value) - 1, size))}
+                />
+                <span className="text-xs text-slate-500">Đặt lớn hơn 1 để dùng lại tờ giấy đã in dở, bỏ qua các ô đã dùng.</span>
+              </div>
+            ) : null}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${copiesId}-download`}>Tải ảnh của một mã</Label>
               <SearchableSelect
@@ -157,7 +194,7 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
               className="mt-1.5 max-h-[52vh] overflow-auto rounded-lg border border-dashed border-slate-300 bg-slate-100 p-3"
             >
               <div className="flex flex-col gap-3" style={{ zoom: size.id === 'a4-3x8' ? 0.55 : 1.1 }}>
-                <QrLabelSheet labels={labels} size={size} />
+                <QrLabelSheet labels={labels} size={size} skip={skip} />
               </div>
             </div>
           </div>
@@ -180,7 +217,7 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
             <>
               <style>{printCss(size, QR_PRINT_ROOT_ID)}</style>
               <div id={QR_PRINT_ROOT_ID} aria-hidden="true">
-                <QrLabelSheet labels={labels} size={size} />
+                <QrLabelSheet labels={labels} size={size} skip={skip} />
               </div>
             </>,
             document.body,

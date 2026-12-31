@@ -225,6 +225,7 @@ async function recordDocumentEvent(
 const ORIGIN_NOTE: Readonly<Partial<Record<string, string>>> = {
   procedure_requisition: 'Ghi sổ theo yêu cầu cấp vật tư đã duyệt ở Quy trình.',
   procedure_purchase: 'Ghi sổ theo hồ sơ mua đã duyệt ở Quy trình.',
+  purchase_order: 'Ghi sổ theo đơn mua đã duyệt của Kho.',
   asset_install: 'Ghi sổ khi lắp vật tư vào thiết bị.',
   opening_balance: 'Ghi sổ số dư đầu kỳ.',
   stocktake: 'Ghi sổ theo đợt kiểm kê đã duyệt.',
@@ -555,6 +556,12 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           note: change.reason ?? null,
           selfApproved: change.to === 'APPROVED' && change.actorId === current.createdBy,
         });
+        if (change.to === 'APPROVED' && change.postAfter === true) {
+          // Duyệt và ghi sổ một bước: đọc lại chứng từ đã Đã duyệt (cùng transaction, đang khoá) rồi ghi sổ.
+          const approved = await this.load(client, current.id, true);
+          if (!approved) throw new StockDocumentNotFoundError(key);
+          transactions = await this.postLocked(client, tenantId, approved, change.actorId, options);
+        }
         if (change.to === 'PENDING') {
           await writeInventoryOutbox(
             client as PoolClient,
@@ -574,6 +581,15 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           });
           if (cancelled) await writeInventoryOutbox(client as PoolClient, tenantId, cancelled);
         }
+      } else if (change.kind === 'withdraw') {
+        // Thu hồi: Chờ duyệt → Nháp. Chưa ghi sổ nên không có bút toán tồn; bỏ dấu gửi duyệt để vòng sau tính lại.
+        await client.query(
+          `UPDATE inventory_schema.stock_documents
+              SET status = 'DRAFT', submitted_by = NULL, submitted_at = NULL, updated_at = now()
+            WHERE id = $1 AND status = 'PENDING'`,
+          [current.id],
+        );
+        await recordDocumentEvent(client, current.id, 'WITHDRAWN', change.actorId);
       } else {
         transactions = await this.postLocked(client, tenantId, current, change.actorId, options);
       }

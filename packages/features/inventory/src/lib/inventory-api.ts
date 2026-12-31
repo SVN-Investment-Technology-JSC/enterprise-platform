@@ -1,4 +1,22 @@
 import type {
+  CancelPurchaseOrderRequest,
+  ReceivePurchaseOrderRequest,
+  ReceivePurchaseOrderResult,
+  CloseMaterialProposalRequest,
+  CreateWarehouseMaterialProposalRequest,
+  IssueReadiness,
+  LinkMaterialProposalPurchaseRequest,
+  MaterialProposal,
+  MaterialProposalListQuery,
+  PurchaseDemandLine,
+  PurchaseOrder,
+  PurchaseOrderListQuery,
+  RejectPurchaseOrderRequest,
+  UpdateMaterialProposalRequest,
+  SavePurchaseOrderRequest,
+  SaveSupplierRequest,
+  Supplier,
+  SupplierListQuery,
   AddAssetBomRequest,
   Asset,
   AssetBomLine,
@@ -42,6 +60,7 @@ import type {
   SerialTracking,
   SettingsEntry,
   ApprovalPolicyChange,
+  ApprovalProcedureOption,
   ApprovalPositionOption,
   IssueStockRequest,
   MovementBatchRequest,
@@ -668,6 +687,11 @@ export function submitStockDocument(id: string): Promise<StockDocument> {
   return request<StockDocument>(`/stock-documents/${encodeURIComponent(id)}/submit`, { method: 'POST' });
 }
 
+/** Người lập thu hồi phiếu đang Chờ duyệt về Nháp để sửa rồi gửi lại. */
+export function withdrawStockDocument(id: string): Promise<StockDocument> {
+  return request<StockDocument>(`/stock-documents/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 export function approveStockDocument(id: string): Promise<StockDocument> {
   return request<StockDocument>(`/stock-documents/${encodeURIComponent(id)}/approve`, { method: 'POST' });
 }
@@ -685,6 +709,25 @@ export function postStockDocument(id: string): Promise<PostedStockDocument> {
 
 export function cancelStockDocument(id: string): Promise<StockDocument> {
   return request<StockDocument>(`/stock-documents/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** Thủ kho từ chối phiếu yêu cầu xuất do Bán hàng gửi sang; lý do bắt buộc, người bán đọc để sửa đơn. */
+export function rejectIssueRequest(id: string, reason: string): Promise<StockDocument> {
+  return request<StockDocument>(`/stock-documents/${encodeURIComponent(id)}/reject-request`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Tình trạng hàng (đủ, cần đổi kho, thiếu) của các phiếu yêu cầu xuất; tối đa 100 phiếu một lần. */
+export function loadIssueReadiness(ids: readonly string[]): Promise<IssueReadiness[]> {
+  if (!ids.length) return Promise.resolve([]);
+  return request<IssueReadiness[]>(`/stock-documents/issue-readiness?ids=${ids.map(encodeURIComponent).join(',')}`);
+}
+
+/** Thủ kho lập đề xuất vật tư (từ phiếu thiếu hàng, hoặc tự lập khi không có phiếu). */
+export function createMaterialProposal(body: CreateWarehouseMaterialProposalRequest): Promise<MaterialProposal> {
+  return request<MaterialProposal>('/material-proposals', { method: 'POST', body: JSON.stringify(body) });
 }
 
 /** Chứng từ đảo của chứng từ đã ghi sổ; server ghi sổ ngay. */
@@ -849,8 +892,9 @@ export function recordMovementBatch(input: MovementBatchRequest): Promise<Posted
   });
 }
 
-export function transferStock(input: TransferStockRequest): Promise<{ out: InventoryTransaction; in: InventoryTransaction }> {
-  return request<{ out: InventoryTransaction; in: InventoryTransaction }>('/transfers', {
+/** Chuyển kho một dòng: chứng từ Điều chuyển phải qua người duyệt nên trả chứng từ Chờ duyệt, `transactions: []`. */
+export function transferStock(input: TransferStockRequest): Promise<PostedStockDocument> {
+  return request<PostedStockDocument>('/transfers', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -962,6 +1006,10 @@ export const saveInventorySetting = (
 /** Chức danh trong sơ đồ tổ chức, để chọn làm người duyệt cố định (cần quyền quản trị Kho). */
 export const loadApprovalPositions = () =>
   request<ApprovalPositionOption[]>('/settings-approval-positions', { cache: 'no-store' });
+
+/** Quy trình đã công bố để chọn làm cách duyệt (cần quyền quản trị Kho). Quy trình không trả lời thì báo lỗi. */
+export const loadApprovalProcedures = () =>
+  request<ApprovalProcedureOption[]>('/approval/procedures', { cache: 'no-store' });
 
 /** Lịch sử đổi chính sách duyệt chứng từ kho (cần quyền quản trị Kho). */
 export const loadApprovalPolicyLog = () =>
@@ -1426,4 +1474,119 @@ export function loadApprovalReport(query: StockApprovalReportQuery): Promise<Sto
 /** Định mức tồn: số liệu tính ở máy chủ, lọc/sắp xếp/phân trang ở máy chủ. */
 export function loadStockLevels(query: StockLevelQuery): Promise<StockLevelPage> {
   return request<StockLevelPage>(`/stock-levels${reportQuery(query)}`);
+}
+
+/** Đề xuất vật tư do Bán hàng gửi khi đơn xác nhận mà tồn không đủ. */
+export function loadMaterialProposals(query: MaterialProposalListQuery = {}): Promise<MaterialProposal[]> {
+  const params = new URLSearchParams();
+  if (query.status) params.set('status', query.status);
+  if (query.search) params.set('search', query.search);
+  if (query.awaitingMe === true || query.awaitingMe === 'true') params.set('awaitingMe', 'true');
+  const suffix = params.toString();
+  return request<MaterialProposal[]>(`/material-proposals${suffix ? `?${suffix}` : ''}`);
+}
+
+/** Gửi đề xuất đi duyệt (hoặc mở lại hồ sơ Quy trình khi lần trước chưa mở được). */
+export function submitMaterialProposal(id: string): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/submit`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function approveMaterialProposal(id: string): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function rejectMaterialProposal(id: string, body: RejectPurchaseOrderRequest): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Người lập thu hồi đề xuất đang chờ duyệt (về Bị từ chối để sửa và gửi lại). */
+export function withdrawMaterialProposal(id: string): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+/** Gắn một hồ sơ mua của Quy trình vào đề xuất để theo dõi phần đã mua và đã nhập. */
+export function linkMaterialProposalPurchase(id: string, body: LinkMaterialProposalPurchaseRequest): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/purchases`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Bỏ hồ sơ mua khỏi đề xuất còn chờ xử lý. */
+export function unlinkMaterialProposalPurchase(id: string, instanceId: string): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/purchases/${encodeURIComponent(instanceId)}`, { method: 'DELETE' });
+}
+
+/** Thủ kho đánh dấu đã xử lý (đã đặt mua hoặc điều chuyển) hoặc huỷ đề xuất. */
+export function settleMaterialProposal(id: string, action: 'close' | 'cancel', body: CloseMaterialProposalRequest = {}): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+// ---------------------------------------------------------------- Mua hàng: nhà cung cấp và đơn mua
+
+function queryString(params: Record<string, string | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value);
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+export function loadSuppliers(query: SupplierListQuery = {}): Promise<Supplier[]> {
+  return request<Supplier[]>(`/suppliers${queryString({ search: query.search, status: query.status })}`);
+}
+
+export function createSupplier(body: SaveSupplierRequest): Promise<Supplier> {
+  return request<Supplier>('/suppliers', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function updateSupplier(id: string, body: SaveSupplierRequest): Promise<Supplier> {
+  return request<Supplier>(`/suppliers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export function loadPurchaseOrders(query: PurchaseOrderListQuery = {}): Promise<PurchaseOrder[]> {
+  return request<PurchaseOrder[]>(
+    `/purchase-orders${queryString({ status: query.status, search: query.search, supplierId: query.supplierId, proposalId: query.proposalId, awaitingMe: query.awaitingMe ? 'true' : undefined })}`,
+  );
+}
+
+/** Các dòng đề xuất vật tư còn phải mua (chưa nằm đủ trong đơn mua còn hiệu lực). */
+export function loadPurchaseDemand(): Promise<PurchaseDemandLine[]> {
+  return request<PurchaseDemandLine[]>('/purchase-orders/demand');
+}
+
+export function createPurchaseOrder(body: SavePurchaseOrderRequest): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>('/purchase-orders', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Thay toàn bộ nội dung đơn mua nháp. */
+export function savePurchaseOrder(id: string, body: SavePurchaseOrderRequest): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+}
+
+/** Gửi đơn nháp đi duyệt; Kho không yêu cầu duyệt thì đơn Đã duyệt ngay. */
+export function submitPurchaseOrder(id: string): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/submit`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function approvePurchaseOrder(id: string): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function rejectPurchaseOrder(id: string, body: RejectPurchaseOrderRequest): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Người lập thu hồi đơn đang chờ duyệt về Nháp. */
+export function withdrawPurchaseOrder(id: string): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function cancelPurchaseOrder(id: string, body: CancelPurchaseOrderRequest = {}): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function receivePurchaseOrder(id: string, body: ReceivePurchaseOrderRequest): Promise<ReceivePurchaseOrderResult> {
+  return request<ReceivePurchaseOrderResult>(`/purchase-orders/${encodeURIComponent(id)}/receive`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Người lập sửa nội dung đề xuất vật tư Bị từ chối (kể cả vừa thu hồi); sau đó gửi duyệt lại. */
+export function updateMaterialProposal(id: string, body: UpdateMaterialProposalRequest): Promise<MaterialProposal> {
+  return request<MaterialProposal>(`/material-proposals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 }

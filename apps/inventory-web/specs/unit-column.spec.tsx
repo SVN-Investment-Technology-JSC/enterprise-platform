@@ -93,10 +93,10 @@ describe('Không nối chuỗi số + đơn vị trong các màn Kho đã chuẩ
   const COMPONENTS = join(__dirname, '../../../packages/features/inventory/src/lib/components');
   const FILES = [
     'movement-cells',
-    'transaction-hub',
+    'approval-queue-detail',
+    'approval-queue-hub',
     'ledger-table',
     'movement-detail-drawer',
-    'stock-movement-hub',
     'issue-request-panel',
     'stock-document-list',
     'stock-document-detail',

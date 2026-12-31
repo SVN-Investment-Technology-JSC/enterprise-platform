@@ -1,6 +1,8 @@
 'use client';
 
+import { ISSUE_READINESS_LABELS } from '@enterprise-platform/contracts-inventory';
 import type {
+  IssueReadinessTier,
   StockDocumentStatus,
   Warehouse,
 } from '@enterprise-platform/contracts-inventory';
@@ -10,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { loadLots, loadSerials } from '../inventory-api';
 import { QUALITY_STATUS_LABEL, formatNumber } from '../inventory-labels';
 import {
+  ISSUE_READINESS_BADGE,
   STOCK_DOCUMENT_STATUS_BADGE,
   STOCK_DOCUMENT_STATUS_LABEL,
   addScannedSerials,
@@ -45,6 +48,32 @@ import { DataTable, type DataColumn } from '../ui/data-table';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
 import { UnitTag, unitColumn } from './movement-cells';
+
+/** Tình trạng hàng của phiếu yêu cầu xuất so với tồn kho (đủ, cần đổi kho, thiếu). */
+export function ReadinessBadge({ tier }: { tier: IssueReadinessTier }) {
+  const badge = ISSUE_READINESS_BADGE[tier];
+  return (
+    <Badge
+      className="h-auto gap-[0.35rem] px-[0.55rem] py-[0.15rem] font-bold tracking-[0.02em]"
+      style={{ background: badge.bg, color: badge.text, border: `1px solid ${badge.border}` }}
+    >
+      <span className="inline-block size-1.5 rounded-full" style={{ background: badge.text }} />
+      {ISSUE_READINESS_LABELS[tier]}
+    </Badge>
+  );
+}
+
+/** Phiếu đang tranh hàng với phiếu chờ khác: cộng dồn thì thiếu dù từng phiếu vẫn đủ. */
+export function ContestedBadge() {
+  return (
+    <Badge
+      className="h-auto gap-[0.35rem] px-[0.55rem] py-[0.15rem] font-bold tracking-[0.02em]"
+      style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fde68a' }}
+    >
+      Tranh hàng
+    </Badge>
+  );
+}
 
 /** Nhãn trạng thái chứng từ: nền màu và chấm tròn CSS, không dùng emoji. */
 export function DocumentStatusBadge({

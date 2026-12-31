@@ -1,3 +1,4 @@
+import type { InventoryApprovalState, PurchaseApprovalSettings, PurchaseRulesSettings } from './contracts-inventory-purchasing.js';
 import type { InventoryNumberingSettings } from './material-code.js';
 
 // Inventory Service (AMM - Asset & Materials Management)
@@ -1475,6 +1476,9 @@ export const INVENTORY_SETTINGS_KEYS = [
   'catalog.supplier',
   'supplier.input',
   'documents.approval',
+  'purchase.approval',
+  'proposal.approval',
+  'purchase.rules',
   'costing.method',
   'warehouse.location.levels',
   'tracking.defaultByCategory',
@@ -1662,10 +1666,13 @@ export interface LegacySupplierCandidatesResponse {
 /**
  * Quy tắc duyệt chứng từ kho (nhập khác, xuất khác, điều chỉnh).
  *
- * Mặc định người lập không tự duyệt được chứng từ của mình, giống
- * `allow_self_approval` của Tài chính.
+ * Người lập được tự duyệt, tự đảo chứng từ và đợt kiểm kê của mình (Posotec, 2026-12-13); nhật ký xử lý ghi `selfApproved`.
  */
 export interface InventoryDocumentApprovalSettings {
+  /**
+   * @deprecated Không còn tác dụng với phiếu kho lẫn đợt kiểm kê: người lập luôn được tự duyệt. Giữ trường để API cũ và
+   * dữ liệu cấu hình đã lưu vẫn hợp lệ.
+   */
   readonly allowSelfApproval: boolean;
   /**
    * `FIXED_APPROVER` (mặc định): loại chứng từ phải duyệt thì chỉ ghi sổ khi Đã duyệt (ISS-BE-006).
@@ -1760,6 +1767,9 @@ export interface InventorySettings {
   readonly 'catalog.supplier': InventorySupplierCatalog;
   readonly 'supplier.input': InventorySupplierInputSettings;
   readonly 'documents.approval': InventoryDocumentApprovalSettings;
+  readonly 'purchase.approval': PurchaseApprovalSettings;
+  readonly 'proposal.approval': PurchaseApprovalSettings;
+  readonly 'purchase.rules': PurchaseRulesSettings;
   readonly 'costing.method': InventoryCostingSettings;
   readonly 'warehouse.location.levels': WarehouseLocationLevelsSettings;
   readonly 'tracking.defaultByCategory': TrackingDefaultsByCategory;
@@ -2162,6 +2172,7 @@ export const STOCK_DOCUMENT_EVENT_ACTIONS = [
   'POSTED',
   'CANCELLED',
   'REVERSED',
+  'WITHDRAWN',
 ] as const;
 export type StockDocumentEventAction = (typeof STOCK_DOCUMENT_EVENT_ACTIONS)[number];
 
@@ -2174,6 +2185,7 @@ export const STOCK_DOCUMENT_EVENT_LABELS: Readonly<Record<StockDocumentEventActi
   POSTED: 'Ghi sổ',
   CANCELLED: 'Huỷ',
   REVERSED: 'Đảo',
+  WITHDRAWN: 'Thu hồi',
 };
 
 /** Một dòng nhật ký xử lý chứng từ kho (chỉ ghi thêm). */
@@ -2606,7 +2618,8 @@ export interface InternalIssueRequest {
   readonly idempotencyKey: string;
   /** Mặc định ISSUE_SALES. */
   readonly docType?: 'ISSUE_SALES' | 'ISSUE_WARRANTY';
-  readonly warehouseCode: string;
+  /** Bỏ trống thì Kho nhận vào kho tạm và thủ kho chọn kho xuất (Bán hàng không chọn kho). */
+  readonly warehouseCode?: string;
   readonly sourceType: string;
   readonly sourceId: string;
   readonly documentDate?: string;
@@ -2687,6 +2700,97 @@ export interface InternalCancelIssueRequest {
   /** Người dùng phân hệ nguồn bấm huỷ (ghi vào người huỷ và sự kiện). */
   readonly actorUserId?: string | null;
 }
+
+/**
+ * Tình trạng hàng của một phiếu yêu cầu xuất so với tồn kho, để thủ kho biết xác nhận được ngay hay phải xử lý:
+ * - `READY`: kho của phiếu đủ hàng cho mọi dòng;
+ * - `TRANSFER_NEEDED`: kho của phiếu thiếu nhưng kho khác còn đủ, phải đổi kho xuất hoặc chuyển kho trước;
+ * - `SHORTAGE`: tổng mọi kho không đủ, cần đề xuất vật tư (mua, nhập kho).
+ */
+export const ISSUE_READINESS_TIERS = ['READY', 'TRANSFER_NEEDED', 'SHORTAGE'] as const;
+export type IssueReadinessTier = (typeof ISSUE_READINESS_TIERS)[number];
+
+export const ISSUE_READINESS_LABELS: Readonly<Record<IssueReadinessTier, string>> = {
+  READY: 'Đủ hàng',
+  TRANSFER_NEEDED: 'Cần đổi kho hoặc chuyển kho',
+  SHORTAGE: 'Thiếu hàng',
+};
+
+/** Một vật tư của phiếu (các dòng cùng mã gộp lại, vì một dòng có thể chia nhiều lô). */
+export interface IssueReadinessLine {
+  readonly materialCode: string;
+  readonly materialName: string;
+  readonly unit: string | null;
+  /** Số cần xuất của vật tư trên phiếu. */
+  readonly needed: number;
+  /** Tồn khả dụng ở kho của phiếu. */
+  readonly availableHere: number;
+  /** Tồn khả dụng mọi kho. */
+  readonly availableTotal: number;
+  /** Phần thiếu so với tổng mọi kho (0 khi đủ). */
+  readonly shortage: number;
+  readonly tier: IssueReadinessTier;
+  readonly byWarehouse: readonly { readonly warehouseCode: string; readonly available: number }[];
+  /** Các phiếu yêu cầu khác đang chờ xử lý cùng vật tư (xếp theo hạn giao rồi theo mã); rỗng khi không tranh hàng. */
+  readonly competing: readonly IssueReadinessCompetingRequest[];
+  /** Tổng nhu cầu còn mở của mọi phiếu chờ cùng vật tư, tính cả phiếu này. */
+  readonly openDemand: number;
+  /** Phần thiếu khi cộng dồn mọi phiếu chờ so với tổng tồn mọi kho (0 khi đủ cho tất cả). */
+  readonly cumulativeShortage: number;
+}
+
+/** Một phiếu yêu cầu khác cùng cần vật tư; chỉ để thủ kho cân nhắc, không khoá gì. */
+export interface IssueReadinessCompetingRequest {
+  readonly documentId: string;
+  readonly documentCode: string;
+  /** Hạn giao của phiếu (ngày chứng từ, YYYY-MM-DD). */
+  readonly documentDate: string;
+  /** Số còn cần xuất của vật tư này trên phiếu đó. */
+  readonly quantity: number;
+}
+
+export interface IssueReadiness {
+  readonly documentId: string;
+  readonly warehouseCode: string;
+  /** Mức nặng nhất trong các dòng. */
+  readonly tier: IssueReadinessTier;
+  /** Có vật tư mà tổng các phiếu chờ vượt tồn mọi kho dù từng phiếu vẫn đủ: thủ kho cần cân nhắc ưu tiên. */
+  readonly contested: boolean;
+  readonly lines: readonly IssueReadinessLine[];
+}
+
+/**
+ * `POST v1/stock-documents/:id/reject-request`: thủ kho từ chối phiếu yêu cầu xuất do phân hệ khác tạo (chưa ghi sổ).
+ * Lý do bắt buộc. Phiếu chuyển sang Đã huỷ và phát `inventory.stock-document.cancelled` kèm lý do (`cancelledBySource`
+ * là `false`) để phân hệ nguồn đưa đợt giao về trạng thái chờ người bán xử lý.
+ */
+export interface RejectIssueRequestRequest {
+  readonly reason: string;
+}
+
+export interface CreateWarehouseMaterialProposalLine {
+  readonly materialCode: string;
+  readonly quantity: number;
+  readonly warehouseCode?: string;
+  readonly neededOn?: string;
+}
+
+/**
+ * `POST v1/material-proposals`: thủ kho tạo đề xuất vật tư. Có `sourceId` là id phiếu yêu cầu xuất đang thiếu hàng
+ * (đề xuất mang mã phiếu); không có thì là đề xuất tự lập (nhu cầu khác, không gắn phiếu). Gửi lại đúng nội dung của
+ * cùng phiếu trả đề xuất đã tạo; khác nội dung thì tạo đề xuất mới.
+ */
+export interface CreateWarehouseMaterialProposalRequest {
+  readonly sourceId?: string;
+  readonly sourceCode?: string;
+  readonly note?: string;
+  readonly lines: readonly CreateWarehouseMaterialProposalLine[];
+}
+
+/** Nguồn của đề xuất vật tư do thủ kho lập từ phiếu yêu cầu xuất. */
+export const WAREHOUSE_ISSUE_REQUEST_PROPOSAL_SOURCE = 'inventory_issue_request';
+/** Nguồn của đề xuất vật tư do thủ kho tự lập, không gắn phiếu. */
+export const WAREHOUSE_MANUAL_PROPOSAL_SOURCE = 'inventory_manual';
 
 /**
  * `GET v1/internal/issue-requests?sourceType=&sourceIds=a,b`: chứng từ của các
@@ -3128,4 +3232,164 @@ export interface StockMovementPage {
   readonly offset: number;
   /** Số chứng từ đang Chờ duyệt (theo kho nếu có lọc kho), để hiện trên nhãn tab. */
   readonly pendingCount: number;
+}
+
+// ---------------------------------------------------------------------------
+// Đề xuất vật tư: Bán hàng gửi sang khi đơn xác nhận mà tồn không đủ
+// ---------------------------------------------------------------------------
+
+/**
+ * Trạng thái đề xuất vật tư. `PENDING_APPROVAL` và `REJECTED` chỉ xuất hiện khi tenant bật duyệt đề xuất (cài đặt
+ * `proposal.approval`, cách duyệt khác Không áp dụng); không bật thì đề xuất vào thẳng `OPEN`. Chỉ `OPEN` (đã duyệt) mới
+ * vào "Nhu cầu cần mua" và mới tính tiến độ mua, nhập.
+ */
+export const MATERIAL_PROPOSAL_STATUSES = ['PENDING_APPROVAL', 'REJECTED', 'OPEN', 'CLOSED', 'CANCELLED'] as const;
+export type MaterialProposalStatus = (typeof MATERIAL_PROPOSAL_STATUSES)[number];
+
+export const MATERIAL_PROPOSAL_STATUS_LABELS: Readonly<Record<MaterialProposalStatus, string>> = {
+  PENDING_APPROVAL: 'Chờ duyệt',
+  REJECTED: 'Bị từ chối',
+  OPEN: 'Chờ xử lý',
+  CLOSED: 'Đã xử lý',
+  CANCELLED: 'Đã huỷ',
+};
+
+/** Nguồn phiếu: đơn bán của Bán hàng. */
+export const MATERIAL_PROPOSAL_CRM_ORDER_SOURCE = 'crm_order';
+
+export interface MaterialProposalLine {
+  readonly id: string;
+  readonly lineNo: number;
+  readonly materialCode: string;
+  readonly materialName: string;
+  readonly unit: string;
+  readonly warehouseCode: string | null;
+  /** Số lượng thiếu cần đề xuất. */
+  readonly quantity: number;
+  /** Ngày cần hàng (YYYY-MM-DD), lấy từ ngày giao dự kiến của đơn nguồn; không có thì `null`. */
+  readonly neededOn: string | null;
+}
+
+/** Hồ sơ mua của Quy trình đã gắn vào đề xuất. */
+export interface MaterialProposalPurchaseLink {
+  readonly instanceId: string;
+  /** Mã hồ sơ mua (mã đơn mua ghi trên hồ sơ Quy trình). */
+  readonly orderCode: string;
+  readonly linkedAt: string;
+  readonly linkedBy: string | null;
+}
+
+/** Đề xuất đang ở giai đoạn nào so với việc mua: chưa gắn hồ sơ mua, đang mua, hay đã nhập đủ. */
+export const MATERIAL_PROPOSAL_STAGES = ['WAITING', 'PURCHASING', 'RECEIVED'] as const;
+export type MaterialProposalStage = (typeof MATERIAL_PROPOSAL_STAGES)[number];
+
+export const MATERIAL_PROPOSAL_STAGE_LABELS: Readonly<Record<MaterialProposalStage, string>> = {
+  WAITING: 'Chờ mua',
+  PURCHASING: 'Đang mua',
+  RECEIVED: 'Đã nhập đủ',
+};
+
+/** Tiến độ một dòng đề xuất: cần, đã đặt mua, đã nhập, còn thiếu (cùng đơn vị với dòng). */
+export interface MaterialProposalLineProgress {
+  readonly lineId: string;
+  readonly materialCode: string;
+  readonly needed: number;
+  readonly ordered: number;
+  readonly received: number;
+  readonly remaining: number;
+}
+
+export interface MaterialProposalProgress {
+  readonly stage: MaterialProposalStage;
+  readonly lines: readonly MaterialProposalLineProgress[];
+}
+
+export interface MaterialProposal {
+  readonly id: string;
+  readonly code: string;
+  readonly status: MaterialProposalStatus;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  /** Mã chứng từ nguồn để hiển thị (mã đơn bán). */
+  readonly sourceCode: string | null;
+  readonly note: string | null;
+  readonly createdAt: string;
+  readonly createdBy: string | null;
+  readonly closedAt: string | null;
+  readonly closedBy: string | null;
+  readonly closeNote: string | null;
+  readonly lines: readonly MaterialProposalLine[];
+  /** Hồ sơ mua đã gắn (rỗng khi chưa gắn). */
+  readonly purchases: readonly MaterialProposalPurchaseLink[];
+  /**
+   * Tiến độ mua và nhập, tính lúc đọc. `null` khi đề xuất không còn Chờ xử lý, hoặc khi chưa hỏi được Quy trình
+   * (`progressUnavailable`): danh sách vẫn trả về, chỉ thiếu tiến độ.
+   */
+  readonly progress: MaterialProposalProgress | null;
+  readonly progressUnavailable?: boolean;
+  /** Đơn mua của Kho còn hiệu lực có dòng phục vụ đề xuất này (không gồm đơn huỷ hoặc bị từ chối). */
+  readonly purchaseOrders?: readonly MaterialProposalPurchaseOrderRef[];
+  /** Lý do từ chối gần nhất khi đề xuất Bị từ chối. */
+  readonly rejectNote?: string | null;
+  /** Có khi đề xuất đang Chờ duyệt, Bị từ chối hoặc đã có quyết định; tính theo người đang xem. */
+  readonly approval?: InventoryApprovalState;
+}
+
+/** Đơn mua nội bộ phục vụ một đề xuất; `quantity` là tổng số lượng các dòng mua dành cho đề xuất đó. */
+export interface MaterialProposalPurchaseOrderRef {
+  readonly id: string;
+  readonly code: string;
+  readonly status: string;
+  readonly supplierName: string;
+  readonly quantity: number;
+}
+
+export interface MaterialProposalListQuery {
+  readonly status?: MaterialProposalStatus;
+  readonly search?: string;
+  /** Chỉ các đề xuất đang Chờ duyệt mà người đang xem duyệt được (giống `awaitingMe` của đơn mua). */
+  readonly awaitingMe?: boolean | string;
+}
+
+export interface InternalMaterialProposalLine {
+  readonly materialCode: string;
+  readonly warehouseCode?: string;
+  readonly quantity: number;
+  /** Ngày cần hàng (YYYY-MM-DD), thường là ngày giao dự kiến của đơn. */
+  readonly neededOn?: string;
+}
+
+/**
+ * Bán hàng tạo đề xuất vật tư cho phần thiếu của một đơn. Bắt buộc `idempotencyKey`: cùng khoá cùng nội dung trả phiếu
+ * đã tạo, khác nội dung thì 409 `IDEMPOTENCY_KEY_CONFLICT`.
+ */
+export interface InternalMaterialProposalRequest {
+  readonly idempotencyKey: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly sourceCode?: string;
+  readonly note?: string;
+  readonly actorUserId?: string;
+  readonly lines: readonly InternalMaterialProposalLine[];
+}
+
+export interface CloseMaterialProposalRequest {
+  readonly note?: string;
+}
+
+/** Gắn một hồ sơ mua của Quy trình vào đề xuất. */
+export interface LinkMaterialProposalPurchaseRequest {
+  readonly instanceId: string;
+  readonly orderCode: string;
+}
+
+/** Sự kiện Kho phát khi đề xuất vật tư đã nhập đủ và tự đóng; Bán hàng nghe để giữ thêm hàng cho đơn nguồn. */
+export const INVENTORY_MATERIAL_PROPOSAL_FULFILLED = 'inventory.material-proposal.fulfilled';
+
+export interface MaterialProposalFulfilledPayload {
+  readonly proposalId: string;
+  readonly proposalCode: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly lines: readonly { readonly materialCode: string; readonly warehouseCode: string | null; readonly quantity: number }[];
 }

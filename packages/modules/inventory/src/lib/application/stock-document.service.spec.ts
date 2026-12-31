@@ -28,7 +28,10 @@ class FakeStockDocumentStore implements StockDocumentStore {
 
   async list(_tenantId: string, query: StockDocumentListQuery): Promise<StockDocumentPage> {
     this.lastQuery = query;
-    const items = [...this.documents.values()];
+    const items = [...this.documents.values()].filter(
+      (document) =>
+        (!query.status || document.status === query.status) && (!query.docTypes?.length || query.docTypes.includes(document.docType)),
+    );
     return { items, total: items.length, limit: 50, offset: 0 };
   }
 
@@ -93,6 +96,11 @@ class FakeStockDocumentStore implements StockDocumentStore {
     else if (change.kind === 'post') {
       this.posts += 1;
       next = { ...current, status: 'POSTED', postedBy: change.actorId };
+    } else if (change.kind === 'withdraw') next = { ...current, status: 'DRAFT', submittedBy: undefined };
+    else if (change.to === 'APPROVED' && change.postAfter === true) {
+      // Duyệt và ghi sổ một bước.
+      this.posts += 1;
+      next = { ...current, status: 'POSTED', approvedBy: change.actorId, postedBy: change.actorId };
     } else next = { ...current, status: change.to, rejectReason: change.reason ?? current.rejectReason };
     this.documents.set(key, next);
     return { document: next, transactions: [] };
@@ -288,16 +296,60 @@ describe('StockDocumentService', () => {
     expect(store.created).toHaveLength(0);
   });
 
-  it('nhập khác: phải gửi duyệt, người khác duyệt rồi mới ghi sổ (TC-INV-03)', async () => {
+  it('điều chuyển kho do người dùng lập: không ghi sổ khi chưa duyệt, duyệt là ghi sổ luôn', async () => {
+    const draft = await service.create(clerk, {
+      docType: 'TRANSFER',
+      warehouseCode: 'KHO',
+      targetWarehouseCode: 'KHO-2',
+      lines: [{ materialCode: 'VT', quantity: 1 }],
+    });
+    expect((await rejection(service.post(clerk, draft.id))).statusCode).toBe(409);
+    expect(store.posts).toBe(0);
+    expect((await service.submit(clerk, draft.id)).status).toBe('PENDING');
+    expect(store.posts).toBe(0);
+    expect((await service.approve(manager, draft.id)).status).toBe('POSTED');
+    expect(store.lastChange).toMatchObject({ kind: 'transition', to: 'APPROVED', postAfter: true });
+    expect(store.posts).toBe(1);
+  });
+
+  it('nhập khác: phải gửi duyệt, người khác duyệt thì ghi sổ luôn (TC-INV-03)', async () => {
     const draft = await createOther();
     expect((await rejection(service.post(clerk, draft.id))).statusCode).toBe(409);
     expect(store.posts).toBe(0);
 
     await service.submit(clerk, draft.id);
-    await service.approve(manager, draft.id);
-    const posted = await service.post(clerk, draft.id);
-    expect(posted.document.status).toBe('POSTED');
+    // Duyệt là ghi sổ luôn, trong cùng một lần gọi.
+    const approved = await service.approve(manager, draft.id);
+    expect(approved.status).toBe('POSTED');
     expect(store.posts).toBe(1);
+  });
+
+  it('thu hồi: người lập đưa phiếu Chờ duyệt về Nháp rồi sửa, gửi duyệt lại', async () => {
+    const draft = await createOther();
+    await service.submit(clerk, draft.id);
+    const withdrawn = await service.withdraw(clerk, draft.id);
+    expect(withdrawn.status).toBe('DRAFT');
+    expect(store.lastChange).toMatchObject({ kind: 'withdraw', actorId: 'clerk' });
+    expect((await service.update(clerk, draft.id, { note: 'Sửa sau thu hồi' })).status).toBe('DRAFT');
+    expect((await service.submit(clerk, draft.id)).status).toBe('PENDING');
+  });
+
+  it('thu hồi: người khác không phải người lập bị 403, người quản lý Kho thu hồi được', async () => {
+    const draft = await createOther();
+    await service.submit(clerk, draft.id);
+    const stranger = actor('stranger');
+    expect((await rejection(service.withdraw(stranger, draft.id))).statusCode).toBe(403);
+    expect((await service.withdraw(actor('boss', { canManage: true }), draft.id)).status).toBe('DRAFT');
+  });
+
+  it('thu hồi: chỉ phiếu đang Chờ duyệt, phiếu Nháp, Đã duyệt hoặc không có quyền ghi kho đều bị chặn', async () => {
+    const draft = await createOther();
+    expect((await rejection(service.withdraw(clerk, draft.id))).statusCode).toBe(409);
+    await service.submit(clerk, draft.id);
+    await service.approve(manager, draft.id);
+    const refused = await rejection(service.withdraw(clerk, draft.id));
+    expect(refused).toMatchObject({ statusCode: 409, code: 'STOCK_DOCUMENT_INVALID_TRANSITION' });
+    expect((await rejection(service.withdraw(actor('viewer', { canWriteTransactions: false }), draft.id))).statusCode).toBe(403);
   });
 
   it('người lập được tự duyệt, không cần bật cài đặt (Posotec, 2026-12-13)', async () => {
@@ -309,7 +361,7 @@ describe('StockDocumentService', () => {
     });
     await service.submit(self, draft.id);
     const approved = await service.approve(self, draft.id);
-    expect(approved.status).toBe('APPROVED');
+    expect(approved.status).toBe('POSTED');
   });
 
   it('duyệt và từ chối cần quyền duyệt; từ chối phải có lý do', async () => {
@@ -366,8 +418,7 @@ describe('StockDocumentService', () => {
       expect([error.statusCode, error.message]).toEqual([409, 'Chứng từ này cần được duyệt trước khi ghi sổ.']);
       expect(store.documents.get(draft.id)?.status).toBe('DRAFT');
       await service.submit(clerk, draft.id);
-      await service.approve(manager, draft.id);
-      expect((await service.post(clerk, draft.id)).document.status).toBe('POSTED');
+      expect((await service.approve(manager, draft.id)).status).toBe('POSTED');
     }
     expect(store.posts).toBe(2);
   });
@@ -509,6 +560,26 @@ describe('StockDocumentService', () => {
       expect(store.created[0].requestHash).toMatch(/^[0-9a-f]{64}$/);
       expect(store.created[1].requestHash).toBe(store.created[0].requestHash);
       expect(store.created[2].requestHash).not.toBe(store.created[0].requestHash);
+    });
+
+    it('yêu cầu xuất không kèm kho (Bán hàng không chọn kho): nhận kho tạm là kho hoạt động có mã nhỏ nhất, dấu nội dung không phụ thuộc kho tạm', async () => {
+      const warehouses = [
+        { code: 'KHO-B', isActive: true },
+        { code: 'KHO-A', isActive: true },
+        { code: 'KHO-0', isActive: false },
+      ];
+      const withWarehouses = new StockDocumentService(store, { warehouse: { list: async () => warehouses } } as unknown as InventoryStore);
+      const { warehouseCode: _omitted, ...withoutWarehouse } = issueRequest;
+      await withWarehouses.createIssueRequest(clerk, withoutWarehouse);
+      expect(store.created.at(-1)?.warehouseCode).toBe('KHO-A');
+      const firstHash = store.created.at(-1)?.requestHash;
+      warehouses.unshift({ code: 'AAA', isActive: true });
+      await withWarehouses.createIssueRequest(clerk, withoutWarehouse);
+      expect(store.created.at(-1)?.warehouseCode).toBe('AAA');
+      expect(store.created.at(-1)?.requestHash).toBe(firstHash);
+      const none = new StockDocumentService(store, { warehouse: { list: async () => [] } } as unknown as InventoryStore);
+      const error = await rejection(none.createIssueRequest(clerk, withoutWarehouse));
+      expect([error.statusCode, error.message]).toEqual([400, 'Chưa có kho nào đang hoạt động để nhận yêu cầu xuất.']);
     });
 
     it('yêu cầu xuất kiểm khoá chống lặp, nguồn, loại chứng từ và quyền', async () => {
@@ -757,6 +828,8 @@ describe('StockDocumentService', () => {
     it('điều chuyển sang kho lỗi ghi sổ ngay, có nguồn và dấu nội dung', async () => {
       const result = await service.createInternalDocument(clerk, transfer);
       expect(result).toMatchObject({ docType: 'TRANSFER', status: 'POSTED' });
+      // Đường nội bộ khai nguồn tin cậy để điều chuyển ghi sổ ngay dù điều chuyển do người dùng lập phải duyệt.
+      expect(store.postOptions[0]).toMatchObject({ origin: 'internal_transfer' });
       expect(store.created[0]).toMatchObject({
         docType: 'TRANSFER',
         warehouseCode: 'QA-KHO-CL',
@@ -907,7 +980,7 @@ describe('người duyệt cố định theo chức danh', () => {
     const denied = await rejection(service.approve(actor('khac', { canApproveDocuments: true }), id));
     expect([denied.statusCode, denied.code]).toEqual([403, 'APPROVER_NOT_ASSIGNED']);
     const approved = await service.approve(actor('truong', { canApproveDocuments: true }), id);
-    expect(approved.status).toBe('APPROVED');
+    expect(approved.status).toBe('POSTED');
   });
 
   it('chức danh dự phòng cũng duyệt được', async () => {
@@ -918,7 +991,7 @@ describe('người duyệt cố định theo chức danh', () => {
       org({ ketoan: [KE_TOAN] }),
     );
     const id = await submitted(service, store);
-    expect((await service.approve(actor('ketoan', { canApproveDocuments: true }), id)).status).toBe('APPROVED');
+    expect((await service.approve(actor('ketoan', { canApproveDocuments: true }), id)).status).toBe('POSTED');
   });
 
   it('người có quyền quản lý Kho duyệt được mọi chứng từ, như hrm.manage bên HRM', async () => {
@@ -929,7 +1002,7 @@ describe('người duyệt cố định theo chức danh', () => {
       org({}),
     );
     const id = await submitted(service, store);
-    expect((await service.approve(actor('admin', { canManage: true, canApproveDocuments: true }), id)).status).toBe('APPROVED');
+    expect((await service.approve(actor('admin', { canManage: true, canApproveDocuments: true }), id)).status).toBe('POSTED');
   });
 
   it('không đọc được sơ đồ tổ chức thì từ chối, không cho qua', async () => {
@@ -948,7 +1021,7 @@ describe('người duyệt cố định theo chức danh', () => {
     const store = new FakeStockDocumentStore();
     const service = new StockDocumentService(store, policyStore({}), org({}, true));
     const id = await submitted(service, store);
-    expect((await service.approve(manager, id)).status).toBe('APPROVED');
+    expect((await service.approve(manager, id)).status).toBe('POSTED');
   });
 
   it('nhóm có cách duyệt riêng dùng người duyệt của nhóm, không dùng của dòng mặc định', async () => {
@@ -963,6 +1036,196 @@ describe('người duyệt cố định theo chức danh', () => {
     );
     const id = await submitted(service, store);
     expect((await rejection(service.approve(actor('truong', { canApproveDocuments: true }), id))).statusCode).toBe(403);
-    expect((await service.approve(actor('thukho', { canApproveDocuments: true }), id)).status).toBe('APPROVED');
+    expect((await service.approve(actor('thukho', { canApproveDocuments: true }), id)).status).toBe('POSTED');
+  });
+});
+
+describe('phiếu yêu cầu xuất: từ chối và tình trạng hàng', () => {
+  const sourceId = '8d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e11';
+  const request = (lines: { materialCode: string; quantity: number }[]) => ({
+    idempotencyKey: 'giao-1',
+    warehouseCode: 'KHO-A',
+    sourceType: 'crm_delivery',
+    sourceId,
+    lines,
+  });
+  /** Tồn khả dụng theo kho cho từng vật tư (materialId của store giả là `m-<mã>`). */
+  const inventoryStore = (stock: Record<string, Record<string, number>>): InventoryStore =>
+    ({
+      settings: { get: async () => null },
+      warehouse: { list: async () => [{ code: 'KHO-A' }, { code: 'KHO-B' }] },
+      inventory: {
+        listByWarehouse: async (_tenantId: string, warehouseCode: string) =>
+          Object.entries(stock).map(([materialCode, byWarehouse]) => ({
+            materialId: `m-${materialCode}`,
+            available: byWarehouse[warehouseCode] ?? 0,
+          })),
+      },
+    }) as unknown as InventoryStore;
+  const uuidOf = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+  const setup = (stock: Record<string, Record<string, number>>) => {
+    const store = new FakeStockDocumentStore();
+    const service = new StockDocumentService(store, inventoryStore(stock));
+    /** Tạo phiếu rồi đổi id sang UUID (API nhận UUID). */
+    const create = async (lines: { materialCode: string; quantity: number }[], patch: Partial<StockDocument> = {}) => {
+      const created = await service.createIssueRequest(clerk, { ...request(lines), idempotencyKey: `k-${store.documents.size}` });
+      const document = store.documents.get(created.documentId) as StockDocument;
+      const id = uuidOf(store.documents.size);
+      store.documents.delete(document.id);
+      const moved = { ...document, id, ...patch };
+      store.documents.set(id, moved);
+      return moved;
+    };
+    return { store, service, create };
+  };
+
+  describe('từ chối', () => {
+    it('lý do bắt buộc; có lý do thì huỷ phiếu và ghi lý do vào chuyển trạng thái', async () => {
+      const { store, service, create } = setup({});
+      const document = await create([{ materialCode: 'VT-1', quantity: 2 }]);
+      const missing = await rejection(service.rejectIssueRequest(clerk, document.id, { reason: '  ' }));
+      expect([missing.statusCode, missing.message]).toEqual([400, 'Phải ghi lý do từ chối yêu cầu xuất.']);
+      const rejected = await service.rejectIssueRequest(clerk, document.id, { reason: '  Hàng đang kiểm kê  ' });
+      expect(rejected.status).toBe('CANCELLED');
+      expect(store.lastChange).toMatchObject({ kind: 'transition', to: 'CANCELLED', actorId: 'clerk', reason: 'Hàng đang kiểm kê' });
+    });
+
+    it('chỉ từ chối phiếu xuất có nguồn, cần quyền ghi và không từ chối phiếu đã ghi sổ', async () => {
+      const { service, create } = setup({});
+      const manual = await create([{ materialCode: 'VT-1', quantity: 1 }], { sourceType: undefined, sourceId: undefined });
+      const notRequest = await rejection(service.rejectIssueRequest(clerk, manual.id, { reason: 'x' }));
+      expect([notRequest.statusCode, notRequest.code]).toEqual([409, 'NOT_AN_ISSUE_REQUEST']);
+
+      const document = await create([{ materialCode: 'VT-1', quantity: 1 }]);
+      const denied = await rejection(
+        service.rejectIssueRequest(actor('viewer', { canWriteTransactions: false }), document.id, { reason: 'x' }),
+      );
+      expect(denied.statusCode).toBe(403);
+
+      const posted = await create([{ materialCode: 'VT-1', quantity: 1 }], { status: 'POSTED' });
+      const late = await rejection(service.rejectIssueRequest(clerk, posted.id, { reason: 'x' }));
+      expect(late.statusCode).toBe(409);
+    });
+  });
+
+  describe('tình trạng hàng', () => {
+    it('đủ ở kho của phiếu thì READY', async () => {
+      const { service, create } = setup({ 'VT-1': { 'KHO-A': 10, 'KHO-B': 5 } });
+      const document = await create([{ materialCode: 'VT-1', quantity: 4 }]);
+      const [result] = await service.issueReadiness(clerk, [document.id]);
+      expect(result).toMatchObject({ documentId: document.id, warehouseCode: 'KHO-A', tier: 'READY' });
+      expect(result.lines[0]).toMatchObject({ materialCode: 'VT-1', needed: 4, availableHere: 10, availableTotal: 15, shortage: 0, tier: 'READY' });
+    });
+
+    it('kho phiếu thiếu nhưng kho khác còn đủ thì TRANSFER_NEEDED', async () => {
+      const { service, create } = setup({ 'VT-1': { 'KHO-A': 2, 'KHO-B': 9 } });
+      const document = await create([{ materialCode: 'VT-1', quantity: 6 }]);
+      const [result] = await service.issueReadiness(clerk, [document.id]);
+      expect(result.tier).toBe('TRANSFER_NEEDED');
+      expect(result.lines[0]).toMatchObject({ availableHere: 2, availableTotal: 11, shortage: 0 });
+      expect(result.lines[0].byWarehouse).toEqual([
+        { warehouseCode: 'KHO-A', available: 2 },
+        { warehouseCode: 'KHO-B', available: 9 },
+      ]);
+    });
+
+    it('tổng mọi kho không đủ thì SHORTAGE kèm số thiếu; mức của phiếu là mức nặng nhất', async () => {
+      const { service, create } = setup({ 'VT-1': { 'KHO-A': 10 }, 'VT-2': { 'KHO-A': 1, 'KHO-B': 1 } });
+      const document = await create([
+        { materialCode: 'VT-1', quantity: 3 },
+        { materialCode: 'VT-2', quantity: 5 },
+      ]);
+      const [result] = await service.issueReadiness(clerk, [document.id]);
+      expect(result.tier).toBe('SHORTAGE');
+      expect(result.lines.map((line) => [line.materialCode, line.tier, line.shortage])).toEqual([
+        ['VT-1', 'READY', 0],
+        ['VT-2', 'SHORTAGE', 3],
+      ]);
+    });
+
+    it('vật tư không có dòng tồn nào là thiếu toàn bộ; các dòng cùng vật tư (nhiều lô) gộp số cần', async () => {
+      const { service, create } = setup({ 'VT-2': { 'KHO-A': 5 } });
+      const none = await create([{ materialCode: 'VT-1', quantity: 2 }]);
+      const lots = await create([
+        { materialCode: 'VT-2', quantity: 3 },
+        { materialCode: 'VT-2', quantity: 3 },
+      ]);
+      const results = await service.issueReadiness(clerk, [none.id, lots.id]);
+      expect(results[0].lines[0]).toMatchObject({ availableTotal: 0, shortage: 2, tier: 'SHORTAGE' });
+      expect(results[1].lines).toHaveLength(1);
+      expect(results[1].lines[0]).toMatchObject({ needed: 6, availableTotal: 5, shortage: 1, tier: 'SHORTAGE' });
+    });
+
+    it('dòng gắn giữ hàng (đơn cũ) không tính vào nhu cầu; chứng từ đã ghi sổ, đã huỷ hoặc không có thì bỏ qua', async () => {
+      const { store, service, create } = setup({ 'VT-1': { 'KHO-A': 0 } });
+      const held = await create([{ materialCode: 'VT-1', quantity: 4 }]);
+      store.documents.set(held.id, { ...held, lines: held.lines.map((line) => ({ ...line, reservationId: 'r-1' })) });
+      const posted = await create([{ materialCode: 'VT-1', quantity: 1 }], { status: 'POSTED' });
+      const cancelled = await create([{ materialCode: 'VT-1', quantity: 1 }], { status: 'CANCELLED' });
+      const results = await service.issueReadiness(clerk, [held.id, posted.id, cancelled.id, uuidOf(999)]);
+      expect(results.map((item) => [item.documentId, item.tier])).toEqual([[held.id, 'READY']]);
+    });
+
+    it('hai phiếu cùng thấy đủ hàng nhưng cộng lại thì thiếu: hiện phiếu tranh hàng theo hạn giao và số thiếu cộng dồn', async () => {
+      const { service, create } = setup({ 'VT-1': { 'KHO-A': 100 } });
+      const friday = await create([{ materialCode: 'VT-1', quantity: 70 }], { documentDate: '2026-12-30' });
+      const tomorrow = await create([{ materialCode: 'VT-1', quantity: 60 }], { documentDate: '2026-12-27' });
+      const results = await service.issueReadiness(clerk, [friday.id, tomorrow.id]);
+
+      expect(results.map((item) => [item.tier, item.contested])).toEqual([
+        ['READY', true],
+        ['READY', true],
+      ]);
+      expect(results[0].lines[0]).toMatchObject({ openDemand: 130, cumulativeShortage: 30, shortage: 0 });
+      expect(results[0].lines[0].competing).toEqual([
+        { documentId: tomorrow.id, documentCode: tomorrow.code, documentDate: '2026-12-27', quantity: 60 },
+      ]);
+      expect(results[1].lines[0].competing).toEqual([
+        { documentId: friday.id, documentCode: friday.code, documentDate: '2026-12-30', quantity: 70 },
+      ]);
+    });
+
+    it('đủ cho tất cả phiếu chờ thì không bị coi là tranh hàng; phiếu đã ghi sổ, đã huỷ, tự lập ở kho không tính', async () => {
+      const { service, create } = setup({ 'VT-1': { 'KHO-A': 100 } });
+      const one = await create([{ materialCode: 'VT-1', quantity: 40 }]);
+      await create([{ materialCode: 'VT-1', quantity: 50 }]);
+      await create([{ materialCode: 'VT-1', quantity: 500 }], { status: 'POSTED' });
+      await create([{ materialCode: 'VT-1', quantity: 500 }], { status: 'CANCELLED' });
+      await create([{ materialCode: 'VT-1', quantity: 500 }], { sourceType: undefined, sourceId: undefined });
+      const [result] = await service.issueReadiness(clerk, [one.id]);
+      expect(result.contested).toBe(false);
+      expect(result.lines[0]).toMatchObject({ openDemand: 90, cumulativeShortage: 0 });
+      expect(result.lines[0].competing).toHaveLength(1);
+    });
+
+    it('phiếu chờ khác chỉ tính phần vật tư trùng và bỏ dòng đã gắn giữ hàng của đơn cũ', async () => {
+      const { store, service, create } = setup({ 'VT-1': { 'KHO-A': 10 }, 'VT-2': { 'KHO-A': 10 } });
+      const mine = await create([{ materialCode: 'VT-1', quantity: 6 }]);
+      const other = await create([
+        { materialCode: 'VT-1', quantity: 8 },
+        { materialCode: 'VT-2', quantity: 9 },
+      ]);
+      store.documents.set(other.id, {
+        ...other,
+        lines: other.lines.map((line) => (line.materialCode === 'VT-2' ? { ...line, reservationId: 'r-1' } : line)),
+      });
+      const [result] = await service.issueReadiness(clerk, [mine.id]);
+      expect(result.lines).toHaveLength(1);
+      expect(result.lines[0]).toMatchObject({ openDemand: 14, cumulativeShortage: 4 });
+      const [theOther] = await service.issueReadiness(clerk, [other.id]);
+      expect(theOther.lines.map((line) => [line.materialCode, line.competing.length])).toEqual([
+        ['VT-1', 1],
+        ['VT-2', 0],
+      ]);
+    });
+
+    it('kiểm tra đầu vào: mã không hợp lệ và quá 100 phiếu', async () => {
+      const { service } = setup({});
+      const invalidId = await rejection(service.issueReadiness(clerk, ['abc']));
+      expect([invalidId.statusCode, invalidId.message]).toEqual([400, 'Mã chứng từ không hợp lệ.']);
+      const tooMany = await rejection(service.issueReadiness(clerk, Array.from({ length: 101 }, (_, index) => uuidOf(index + 1))));
+      expect(tooMany.statusCode).toBe(400);
+      await expect(service.issueReadiness(clerk, [])).resolves.toEqual([]);
+    });
   });
 });

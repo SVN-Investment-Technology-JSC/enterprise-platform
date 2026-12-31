@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment } from 'react';
-import { paginateLabels, type QrLabelItem, type QrLabelSize } from '../qr-label.model';
+import { layoutLabelPages, type QrLabelItem, type QrLabelSize } from '../qr-label.model';
 import { QrCodeSvg } from './qr-code-svg';
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -45,8 +45,17 @@ export function QrLabel({ item, size }: { readonly item: QrLabelItem; readonly s
  * Các trang tem theo khổ đã chọn: cuộn tem một tem một trang; A4 xếp lưới cột × hàng rồi sang trang mới.
  * Dùng cho cả xem trước (có thể thu nhỏ bằng `zoom` của nơi gọi) lẫn in thật (đặt trong `#qr-print-root`).
  */
-export function QrLabelSheet({ labels, size }: { readonly labels: readonly QrLabelItem[]; readonly size: QrLabelSize }) {
-  const pages = paginateLabels(labels, size);
+export function QrLabelSheet({
+  labels,
+  size,
+  skip = 0,
+}: {
+  readonly labels: readonly QrLabelItem[];
+  readonly size: QrLabelSize;
+  /** Số ô đầu trang đầu để trống (dùng lại tờ A4 đã in dở). */
+  readonly skip?: number;
+}) {
+  const pages = layoutLabelPages(labels, size, skip);
   return (
     <Fragment>
       {pages.map((page, index) => (
@@ -66,9 +75,13 @@ export function QrLabelSheet({ labels, size }: { readonly labels: readonly QrLab
             pageBreakAfter: index === pages.length - 1 ? 'auto' : 'always',
           }}
         >
-          {page.map((item, position) => (
-            <QrLabel key={`${item.code}-${position}`} item={item} size={size} />
-          ))}
+          {page.map((item, position) =>
+            item ? (
+              <QrLabel key={`${item.code}-${position}`} item={item} size={size} />
+            ) : (
+              <div key={`blank-${position}`} data-testid="qr-blank" aria-hidden="true" />
+            ),
+          )}
         </div>
       ))}
     </Fragment>

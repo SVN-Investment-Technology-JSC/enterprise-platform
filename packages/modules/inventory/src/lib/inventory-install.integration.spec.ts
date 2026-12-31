@@ -54,7 +54,6 @@ integration('Lắp, tháo, thanh lý vật tư theo serial, lô, giá vốn trê
     if (!isPendingStockMovement(result)) throw new Error('expected a pending stock document');
     expect(result).toMatchObject({ transactions: [], document: { docType: 'RECEIPT_OTHER', status: 'PENDING' } });
     await documents.approve(approver, result.document.id);
-    await documents.post(approver, result.document.id);
     return result;
   }
 

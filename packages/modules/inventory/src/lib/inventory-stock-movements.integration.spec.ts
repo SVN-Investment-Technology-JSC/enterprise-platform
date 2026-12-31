@@ -117,7 +117,6 @@ integration('Danh sách gộp xuất/nhập kho trên PostgreSQL', () => {
       expect(batch.document).toMatchObject({ docType: 'RECEIPT_OTHER', status: 'PENDING', createdBy: clerk.userId });
       expect(batch.transactions).toEqual([]);
       await documents.approve(admin, batch.document.id);
-      await documents.post(clerk, batch.document.id);
     }
     await app.transferStock(admin, {
       fromWarehouseCode: 'GM-A',

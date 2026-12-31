@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { WarehouseStockTab } from '@enterprise-platform/feature-inventory';
 import {
   filterCounts,
-  needOrderSheetRows,
+  stockSheetRows,
   parseLevel,
   statusQuery,
   stockMaterialHashTarget,
@@ -24,6 +24,8 @@ jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({
   loadMaterialHistory: (code: string) => mockHistory(code),
   loadStockLevels: (query: unknown) => mockLevels(query),
   updateMaterial: (code: string, patch: unknown) => mockUpdate(code, patch),
+  loadMaterialStorageLocations: () => Promise.resolve([]),
+  replaceMaterialStorageLocations: () => Promise.resolve([]),
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   // Các hàm và ô nhập dùng chung là mã thuần, dùng bản thật để test khớp hành vi trên giao diện.
@@ -148,13 +150,20 @@ describe('mô hình định mức tồn', () => {
     expect(stockMaterialHashTarget('#stock/mat-1')).toBe('mat-1');
     expect(stockMaterialHashTarget('stock/m%C3%A3%201')).toBe('mã 1');
     for (const hash of ['#stock', '#stock/', '#stock/goods', '#stock/warehouse', '#stock/warehouse/need-order', '#stock/serials',
-      '#stock/movements', '#stock/movements/PK-1', '#stock/history', '#stock/stocktakes', '#stock/reorder', '#items/mat-1', '#stock/%E0%A4%A']) {
+      '#stock/movements', '#stock/movements/PK-1', '#stock/history', '#stock/stocktakes', '#stock/proposals', '#stock/reorder', '#items/mat-1', '#stock/%E0%A4%A']) {
       expect(stockMaterialHashTarget(hash)).toBeUndefined();
     }
   });
-  it('dòng Excel cần nhập có đủ cột', () => {
-    const [first] = needOrderSheetRows([level({ code: 'VT-1' }) as never]);
-    expect(first).toMatchObject({ 'Mã vật tư': 'VT-1', ĐVT: 'Cái', 'Khả dụng': 3, Thiếu: 7, 'Đề xuất nhập': 47, 'Trạng thái': 'Dưới tối thiểu' });
+  it('dòng Excel tồn kho theo cột đã chọn, đúng thứ tự chuẩn, không có cột Thiếu hay Đề xuất nhập', () => {
+    const row = level({ code: 'VT-1', category: 'Dây dẫn', minStock: 10 }) as never;
+    const [defaults] = stockSheetRows([row]);
+    expect(Object.keys(defaults)).toEqual(['Mã vật tư', 'Tên vật tư', 'Phân loại', 'ĐVT', 'Tồn thực tế', 'Khả dụng', 'Trạng thái']);
+    expect(defaults).toMatchObject({ 'Mã vật tư': 'VT-1', ĐVT: 'Cái', 'Phân loại': 'Dây dẫn', 'Khả dụng': 3, 'Trạng thái': 'Dưới tối thiểu' });
+    // Chỉ mã và khả dụng; bấm cột sau trước cột trước vẫn ra theo thứ tự chuẩn.
+    const [slim] = stockSheetRows([row], ['available', 'code']);
+    expect(Object.keys(slim)).toEqual(['Mã vật tư', 'Khả dụng']);
+    // Không chọn cột nào thì dùng mặc định.
+    expect(Object.keys(stockSheetRows([row], [])[0])).toHaveLength(7);
   });
 });
 
@@ -182,25 +191,21 @@ describe('WarehouseStockTab', () => {
     jest.clearAllMocks();
   });
 
-  it('bảng chuẩn: có cột định mức, ĐVT riêng, mọi cột sắp xếp và kéo giãn được; không còn ô "Mức tồn"', async () => {
+  it('bảng chuẩn: ĐVT riêng, không cột định mức, mọi cột sắp xếp và kéo giãn được; không còn ô "Mức tồn"', async () => {
     setup();
     await screen.findByText('Cáp điện');
     expect(screen.getAllByRole('columnheader').map((th) => th.textContent?.trim())).toEqual([
       'Mã vật tư',
       'Tên vật tư',
+      'Phân loại',
       'ĐVT',
       'Tồn thực tế',
       'Khả dụng',
-      'Tối thiểu',
-      'Tối đa',
-      'Thiếu',
-      'Đề xuất nhập',
       'Trạng thái',
     ]);
-    expect(screen.getAllByRole('button', { name: /^Sắp xếp theo / })).toHaveLength(10);
-    expect(screen.getAllByRole('separator', { name: /^Đổi độ rộng cột / })).toHaveLength(10);
+    expect(screen.getAllByRole('button', { name: /^Sắp xếp theo / })).toHaveLength(7);
+    expect(screen.getAllByRole('separator', { name: /^Đổi độ rộng cột / })).toHaveLength(7);
     expect(screen.getAllByText('Hết hàng').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('79.965').length).toBeGreaterThan(0);
     expect(screen.queryByRole('group', { name: 'Mức tồn' })).toBeNull();
     expect(document.querySelector('table')?.innerHTML).not.toMatch(/truncate|line-clamp|text-ellipsis/);
     // Dịch vụ không có tồn: không có dòng nào của dịch vụ.
@@ -214,14 +219,13 @@ describe('WarehouseStockTab', () => {
     expect(source).not.toMatch(/scan-page|camera-scanner|stock-levels-page/);
   });
 
-  it('chọn một kho: gửi mã kho, thêm cột "Tồn tại kho" mà vẫn hiện định mức', async () => {
+  it('chọn một kho: gửi mã kho, thêm cột "Tồn tại kho"', async () => {
     setup();
     await screen.findByText('Cáp điện');
     expect(screen.queryByRole('columnheader', { name: /Tồn tại kho/ })).toBeNull();
     fireEvent.change(filterSelect('Kho'), { target: { value: 'w1' } });
     await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseCode: 'K1', offset: 0 })));
     expect(await screen.findByRole('columnheader', { name: /Tồn tại kho/ })).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: /Tối thiểu/ })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: /Trạng thái/ })).toBeTruthy();
   });
 
@@ -256,60 +260,56 @@ describe('WarehouseStockTab', () => {
   it('sắp xếp bằng máy chủ khi bấm tiêu đề', async () => {
     setup();
     await screen.findByText('Cáp điện');
-    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Thiếu' }));
-    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'shortage', direction: 'asc' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Khả dụng' }));
+    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'available', direction: 'asc' })));
   });
 
   it('căn lề và kiểu chữ chuẩn: số căn phải, ĐVT cột riêng, mã vật tư chữ mono không nền', async () => {
     setup({ canManage: false });
     await screen.findByText('Cáp điện');
     const cells = within(bodyRows()[0]).getAllByRole('cell');
-    expect(cells[2].textContent).toBe('Mét');
-    expect(cells[3].className).toContain('text-right');
-    expect(cells[3].textContent).toBe('40');
+    expect(cells[3].textContent).toBe('Mét');
+    expect(cells[4].className).toContain('text-right');
+    expect(cells[4].textContent).toBe('40');
     const code = within(cells[0]).getByText('VT-001');
     expect(code.className).toContain('font-mono');
     expect(code.className).not.toMatch(/\bbg-/);
   });
 
-  it('sửa nhanh tối thiểu: gõ có dấu chấm, rời ô thì lưu', async () => {
+  it('bảng tồn kho chỉ đọc: không có ô sửa định mức, định mức sửa ở drawer Hàng hóa', async () => {
     setup();
     await screen.findByText('Cáp điện');
-    const input = screen.getByLabelText('Tối thiểu của VT-002') as HTMLInputElement;
-    expect(input.value).toBe('10');
-    fireEvent.change(input, { target: { value: '12000' } });
-    expect(input.value).toBe('12.000');
-    fireEvent.blur(input);
-    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('VT-002', { minStock: 12000 }));
-  });
-
-  it('Esc hoàn lại giá trị cũ; tối thiểu lớn hơn tối đa thì báo đỏ và không lưu', async () => {
-    setup();
-    await screen.findByText('Cáp điện');
-    const input = screen.getByLabelText('Tối đa của VT-001') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '99' } });
-    fireEvent.keyDown(input, { key: 'Escape' });
-    expect(input.value).toBe('80.000');
-    const min = screen.getByLabelText('Tối thiểu của VT-001');
-    fireEvent.change(min, { target: { value: '90000' } });
-    fireEvent.blur(min);
-    expect((await screen.findAllByRole('alert'))[0].textContent).toBe('Tối thiểu không được lớn hơn tối đa.');
+    expect(screen.queryByLabelText('Tối thiểu của VT-001')).toBeNull();
+    expect(screen.queryByLabelText('Tối đa của VT-001')).toBeNull();
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 
-  it('người không có quyền sửa chỉ thấy số', async () => {
-    setup({ canManage: false });
-    await screen.findByText('Cáp điện');
-    expect(screen.queryByLabelText('Tối thiểu của VT-001')).toBeNull();
-  });
-
-  it('xuất Excel cần nhập lấy theo bộ lọc hiện tại với needOrder', async () => {
+  it('xuất Excel theo đúng bộ lọc hiện tại (không ép cần nhập), cho chọn cột và nhớ lựa chọn', async () => {
     setup();
     await screen.findByText('Cáp điện');
     fireEvent.change(filterSelect('Kho'), { target: { value: 'w2' } });
     await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseCode: 'K2' })));
-    fireEvent.click(screen.getByRole('button', { name: /Xuất Excel cần nhập/ }));
-    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ needOrder: true, warehouseCode: 'K2', limit: 5000 })));
+    fireEvent.click(screen.getByRole('button', { name: /^Xuất Excel/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xuất tồn kho ra Excel' });
+    // Chỉ mã vật tư và khả dụng.
+    for (const name of ['Tên vật tư', 'Phân loại', 'ĐVT', 'Tồn thực tế', 'Trạng thái']) fireEvent.click(within(dialog).getByLabelText(name));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Xuất Excel/ }));
+    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseCode: 'K2', limit: 5000 })));
+    expect(mockLevels).not.toHaveBeenLastCalledWith(expect.objectContaining({ needOrder: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Xuất tồn kho ra Excel' })).toBeNull());
+    expect(JSON.parse(window.localStorage.getItem('inventory.stock.export-columns') ?? '[]')).toEqual(['code', 'available']);
+  });
+
+  it('bảng có cột Phân loại; chọn lọc thì hiện nút Xóa lọc và bấm là bỏ hết lọc', async () => {
+    setup();
+    await screen.findByText('Cáp điện');
+    expect(screen.getByRole('columnheader', { name: /Phân loại/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Xoá bộ lọc/ })).toBeNull();
+    fireEvent.change(filterSelect('Kho'), { target: { value: 'w2' } });
+    const reset = await screen.findByRole('button', { name: /Xoá bộ lọc/ });
+    fireEvent.click(reset);
+    await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseCode: undefined })));
+    expect(screen.queryByRole('button', { name: /Xoá bộ lọc/ })).toBeNull();
   });
 
   it('mở từ liên kết mặt hàng: lượt tải đầu đã tìm theo mã và mở drawer của mặt hàng', async () => {
@@ -345,6 +345,26 @@ describe('WarehouseStockTab', () => {
     expect(screen.getByText('Găng tay')).toBeTruthy();
   });
 
+  it('drawer có khối Vị trí lưu trữ: sửa được khi có quyền ghi tồn kho, chỉ xem khi không', async () => {
+    const view = setup({ canEditLocation: true });
+    fireEvent.click(await screen.findByText('Cáp điện'));
+    const drawer = screen.getByRole('dialog', { name: 'Tồn VT-001' });
+    expect(within(drawer).getByRole('heading', { name: 'Vị trí lưu trữ' })).toBeTruthy();
+    // Chế độ xem: chưa có vị trí thì chỉ hiện nhãn "Chưa khai báo", chưa có ô chọn kho.
+    expect(await within(drawer).findByText('Chưa khai báo vị trí ở kho nào.')).toBeTruthy();
+    expect(within(drawer).queryByLabelText('Thêm vị trí ở kho khác…')).toBeNull();
+    // Kho K1 và K2 đều là kho vật lý: bấm Chỉnh sửa mới có ô chọn kho để thêm vị trí.
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Chỉnh sửa' }));
+    expect(await within(drawer).findByLabelText('Thêm vị trí ở kho khác…')).toBeTruthy();
+    view.unmount();
+    setup({ canEditLocation: false });
+    fireEvent.click(await screen.findByText('Cáp điện'));
+    const readOnly = screen.getByRole('dialog', { name: 'Tồn VT-001' });
+    expect(within(readOnly).getByRole('heading', { name: 'Vị trí lưu trữ' })).toBeTruthy();
+    expect(within(readOnly).queryByLabelText('Thêm vị trí ở kho khác…')).toBeNull();
+    expect(within(readOnly).queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
+  });
+
   it('bấm một dòng mở drawer: chi tiết tồn, lịch sử, tồn theo kho', async () => {
     setup();
     fireEvent.click(await screen.findByText('Cáp điện'));
@@ -371,20 +391,42 @@ describe('WarehouseStockTab', () => {
     expect(within(drawer).queryByText('TX-2')).toBeNull();
   });
 
-  it('nút thao tác chỉ hiện khi có quyền và gửi đúng loại phiếu, mã vật tư', async () => {
+  it('nút Tạo phiếu chỉ hiện khi có quyền, menu gom nhập, xuất, chuyển, kiểm kê và gửi đúng loại phiếu', async () => {
     const onOpenMovement = jest.fn();
     const onOpenStocktake = jest.fn();
+    const onOpenBulkImport = jest.fn();
+    const onCreateProposal = jest.fn();
     const view = setup();
     await screen.findByText('Cáp điện');
-    expect(screen.queryByRole('button', { name: /Nhập kho/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Tạo đợt kiểm kê/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tạo phiếu' })).toBeNull();
     view.rerender(
-      <WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} onOpenMovement={onOpenMovement} onOpenStocktake={onOpenStocktake} />,
+      <WarehouseStockTab
+        materials={materials}
+        warehouses={warehouses}
+        stock={stock}
+        onOpenMovement={onOpenMovement}
+        onOpenStocktake={onOpenStocktake}
+        onOpenBulkImport={onOpenBulkImport}
+        onCreateProposal={onCreateProposal}
+      />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /Xuất kho/ }));
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Tạo phiếu' }));
+    open();
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem')).toHaveLength(5);
+    expect(screen.queryByRole('menuitem', { name: /Excel/ })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Xuất kho/ }));
     expect(onOpenMovement).toHaveBeenLastCalledWith({ kind: 'issue' });
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Chuyển kho/ }));
+    expect(onOpenMovement).toHaveBeenLastCalledWith({ kind: 'transfer' });
+    fireEvent.click(screen.getByRole('button', { name: /^Import/ }));
+    expect(onOpenBulkImport).toHaveBeenCalledTimes(1);
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Đề xuất vật tư/ }));
+    expect(onCreateProposal).toHaveBeenCalledTimes(1);
     fireEvent.change(filterSelect('Kho'), { target: { value: 'w2' } });
-    fireEvent.click(screen.getByRole('button', { name: /Tạo đợt kiểm kê/ }));
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Kiểm kê/ }));
     expect(onOpenStocktake).toHaveBeenCalledWith({ warehouseCode: 'K2' });
     fireEvent.click(await screen.findByText('Cáp điện'));
     const drawer = screen.getByRole('dialog', { name: 'Tồn VT-001' });

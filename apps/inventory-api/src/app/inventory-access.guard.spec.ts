@@ -59,6 +59,79 @@ describe('inventory module capabilities', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(request.inventoryActor).toMatchObject({ canManage: false, canWriteTransactions: false });
   });
+  it('thủ kho lập đề xuất vật tư và từ chối phiếu yêu cầu xuất bằng quyền ghi phát sinh, không cần quản lý', async () => {
+    const writer = ['inventory.read', 'inventory.transaction.write'];
+    const propose = setup(writer, '/material-proposals');
+    await expect(propose.guard.canActivate(propose.context)).resolves.toBe(true);
+    const reject = setup(writer, '/stock-documents/abc/reject-request');
+    await expect(reject.guard.canActivate(reject.context)).resolves.toBe(true);
+    // Đóng đề xuất vẫn là quyền quản lý, và người chỉ đọc không lập được.
+    const close = setup(writer, '/material-proposals/abc/close');
+    await expect(close.guard.canActivate(close.context)).rejects.toMatchObject({ status: 403 });
+    const reader = setup(['inventory.read'], '/material-proposals');
+    await expect(reader.guard.canActivate(reader.context)).rejects.toMatchObject({ status: 403 });
+  });
+  it('trao đổi và ý kiến: người chỉ có quyền đọc Kho vẫn gửi được ý kiến, nhưng không vào được Kho thì bị chặn', async () => {
+    const reader = setup(['inventory.read'], '/comments');
+    await expect(reader.guard.canActivate(reader.context)).resolves.toBe(true);
+    const list = setup(['inventory.read'], '/comments', 'GET');
+    await expect(list.guard.canActivate(list.context)).resolves.toBe(true);
+  });
+  it('mua hàng: thủ kho (ghi phát sinh) lập và duyệt đơn mua, người chỉ đọc chỉ xem được', async () => {
+    const writer = ['inventory.read', 'inventory.transaction.write'];
+    for (const path of ['/suppliers', '/suppliers/abc', '/purchase-orders', '/purchase-orders/abc', '/purchase-orders/abc/submit', '/purchase-orders/abc/withdraw', '/purchase-orders/abc/cancel', '/purchase-orders/abc/receive']) {
+      const method = path === '/suppliers/abc' ? 'PATCH' : path === '/purchase-orders/abc' ? 'PUT' : 'POST';
+      const allowed = setup(writer, path, method);
+      await expect(allowed.guard.canActivate(allowed.context)).resolves.toBe(true);
+      const denied = setup(['inventory.read'], path, method);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({ status: 403 });
+    }
+    for (const path of ['/suppliers', '/purchase-orders', '/purchase-orders/demand', '/purchase-orders/abc']) {
+      const read = setup(['inventory.read'], path, 'GET');
+      await expect(read.guard.canActivate(read.context)).resolves.toBe(true);
+    }
+  });
+  it('duyệt đơn mua: approve/reject cần quyền duyệt chứng từ, thủ kho ghi phát sinh không đủ', async () => {
+    const writer = ['inventory.read', 'inventory.transaction.write'];
+    const approver = ['inventory.read', 'inventory.document.approve'];
+    for (const path of ['/purchase-orders/abc/approve', '/purchase-orders/abc/reject']) {
+      const byWriter = setup(writer, path, 'POST');
+      await expect(byWriter.guard.canActivate(byWriter.context)).rejects.toMatchObject({ status: 403 });
+      const byApprover = setup(approver, path, 'POST');
+      await expect(byApprover.guard.canActivate(byApprover.context)).resolves.toBe(true);
+    }
+    // Gửi duyệt và thu hồi vẫn là việc của người lập đơn.
+    const submit = setup(approver, '/purchase-orders/abc/submit', 'POST');
+    await expect(submit.guard.canActivate(submit.context)).rejects.toMatchObject({ status: 403 });
+  });
+  it('duyệt đề xuất vật tư: approve/reject cần quyền duyệt chứng từ, gửi duyệt và thu hồi dùng quyền ghi phát sinh', async () => {
+    const writer = ['inventory.read', 'inventory.transaction.write'];
+    const approver = ['inventory.read', 'inventory.document.approve'];
+    for (const path of ['/material-proposals/abc/approve', '/material-proposals/abc/reject']) {
+      const byWriter = setup(writer, path, 'POST');
+      await expect(byWriter.guard.canActivate(byWriter.context)).rejects.toMatchObject({ status: 403 });
+      const byApprover = setup(approver, path, 'POST');
+      await expect(byApprover.guard.canActivate(byApprover.context)).resolves.toBe(true);
+    }
+    for (const path of ['/material-proposals/abc/submit', '/material-proposals/abc/withdraw']) {
+      const byWriter = setup(writer, path, 'POST');
+      await expect(byWriter.guard.canActivate(byWriter.context)).resolves.toBe(true);
+      const byApprover = setup(approver, path, 'POST');
+      await expect(byApprover.guard.canActivate(byApprover.context)).rejects.toMatchObject({ status: 403 });
+    }
+  });
+  it('sửa đề xuất vật tư (PATCH) và thu hồi phiếu kho dùng quyền ghi phát sinh, người chỉ đọc bị chặn', async () => {
+    const writer = ['inventory.read', 'inventory.transaction.write'];
+    for (const [path, method] of [
+      ['/material-proposals/abc', 'PATCH'],
+      ['/stock-documents/abc/withdraw', 'POST'],
+    ] as const) {
+      const byWriter = setup(writer, path, method);
+      await expect(byWriter.guard.canActivate(byWriter.context)).resolves.toBe(true);
+      const byReader = setup(['inventory.read'], path, method);
+      await expect(byReader.guard.canActivate(byReader.context)).rejects.toMatchObject({ status: 403 });
+    }
+  });
   it('stock documents: writing needs transaction.write, approving needs document.approve', async () => {
     const writer = ['inventory.read', 'inventory.transaction.write'];
     const create = setup(writer, '/stock-documents');
@@ -92,9 +165,17 @@ describe('inventory module capabilities', () => {
     await expect(reader.guard.canActivate(reader.context)).resolves.toBe(true);
     expect(reader.request.inventoryActor).toMatchObject({ canWriteQuality: false });
   });
-  it('vị trí lưu trữ: sửa dùng chung quyền sửa danh mục (inventory.manage), đọc chỉ cần quyền đọc', async () => {
+  it('vị trí lưu trữ của mặt hàng: sửa bằng quyền ghi phát sinh tồn kho, không cần quyền sửa danh mục', async () => {
+    for (const path of ['/materials/VT-001/storage-locations/KHO-A', '/storage-locations/bulk']) {
+      const readOnly = setup(['inventory.read'], path, 'PUT');
+      await expect(readOnly.guard.canActivate(readOnly.context)).rejects.toMatchObject({ status: 403 });
+      const writer = setup(['inventory.read', 'inventory.transaction.write'], path, 'PUT');
+      await expect(writer.guard.canActivate(writer.context)).resolves.toBe(true);
+      expect(writer.request.inventoryActor).toMatchObject({ canWriteTransactions: true, canManage: false });
+    }
+  });
+  it('tên cấp vị trí của kho: sửa dùng quyền sửa danh mục (inventory.manage), đọc chỉ cần quyền đọc', async () => {
     const paths: [string, string][] = [
-      ['PUT', '/materials/VT-001/storage-locations/KHO-A'],
       ['PUT', '/warehouses/KHO-A/location-levels'],
     ];
     for (const [method, path] of paths) {

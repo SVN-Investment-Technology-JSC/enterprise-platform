@@ -132,6 +132,26 @@ describe('mô hình vị trí lưu trữ (feature)', () => {
 });
 
 describe('StorageLocationPanel', () => {
+  it('requireEditMode: chế độ xem chỉ liệt kê, bấm Chỉnh sửa mới có ô nhập và ô thêm kho', async () => {
+    mockLoad.mockResolvedValue([stored({ warehouseCode: 'A', locationText: 'Khu A / Kệ 3', segments: ['Khu A', 'Kệ 3'] })]);
+    render(<StorageLocationPanel material={material} warehouses={[warehouse('A'), warehouse('B')]} templateLevels={['Khu', 'Kệ']} canManage requireEditMode />);
+    expect(await screen.findByText('Khu A / Kệ 3')).toBeTruthy();
+    expect(screen.queryByLabelText('Kệ của vị trí 1 ở kho A')).toBeNull();
+    expect(screen.queryByLabelText('Thêm vị trí ở kho khác…')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Lưu vị trí' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa' }));
+    expect(screen.getByLabelText('Kệ của vị trí 1 ở kho A')).toBeTruthy();
+    expect(screen.getByLabelText('Thêm vị trí ở kho khác…')).toBeTruthy();
+  });
+
+  it('requireEditMode: chưa có vị trí thì chỉ hiện "Chưa khai báo", người không có quyền không thấy nút Chỉnh sửa', async () => {
+    mockLoad.mockResolvedValue([]);
+    render(<StorageLocationPanel material={material} warehouses={[warehouse('A')]} canManage={false} requireEditMode />);
+    expect(await screen.findByText('Chưa khai báo vị trí ở kho nào.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
+    expect(screen.queryByLabelText('Thêm vị trí ở kho khác…')).toBeNull();
+  });
+
   it('mặt hàng ở hai kho: mỗi kho một khối, kho chia cấp hiện ô theo tên cấp, kho không chia cấp hiện một ô', async () => {
     mockLoad.mockResolvedValue([
       stored({ warehouseCode: 'A', locationText: 'Khu A / Kệ 3', segments: ['Khu A', 'Kệ 3'] }),
@@ -222,7 +242,7 @@ describe('StorageLocationPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu vị trí' }));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('VT-001', 'A', []));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Đã xóa vị trí của VT-001 ở kho A.'));
-    expect(await screen.findByText('Chưa khai vị trí ở kho nào.')).toBeTruthy();
+    expect(await screen.findByText('Chưa khai báo vị trí ở kho nào.')).toBeTruthy();
   });
 
   it('thêm vị trí ở kho khác qua ô chọn; kho trung chuyển và kho ngừng dùng không có trong ô chọn', async () => {
@@ -258,10 +278,11 @@ describe('StorageLocationPanel', () => {
     expect(mockLoad).not.toHaveBeenCalled();
   });
 
-  it('không có quyền sửa: ô bị khóa, không có nút lưu hay thêm', async () => {
+  it('không có quyền sửa: chỉ liệt kê vị trí, không có ô nhập, nút lưu hay thêm', async () => {
     mockLoad.mockResolvedValue([stored({ warehouseCode: 'A', locationText: 'Kệ 1' })]);
     render(<StorageLocationPanel material={material} warehouses={[warehouse('A', { locationLevels: [] })]} canManage={false} />);
-    expect(await screen.findByLabelText('Vị trí 1 ở kho A')).toHaveProperty('disabled', true);
+    expect(await screen.findByText('Kệ 1')).toBeTruthy();
+    expect(screen.queryByLabelText('Vị trí 1 ở kho A')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Lưu vị trí' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Thêm vị trí/ })).toBeNull();
   });

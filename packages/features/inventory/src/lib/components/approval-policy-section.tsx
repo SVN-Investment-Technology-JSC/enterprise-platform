@@ -48,11 +48,6 @@ const MODE_OPTIONS = [
 const INHERIT = 'INHERIT';
 const GROUP_OPTIONS = [{ value: INHERIT, label: 'Theo mặc định' }, ...MODE_OPTIONS];
 
-const SELF_OPTIONS = [
-  { value: 'no', label: 'Chặn: người lập không tự duyệt' },
-  { value: 'yes', label: 'Cho phép người lập tự duyệt' },
-];
-
 /** Lịch sử thay đổi chính sách: thời gian, nội dung đổi (trước → sau), lý do. */
 const LOG_COLUMNS: DataColumn<ApprovalPolicyChange>[] = [
   { key: 'changedAt', header: 'Thời gian', width: 120, minWidth: 96, sortValue: (change) => change.changedAt, render: (change) => formatDate(change.changedAt) },
@@ -152,7 +147,6 @@ function ApproverPickers({
 
 function describe(policy: InventoryDocumentApprovalSettings): string {
   const parts = [`Mặc định: ${MODE_LABEL[policy.mode]}`];
-  if (policy.allowSelfApproval) parts.push('cho tự duyệt kiểm kê');
   for (const group of INVENTORY_APPROVAL_GROUPS) {
     const mode = policy.overrides?.[group];
     if (mode) parts.push(`${INVENTORY_APPROVAL_GROUP_LABEL[group]}: ${MODE_LABEL[mode]}`);
@@ -281,7 +275,6 @@ export function ApprovalPolicySection({
 
   const [mode, setMode] = useState<InventoryApprovalMode>(saved.mode);
   const [overrides, setOverrides] = useState<Partial<Record<InventoryApprovalGroup, InventoryApprovalMode>>>(savedOverrides);
-  const [self, setSelf] = useState(saved.allowSelfApproval);
   const [approvers, setApprovers] = useState<ApproverDraft>(saved.approvers ?? {});
   const [positions, setPositions] = useState<ApprovalPositionOption[]>([]);
   const [positionsError, setPositionsError] = useState(false);
@@ -426,55 +419,14 @@ export function ApprovalPolicySection({
       </section>
 
       <section className={CARD}>
-        <header className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="m-0 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-            <ShieldAlert size={16} className="text-amber-600" aria-hidden />
-            Tự duyệt đợt kiểm kê
-          </h3>
-          <span
-            className={
-              saved.allowSelfApproval
-                ? 'rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700'
-                : 'rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700'
-            }
-          >
-            {saved.allowSelfApproval ? 'Đang cho phép tự duyệt' : 'Đang chặn tự duyệt'}
-          </span>
-        </header>
+        <h3 className="m-0 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+          <ShieldAlert size={16} className="text-slate-500" aria-hidden />
+          Tự duyệt
+        </h3>
         <p className="m-0 text-sm leading-normal text-slate-500">
-          Phiếu nhập, xuất, chuyển, điều chỉnh: người lập luôn được tự duyệt, tự đảo; mỗi lần tự duyệt được ghi rõ trong lịch sử
-          xử lý của phiếu. Cài đặt dưới đây chỉ áp cho đợt kiểm kê: mặc định người lập hoặc người gửi duyệt đợt kiểm kê không
-          tự duyệt được.
+          Phiếu nhập, xuất, chuyển, điều chỉnh và đợt kiểm kê dùng chung một cách: người lập được tự duyệt, tự đảo nếu có quyền
+          duyệt. Mỗi lần tự duyệt được ghi rõ trong lịch sử xử lý, không có công tắc riêng để chặn.
         </p>
-        <div className="flex max-w-md flex-col gap-[0.4rem]">
-          <Label>Tự duyệt đợt kiểm kê của chính mình</Label>
-          <SearchableSelect
-            options={SELF_OPTIONS}
-            value={self ? 'yes' : 'no'}
-            onChange={(value) => setSelf(value === 'yes')}
-            clearable={false}
-            disabled={!canManage}
-          />
-        </div>
-        {self ? (
-          <Note tone="amber">
-            Rủi ro kiểm soát nội bộ: người lập có thể tự duyệt đợt kiểm kê của mình, mất nguyên tắc phân tách nhiệm vụ.
-          </Note>
-        ) : null}
-        <SaveBar
-          key={`self-${entry?.version ?? 0}`}
-          canManage={canManage}
-          changed={self !== saved.allowSelfApproval}
-          risky={self}
-          confirmTitle={self ? 'Bật ngoại lệ tự duyệt?' : 'Tắt ngoại lệ tự duyệt?'}
-          confirmDescription={
-            self ? 'Từ lúc này người lập có thể tự duyệt đợt kiểm kê của mình.' : 'Từ lúc này người lập không tự duyệt được đợt kiểm kê của mình.'
-          }
-          buttonLabel={self ? 'Bật cho phép tự duyệt' : 'Tắt cho phép tự duyệt'}
-          build={() => ({ ...saved, allowSelfApproval: self })}
-          version={entry?.version}
-          onSaved={done('Đã lưu chính sách tự duyệt.')}
-        />
       </section>
 
       {canManage ? (

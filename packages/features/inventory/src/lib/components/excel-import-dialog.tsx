@@ -752,8 +752,8 @@ export function ExcelImportDialog({
           : 'Kho hàng';
 
   const dialogTitle = isDirectMovement
-    ? `Thêm vật tư hàng loạt cho phiếu ${movementLabel} từ tệp Excel`
-    : 'Nhập dữ liệu vật tư & tồn kho hàng loạt từ tệp Excel (Hỗ trợ mọi phần mềm)';
+    ? `Nạp dòng vật tư vào phiếu ${movementLabel} từ tệp Excel`
+    : 'Nhập kho hàng loạt từ tệp Excel (tạo phiếu nhập, hỗ trợ mọi phần mềm)';
 
 
   // Trạng thái Wizard: 1: Tải file -> 2: Khớp cột thông minh -> 3: Xem trước & Xác nhận

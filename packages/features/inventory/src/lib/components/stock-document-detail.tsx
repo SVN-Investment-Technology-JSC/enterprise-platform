@@ -27,6 +27,7 @@ import {
   rejectStockDocument,
   reverseStockDocument,
   submitStockDocument,
+  withdrawStockDocument,
 } from '../inventory-api';
 import { formatDateTime, formatNumber } from '../inventory-labels';
 import {
@@ -42,6 +43,8 @@ import {
   RejectReasonDialog,
   errorMessage,
 } from './stock-document-parts';
+import { useCurrentUserId } from '../current-user';
+import { useInventoryPermissions } from '../inventory-permissions';
 import { useUserLabel } from '../user-names';
 import { QuantityText, unitColumn } from './movement-cells';
 
@@ -56,10 +59,15 @@ export async function runDocumentAction(
         document: await submitStockDocument(document.id),
         message: `Đã gửi duyệt ${document.code}.`,
       };
+    case 'withdraw':
+      return {
+        document: await withdrawStockDocument(document.id),
+        message: `Đã thu hồi ${document.code} về Nháp.`,
+      };
     case 'approve':
       return {
         document: await approveStockDocument(document.id),
-        message: `Đã duyệt ${document.code}.`,
+        message: `Đã duyệt và ghi sổ ${document.code}.`,
       };
     case 'post':
       return {
@@ -84,6 +92,10 @@ export async function runDocumentAction(
 const CONFIRM: Partial<
   Record<StockDocumentAction, { title: string; description: string }>
 > = {
+  withdraw: {
+    title: 'Thu hồi chứng từ?',
+    description: 'Chứng từ về Nháp để bạn sửa rồi gửi duyệt lại. Chưa ai duyệt nên không có bản duyệt nào bị bỏ, và tồn kho không đổi.',
+  },
   post: {
     title: 'Ghi sổ chứng từ?',
     description:
@@ -117,7 +129,9 @@ export function DocumentActionBar({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [rejecting, setRejecting] = useState(false);
-  const actions = availableDocumentActions(document, capabilities).filter(
+  const userId = useCurrentUserId();
+  const { canManage } = useInventoryPermissions();
+  const actions = availableDocumentActions(document, { userId, canManage, ...capabilities }).filter(
     (action) => !exclude.includes(action) && (action !== 'edit' || onEdit),
   );
 
@@ -155,7 +169,9 @@ export function DocumentActionBar({
     <div className="flex flex-col items-end">
       <div className="flex flex-wrap items-center gap-2">
         {actions.map((action) => {
-          const label = STOCK_DOCUMENT_ACTION_LABEL[action];
+          // Phiếu APPROVED chưa ghi nhận là phiếu cũ (duyệt trước khi hệ thống tự ghi nhận): nút gọn, không gọi là bước ghi sổ.
+          const legacyPost = action === 'post' && document.status === 'APPROVED';
+          const label = legacyPost ? 'Ghi nhận biến động' : STOCK_DOCUMENT_ACTION_LABEL[action];
           const primary =
             action === 'post' || action === 'approve' || action === 'submit';
           const variant =
@@ -190,7 +206,12 @@ export function DocumentActionBar({
               </Button>
             );
           }
-          const confirm = CONFIRM[action];
+          const confirm = legacyPost
+            ? {
+                title: 'Ghi nhận biến động kho?',
+                description: 'Phiếu duyệt trước khi hệ thống tự ghi nhận. Tồn kho thay đổi ngay; sai thì tạo chứng từ đảo.',
+              }
+            : CONFIRM[action];
           const button = (
             <Button
               key={action}
@@ -209,7 +230,7 @@ export function DocumentActionBar({
               description={confirm.description}
               okText={label}
               cancelText="Huỷ"
-              okType={action === 'post' ? 'primary' : 'danger'}
+              okType={action === 'post' || action === 'withdraw' ? 'primary' : 'danger'}
               disabled={busy}
               onConfirm={() => run(action)}
             >
@@ -220,6 +241,9 @@ export function DocumentActionBar({
           );
         })}
       </div>
+      {document.status === 'APPROVED' && actions.includes('post') ? (
+        <p className="mt-1 text-xs text-slate-500">Phiếu duyệt trước khi hệ thống tự ghi nhận.</p>
+      ) : null}
       {error ? (
         <p role="alert" className="mb-4 mt-2 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">
           {error}

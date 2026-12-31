@@ -67,22 +67,6 @@ export function assertStocktakeTransition(
   }
 }
 
-/** Người đếm và gửi duyệt không tự duyệt đợt của mình, trừ khi cấu hình tenant cho phép. */
-export function assertStocktakeNotSelfApproved(
-  session: { readonly code: string; readonly createdBy?: string; readonly submittedBy?: string },
-  actorId: string,
-  allowSelfApproval: boolean,
-): void {
-  if (allowSelfApproval) return;
-  if (session.createdBy === actorId || session.submittedBy === actorId) {
-    throw new InventoryError(
-      'SELF_APPROVAL_FORBIDDEN',
-      `Bạn đã lập hoặc gửi duyệt đợt ${session.code}, cần người khác duyệt.`,
-      403,
-    );
-  }
-}
-
 /** Làm tròn 3 chữ số như cột NUMERIC(12,3) của tồn kho, tránh lệch do số thực. */
 export function round3(value: number): number {
   return Math.round((value + Number.EPSILON) * 1000) / 1000;

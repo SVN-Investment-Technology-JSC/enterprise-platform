@@ -49,7 +49,7 @@ export class StorageLocationService {
     warehouseCode: string,
     body: ReplaceStorageLocationsRequest,
   ): Promise<MaterialStorageLocation[]> {
-    requireManager(actor);
+    requireLocationWriter(actor);
     return this.store.replace(actor.tenantId, {
       materialCode: requireCode(materialCode, 'Thiếu mã vật tư.'),
       warehouseCode: requireCode(warehouseCode, 'Thiếu mã kho.'),
@@ -79,7 +79,7 @@ export class StorageLocationService {
     actor: InventoryActor,
     body: BulkStorageLocationsRequest,
   ): Promise<BulkStorageLocationsResult> {
-    requireManager(actor);
+    requireLocationWriter(actor);
     const items = Array.isArray(body?.items) ? body.items : [];
     return this.store.bulkUpsert(actor.tenantId, items, actor.userId, Boolean(body?.overwritePrimary));
   }
@@ -94,6 +94,13 @@ function requireCode(value: string | undefined, message: string): string {
   const code = clean(value);
   if (!code) throw new InventoryError('VALIDATION', message);
   return code;
+}
+
+/** Vị trí cất hàng là việc của tồn kho (thủ kho): quyền ghi phát sinh, mặc định theo `canManage`. */
+function requireLocationWriter(actor: InventoryActor): void {
+  if (!(actor.canWriteTransactions ?? actor.canManage)) {
+    throw new InventoryError('ACCESS_DENIED', 'Bạn không có quyền sửa vị trí lưu trữ.', 403);
+  }
 }
 
 function requireManager(actor: InventoryActor): void {

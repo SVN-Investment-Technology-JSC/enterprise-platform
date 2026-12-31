@@ -14,7 +14,6 @@ import type {
 } from '@enterprise-platform/contracts-inventory';
 import { InventoryError, StocktakeNotFoundError } from '../domain/inventory.error.js';
 import {
-  assertStocktakeNotSelfApproved,
   assertStocktakeTransition,
   buildAdjustmentLines,
   linesMissingReason,
@@ -22,8 +21,6 @@ import {
   round3,
 } from '../domain/stocktake-policy.js';
 import type { InventoryActor } from './inventory.application.js';
-import type { InventoryStore } from './inventory-store.port.js';
-import { INVENTORY_SETTINGS_DEFAULTS, normalizeInventorySetting } from './inventory-settings.js';
 import type { StockDocumentLineDraft, StockDocumentStore } from './stock-document-store.port.js';
 import type { NewStocktakeInput, StocktakeLineFilter, StocktakeStore } from './stocktake-store.port.js';
 
@@ -60,7 +57,6 @@ export class StocktakeService {
   constructor(
     private readonly stocktakes: StocktakeStore,
     private readonly documents: StockDocumentStore,
-    private readonly inventory: InventoryStore,
   ) {}
 
   async list(actor: InventoryActor, query: StocktakeListQuery): Promise<StocktakePage> {
@@ -203,17 +199,17 @@ export class StocktakeService {
     );
   }
 
+  /**
+   * Duyệt đợt kiểm kê: giống phiếu kho, người lập hoặc người gửi duyệt được tự duyệt (Posotec, 2026-12-13); chỉ cần quyền
+   * duyệt kiểm kê. Đợt giữ `createdBy`, `submittedBy`, `approvedBy` nên việc tự duyệt vẫn truy được.
+   */
   async approve(actor: InventoryActor, key: string): Promise<StocktakeSession> {
     requireApprover(actor);
-    const allowSelfApproval = await this.allowSelfApproval(actor.tenantId);
     return this.stocktakes.transition(
       actor.tenantId,
       key,
       { to: 'APPROVED', actorId: actor.userId },
-      (current) => {
-        assertStocktakeTransition(current, 'approve');
-        assertStocktakeNotSelfApproved(current, actor.userId, allowSelfApproval);
-      },
+      (current) => assertStocktakeTransition(current, 'approve'),
     );
   }
 
@@ -272,14 +268,6 @@ export class StocktakeService {
       document = (await this.documents.get(actor.tenantId, outcome.session.documentId)) ?? undefined;
     }
     return { session: outcome.session, document, reservationShortfalls: outcome.reservationShortfalls };
-  }
-
-  private async allowSelfApproval(tenantId: string): Promise<boolean> {
-    const stored = await this.inventory.settings.get(tenantId, 'documents.approval');
-    const value = stored
-      ? normalizeInventorySetting('documents.approval', stored.value)
-      : INVENTORY_SETTINGS_DEFAULTS['documents.approval'];
-    return value.allowSelfApproval;
   }
 }
 

@@ -283,12 +283,17 @@ function lotChoices(lots: readonly Lot[], warehouseCode: string, kind: string): 
  */
 function SearchableMaterialCombobox({
   materials,
+  stockLevels,
+  stockLoading = false,
   excludedCodes = [],
   onSelectMaterial,
   onOpenNewMaterial,
 }: {
   materials: readonly Material[];
-  stock?: InventoryWorkspace['stock'];
+  /** Tồn của kho phiếu (phiếu xuất, chuyển): chỉ liệt kê vật tư còn tồn ở kho đó. Bỏ trống thì chọn trong cả danh mục. */
+  stockLevels?: ReadonlyMap<string, StockLevel>;
+  /** Đang tải tồn của kho phiếu. */
+  stockLoading?: boolean;
   excludedCodes?: readonly string[];
   onSelectMaterial: (m: Material) => void;
   onOpenNewMaterial?: () => void;
@@ -300,11 +305,16 @@ function SearchableMaterialCombobox({
 
   const availableMaterials = useMemo(() => {
     // Dịch vụ không có tồn: không đưa vào phiếu nhập, xuất, chuyển kho.
-    const active = materials.filter((m) => m.isActive !== false && m.kind !== 'SERVICE');
+    const active = materials.filter(
+      (m) =>
+        m.isActive !== false &&
+        m.kind !== 'SERVICE' &&
+        (!stockLevels || (stockLevels.get(m.code)?.quantity ?? 0) > 0),
+    );
     if (!excludedCodes || excludedCodes.length === 0) return active;
     const excludedSet = new Set(excludedCodes);
     return active.filter((m) => !excludedSet.has(m.code));
-  }, [materials, excludedCodes]);
+  }, [materials, excludedCodes, stockLevels]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) {
@@ -411,11 +421,13 @@ function SearchableMaterialCombobox({
               >
                 {item.name}
               </span>
-              <span
-                className="shrink-0 font-mono text-xs text-slate-600"
-                
-              >
-                {item.code}
+              <span className="flex shrink-0 items-center gap-3">
+                {stockLevels ? (
+                  <span className="text-xs tabular-nums text-slate-500">
+                    {`Khả dụng ${formatNumber(stockLevels.get(item.code)?.available ?? 0)}`}
+                  </span>
+                ) : null}
+                <span className="font-mono text-xs text-slate-600">{item.code}</span>
               </span>
             </li>
           ))}
@@ -424,9 +436,15 @@ function SearchableMaterialCombobox({
             <li
               className="p-3 text-center text-slate-500 text-sm"
             >
-              {query
-                ? `Không tìm thấy vật tư nào khớp với từ khoá "${query}" (hoặc đã có trên phiếu)`
-                : 'Tất cả vật tư phù hợp đã được thêm vào phiếu'}
+              {stockLoading
+                ? 'Đang tải tồn của kho...'
+                : query
+                  ? stockLevels
+                    ? `Không có vật tư nào khớp "${query}" còn tồn ở kho này (hoặc đã có trên phiếu)`
+                    : `Không tìm thấy vật tư nào khớp với từ khoá "${query}" (hoặc đã có trên phiếu)`
+                  : stockLevels
+                    ? 'Kho này không còn vật tư nào để thêm vào phiếu'
+                    : 'Tất cả vật tư phù hợp đã được thêm vào phiếu'}
             </li>
           ) : null}
 
@@ -497,7 +515,8 @@ export function MovementForm({
   onMaterialTrackingChanged?: () => void;
 }) {
   const { error, submit: send } = useFormSubmit('Không ghi sổ được phiếu.');
-  const [kind, setKind] = useState<MovementKind>(initialKind);
+  // Mỗi loại phiếu một form riêng: loại cố định theo nơi mở, không đổi trong form.
+  const [kind] = useState<MovementKind>(initialKind);
   // Một phiếu một kho: kho này là kho của MỌI dòng. Phiếu mở sẵn từ danh mục có thể mang
   // dòng khác kho, khi đó lấy kho của dòng đầu làm kho phiếu rồi gom các dòng về đó.
   const [warehouseCode, setWarehouseCode] = useState<string>(() => {
@@ -911,6 +930,10 @@ export function MovementForm({
 
   // Phân tích trạng thái tồn kho của từng dòng
   const liveLevels = liveStock?.status === 'ready' && liveStock.code === warehouseCode ? liveStock.levels : undefined;
+  const missingStockCodes = useMemo(
+    () => (liveLevels ? items.filter((item) => (liveLevels.get(item.materialCode)?.quantity ?? 0) <= 0).map((item) => item.materialCode) : []),
+    [items, liveLevels],
+  );
   const lineStockAnalysis = useMemo(() => {
     return items.map((item) => {
       const wh = warehouseCode;
@@ -1235,50 +1258,6 @@ export function MovementForm({
 
       <BodyTag className={isDialog ? 'flex flex-col gap-4' : 'flex flex-col gap-4 overflow-y-auto p-0'}
       >
-        {/* Thanh chuyển đổi nhanh Loại Phiếu */}
-        <div className="flex items-center justify-between flex-wrap gap-2.5">
-          <div
-            className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg w-[fit-content]"
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                'h-auto rounded-md px-3.5 py-1.5 text-sm font-medium',
-                kind === 'receipt' ? 'bg-white font-semibold text-green-800 shadow-sm hover:bg-white' : 'bg-transparent text-slate-500',
-              )}
-              onClick={() => setKind('receipt')}
-            >
-              Nhập kho
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                'h-auto rounded-md px-3.5 py-1.5 text-sm font-medium',
-                kind === 'issue' ? 'bg-white font-semibold text-blue-700 shadow-sm hover:bg-white' : 'bg-transparent text-slate-500',
-              )}
-              onClick={() => setKind('issue')}
-            >
-              Xuất kho
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={cn(
-                'h-auto rounded-md px-3.5 py-1.5 text-sm font-medium',
-                kind === 'transfer' ? 'bg-white font-semibold text-orange-900 shadow-sm hover:bg-white' : 'bg-transparent text-slate-500',
-              )}
-              onClick={() => setKind('transfer')}
-            >
-              Điều chuyển kho
-            </Button>
-          </div>
-        </div>
-
         {/* Khối Thông tin chung & Kho hàng (Header Grid) */}
         <div className="grid grid-cols-2 gap-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 max-[720px]:grid-cols-1 max-[720px]:gap-3">
           {/* Cột 1: Kho nguồn / Kho nhập mặc định */}
@@ -1498,11 +1477,13 @@ export function MovementForm({
             </div>
           </div>
 
-          {/* Thanh công cụ: Filter + Thêm từ Excel + Thêm vật tư mới (cùng 1 hàng) */}
+          {/* Thanh công cụ: Filter + Nạp dòng từ Excel + Thêm vật tư mới (cùng 1 hàng) */}
           <div className="flex items-center gap-2 w-full">
             <div className="flex-1 min-w-0">
               <SearchableMaterialCombobox
                 materials={workspace.materials}
+                stockLevels={outbound ? liveLevels : undefined}
+                stockLoading={outbound && !liveLevels && liveStock?.status !== 'error'}
                 excludedCodes={items.map((i) => i.materialCode)}
                 onSelectMaterial={handleSelectMaterial}
                 onOpenNewMaterial={() => setShowNewMaterialModal(true)}
@@ -1514,10 +1495,11 @@ export function MovementForm({
               variant="outline"
               className="h-9 shrink-0 gap-1.5 border-green-200 bg-green-50 px-3.5 text-sm font-semibold text-green-700 hover:border-green-300 hover:bg-green-100 hover:text-green-800"
 
+              title="Đọc các dòng vật tư từ tệp Excel và điền vào phiếu đang soạn; chưa ghi sổ cho đến khi bạn xác nhận phiếu."
               onClick={() => setShowExcelImport(true)}
             >
               <FileSpreadsheet size={15} />
-              <span>Thêm từ Excel</span>
+              <span>Nạp dòng từ Excel</span>
             </Button>
 
             <Button
@@ -1542,6 +1524,12 @@ export function MovementForm({
                 <strong>Lưu ý giữ chỗ:</strong> Có {reservedAlerts.length} vật tư đang được giữ chỗ cho Lệnh công tác ({reservedAlerts.map((a) => `${a.name}: ${a.reserved} cái`).join(', ')}). Vui lòng kiểm tra tồn khả dụng trước khi xuất.
               </span>
             </div>
+          ) : null}
+
+          {outbound && liveLevels && missingStockCodes.length > 0 ? (
+            <p role="alert" className="m-0 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {`Kho ${warehouseCode} không còn tồn của ${missingStockCodes.join(', ')}. Xoá các dòng này hoặc đổi kho.`}
+            </p>
           ) : null}
 
           {warehouseNotice ? (

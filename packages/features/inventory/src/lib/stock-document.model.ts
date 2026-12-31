@@ -1,5 +1,9 @@
 import type {
   CreateStockDocumentRequest,
+  CreateWarehouseMaterialProposalLine,
+  IssueReadiness,
+  IssueReadinessLine,
+  IssueReadinessTier,
   Lot,
   Material,
   Reservation,
@@ -71,8 +75,24 @@ export function sourceTypeLabel(value?: string | null): string {
     stocktake: 'Kiểm kê',
     asset: 'Thiết bị vận hành',
     opening_balance: 'Tồn đầu kỳ',
+    purchase_order: 'Đơn mua',
+    procedure_purchase: 'Hồ sơ mua từ Quy trình',
+    procedure_instance: 'Quy trình',
+    inventory_material_proposal: 'Đề xuất vật tư',
+    inventory_purchase_order: 'Đơn mua',
+    auto_from_parent: 'Tự sinh từ phiếu gốc',
+    workspace_work_item: 'Công việc',
+    inventory_manual: 'Thủ kho tự lập',
+    inventory_issue_request: 'Phiếu yêu cầu xuất',
   };
   return known[code.toLowerCase()] ?? code;
+}
+
+/** Nguồn để hiện cho người dùng: nhãn tiếng Việt, kèm mã chứng từ nguồn khi có và đọc được (không hiện id kỹ thuật). */
+export function sourceDisplay(type?: string | null, ref?: string | null): string {
+  const label = sourceTypeLabel(type);
+  const code = ref?.trim();
+  return code && !UUID_PATTERN.test(code) ? `${label} · ${code}` : label;
 }
 
 /** Loại chứng từ người dùng tự lập trên màn Kho. Xuất bán, xuất bảo hành, nhập trả đến từ Bán hàng. */
@@ -88,11 +108,12 @@ export const MANUAL_DOCUMENT_TYPES: readonly StockDocumentType[] = [
 /** Loại chứng từ xuất do Bán hàng yêu cầu, thủ kho chọn lô, serial rồi ghi sổ (T1-31). */
 export const ISSUE_REQUEST_TYPES: readonly StockDocumentType[] = ['ISSUE_SALES', 'ISSUE_WARRANTY'];
 
-/** Nhập khác, xuất khác, điều chỉnh phải qua người duyệt (kế hoạch mục 5.6, INV-02). */
+/** Nhập khác, xuất khác, điều chỉnh, điều chuyển kho phải qua người duyệt (kế hoạch mục 5.6, INV-02). */
 const APPROVAL_REQUIRED: ReadonlySet<StockDocumentType> = new Set<StockDocumentType>([
   'RECEIPT_OTHER',
   'ISSUE_OTHER',
   'ADJUSTMENT',
+  'TRANSFER',
 ]);
 
 /** Ghi sổ bắt buộc đủ serial cho mặt hàng theo serial. */
@@ -137,6 +158,7 @@ export function lineDirection(
 
 export type StockDocumentAction =
   | 'edit'
+  | 'withdraw'
   | 'submit'
   | 'post'
   | 'cancel'
@@ -148,10 +170,15 @@ export interface StockDocumentCapabilities {
   readonly canWriteTransactions: boolean;
   readonly canApproveDocuments: boolean;
   readonly canReverseDocuments: boolean;
+  /** Người đang xem: dùng để chỉ hiện "Thu hồi" cho người lập; server vẫn kiểm lại. */
+  readonly userId?: string;
+  /** Người quản lý Kho thu hồi được phiếu của người khác. */
+  readonly canManage?: boolean;
 }
 
 export const STOCK_DOCUMENT_ACTION_LABEL: Readonly<Record<StockDocumentAction, string>> = {
-  edit: 'Sửa',
+  edit: 'Chỉnh sửa',
+  withdraw: 'Thu hồi',
   submit: 'Gửi duyệt',
   post: 'Ghi sổ',
   cancel: 'Huỷ chứng từ',
@@ -166,7 +193,7 @@ export const STOCK_DOCUMENT_ACTION_LABEL: Readonly<Record<StockDocumentAction, s
  */
 export function availableDocumentActions(
   document: Pick<StockDocument, 'docType' | 'status' | 'reversesDocumentId'> &
-    Partial<Pick<StockDocument, 'sourceId'>>,
+    Partial<Pick<StockDocument, 'sourceId' | 'createdBy' | 'submittedBy'>>,
   capabilities: StockDocumentCapabilities,
 ): StockDocumentAction[] {
   const writer = capabilities.canWriteTransactions;
@@ -184,10 +211,15 @@ export function availableDocumentActions(
       if (writer) actions.push('edit');
       break;
     case 'PENDING':
+      // Người lập (hoặc người gửi duyệt, hoặc quản lý Kho) thu hồi về Nháp để sửa; chưa ai quyết định nên không mất bản duyệt nào.
+      if (writer && (capabilities.canManage || (capabilities.userId && (document.createdBy === capabilities.userId || document.submittedBy === capabilities.userId)))) {
+        actions.push('withdraw');
+      }
       if (approver) actions.push('approve', 'reject');
       if (writer) actions.push('cancel');
       break;
     case 'APPROVED':
+      // Chỉ còn phiếu cũ (duyệt trước khi bỏ bước ghi sổ riêng): duyệt bây giờ là ghi sổ luôn nên phiếu mới không dừng ở đây.
       if (writer) actions.push('post', 'cancel');
       break;
     case 'POSTED':
@@ -613,4 +645,46 @@ export function issueReadiness(progress: readonly IssueLineProgress[]): string[]
     }
   }
   return problems;
+}
+
+/** Màu huy hiệu tình trạng hàng của phiếu yêu cầu xuất: Emerald đủ hàng, Amber cần đổi kho, Crimson thiếu. */
+export const ISSUE_READINESS_BADGE: Readonly<Record<IssueReadinessTier, { bg: string; text: string; border: string }>> = {
+  READY: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
+  TRANSFER_NEEDED: { bg: '#fffbeb', text: '#b45309', border: '#fde68a' },
+  SHORTAGE: { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca' },
+};
+
+/**
+ * Dòng đề xuất vật tư cho phần thiếu của phiếu: chỉ các vật tư thiếu trên toàn hệ thống (`SHORTAGE`), số lượng là phần
+ * thiếu so với tổng mọi kho. Vật tư chỉ thiếu ở kho của phiếu (còn ở kho khác) thì đổi kho hoặc chuyển kho, không mua.
+ */
+export function shortageProposalLines(readiness: IssueReadiness | undefined): CreateWarehouseMaterialProposalLine[] {
+  if (!readiness) return [];
+  return readiness.lines
+    .filter((line) => line.tier === 'SHORTAGE' && line.shortage > 0)
+    .map((line) => ({ materialCode: line.materialCode, quantity: line.shortage, warehouseCode: readiness.warehouseCode }));
+}
+
+/** Câu hướng dẫn thủ kho theo tình trạng hàng; phiếu đủ hàng thì không cần. */
+export function readinessGuidance(readiness: IssueReadiness | undefined): string | null {
+  if (!readiness || readiness.tier === 'READY') return null;
+  if (readiness.tier === 'TRANSFER_NEEDED') {
+    return `Kho ${readiness.warehouseCode} chưa đủ nhưng kho khác còn hàng: đổi kho xuất của phiếu, hoặc chuyển kho trước rồi xác nhận.`;
+  }
+  const missing = readiness.lines.filter((line) => line.tier === 'SHORTAGE').length;
+  return `Thiếu hàng ở ${missing} vật tư trên toàn hệ thống. Chưa xác nhận xuất được: tạo đề xuất vật tư, chờ hàng về rồi xác nhận lại.`;
+}
+
+/** Vật tư mà các phiếu chờ cộng lại vượt tồn mọi kho dù từng phiếu có thể vẫn đủ: để thủ kho cân nhắc phiếu nào xuất trước. */
+export function contestedLines(readiness: IssueReadiness | undefined): readonly IssueReadinessLine[] {
+  if (!readiness) return [];
+  return readiness.lines.filter((line) => line.competing.length > 0 && line.cumulativeShortage > 0);
+}
+
+/** Câu tóm tắt tranh hàng; null khi các phiếu chờ cộng lại vẫn đủ hàng. */
+export function contestedSummary(readiness: IssueReadiness | undefined): string | null {
+  const lines = contestedLines(readiness);
+  if (!lines.length) return null;
+  const requests = new Set(lines.flatMap((line) => line.competing.map((entry) => entry.documentId))).size;
+  return `Còn ${requests} phiếu chờ khác cùng cần ${lines.length} vật tư dưới đây. Cộng dồn các phiếu chờ thì thiếu hàng dù từng phiếu có thể vẫn đủ. Xem hạn giao rồi quyết định phiếu nào xuất trước, hoặc trao đổi với người bán.`;
 }

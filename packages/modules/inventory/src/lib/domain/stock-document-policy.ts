@@ -31,24 +31,29 @@ export const STOCK_DOCUMENT_STATUS_LABELS: Readonly<Record<StockDocumentStatus, 
 
 /**
  * Các bước chuyển có trong sơ đồ. Từ chối → Nháp xảy ra khi người lập sửa lại
- * chứng từ bị từ chối. Đã ghi sổ và Đã huỷ là trạng thái cuối.
+ * chứng từ bị từ chối; Chờ duyệt → Nháp là người lập thu hồi chứng từ chưa ai duyệt. Đã ghi sổ và Đã huỷ là trạng thái cuối.
  */
 export const STOCK_DOCUMENT_TRANSITIONS: Readonly<
   Record<StockDocumentStatus, readonly StockDocumentStatus[]>
 > = {
   DRAFT: ['PENDING', 'POSTED', 'CANCELLED'],
-  PENDING: ['APPROVED', 'REJECTED', 'CANCELLED'],
+  PENDING: ['APPROVED', 'REJECTED', 'CANCELLED', 'DRAFT'],
   APPROVED: ['POSTED', 'CANCELLED'],
   REJECTED: ['DRAFT'],
   POSTED: [],
   CANCELLED: [],
 };
 
-/** Nhập khác, xuất khác, điều chỉnh không có chứng từ nguồn đã duyệt nên phải qua người duyệt. */
+/**
+ * Nhập khác, xuất khác, điều chỉnh không có chứng từ nguồn đã duyệt nên phải qua người duyệt. Điều chuyển kho do người
+ * dùng lập cũng vậy (2026-12-30): không ghi tồn hay lịch sử khi chưa duyệt. Điều chuyển do dịch vụ khác yêu cầu qua API
+ * nội bộ đi đường tin cậy `internal_transfer`.
+ */
 const APPROVAL_REQUIRED: ReadonlySet<StockDocumentType> = new Set<StockDocumentType>([
   'RECEIPT_OTHER',
   'ISSUE_OTHER',
   'ADJUSTMENT',
+  'TRANSFER',
 ]);
 
 export function requiresApproval(docType: StockDocumentType): boolean {
@@ -90,7 +95,7 @@ export function documentRequiresApproval(
 }
 
 /** Nguồn chứng từ của đường tin cậy (cấp vật tư, nhập mua theo Quy trình, số dư đầu kỳ): không vào lịch sử duyệt. */
-export const TRUSTED_SOURCE_TYPES: readonly string[] = ['procedure_instance', 'procedure_purchase', 'asset', 'OPENING_BALANCE'];
+export const TRUSTED_SOURCE_TYPES: readonly string[] = ['procedure_instance', 'procedure_purchase', 'purchase_order', 'asset', 'OPENING_BALANCE'];
 
 /**
  * Đường ghi sổ được miễn bước duyệt vì đã có bước kiểm riêng (Q1). Bên gọi khai
@@ -105,7 +110,9 @@ export const POSTING_ORIGINS = [
   'reversal',
   'procedure_requisition',
   'procedure_purchase',
+  'purchase_order',
   'asset_install',
+  'internal_transfer',
 ] as const;
 export type PostingOrigin = (typeof POSTING_ORIGINS)[number];
 
@@ -143,6 +150,13 @@ const ORIGIN_APPLIES: Readonly<Record<PostingOrigin, (document: PostableDocument
   procedure_purchase: (document) =>
     document.docType === 'RECEIPT_PURCHASE' &&
     document.sourceType === 'procedure_purchase' &&
+    Boolean(document.sourceId),
+  // Điều chuyển do dịch vụ khác yêu cầu qua API nội bộ (bảo hành của Bán hàng): nguồn đã duyệt, xác thực bằng token dịch vụ.
+  internal_transfer: (document) => document.docType === 'TRANSFER',
+  // Nhập mua theo đơn mua của Kho: đơn đã được duyệt ở Kho, service đã kiểm đơn Đã duyệt và số nhận không vượt số còn lại.
+  purchase_order: (document) =>
+    document.docType === 'RECEIPT_PURCHASE' &&
+    document.sourceType === 'purchase_order' &&
     Boolean(document.sourceId),
 };
 

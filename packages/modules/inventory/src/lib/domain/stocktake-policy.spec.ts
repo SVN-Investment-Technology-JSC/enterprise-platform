@@ -1,6 +1,5 @@
 import type { StocktakeLine } from '@enterprise-platform/contracts-inventory';
 import {
-  assertStocktakeNotSelfApproved,
   assertStocktakeTransition,
   buildAdjustmentLines,
   lineFigures,
@@ -58,22 +57,6 @@ describe('stocktake policy', () => {
       for (const status of ['DRAFT', 'COUNTING', 'PENDING_APPROVAL', 'APPROVED'] as const) {
         expect(() => assertStocktakeTransition({ code: 'KK-1', status }, 'cancel')).not.toThrow();
       }
-    });
-  });
-
-  describe('tự duyệt', () => {
-    it('chặn người lập hoặc người gửi duyệt tự duyệt khi cấu hình không cho phép', () => {
-      expect(() => assertStocktakeNotSelfApproved({ code: 'KK-1', createdBy: 'u1' }, 'u1', false)).toThrow(
-        /cần người khác duyệt/,
-      );
-      expect(() =>
-        assertStocktakeNotSelfApproved({ code: 'KK-1', createdBy: 'u1', submittedBy: 'u2' }, 'u2', false),
-      ).toThrow();
-    });
-
-    it('cho qua khi cấu hình cho phép hoặc người duyệt là người khác', () => {
-      expect(() => assertStocktakeNotSelfApproved({ code: 'KK-1', createdBy: 'u1' }, 'u1', true)).not.toThrow();
-      expect(() => assertStocktakeNotSelfApproved({ code: 'KK-1', createdBy: 'u1' }, 'u9', false)).not.toThrow();
     });
   });
 

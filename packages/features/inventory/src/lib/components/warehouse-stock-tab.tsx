@@ -9,22 +9,26 @@ import {
   type Warehouse,
 } from '@enterprise-platform/contracts-inventory';
 import { toast } from '@enterprise-platform/shared-ui';
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Download, Upload } from 'lucide-react';
+import { ChevronDown, Download, Plus, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadStockLevels, updateMaterial } from '../inventory-api';
+import { loadStockLevels } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
 import {
+  DEFAULT_STOCK_EXPORT_COLUMNS,
+  STOCK_EXPORT_COLUMNS,
   STOCK_LEVEL_FILTERS,
-  exportNeedOrderToExcel,
+  exportStockLevelsToExcel,
   filterCounts,
   statusQuery,
-  validateLevels,
+  type StockExportColumnKey,
   type StockLevelFilterId,
 } from '../stock-levels.model';
-import { LevelInput } from './level-input';
+import { ExportColumnsDialog } from './export-columns-dialog';
 import { DrawerField, DrawerSection, MaterialHistorySection, MaterialStockSection, type StockRow } from './material-drawer-sections';
 import { SerialPanel } from './serial-panel';
+import { StorageLocationPanel } from './storage-location-panel';
 import { StockLevelBadge } from './stock-level-badge';
+import { ActionMenu } from '../ui/action-menu';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { DataTable, type DataColumn } from '../ui/data-table';
@@ -70,6 +74,8 @@ export function WarehouseStockTab({
   warehouses,
   stock,
   canManage = false,
+  canEditLocation = false,
+  locationLevels,
   categories = [],
   needOrderRequested = false,
   focusMaterialId,
@@ -77,14 +83,19 @@ export function WarehouseStockTab({
   onOpenMovement,
   onOpenStocktake,
   onOpenBulkImport,
+  onCreateProposal,
   statuses = [],
   usageStates = [],
 }: {
   materials: readonly Material[];
   warehouses: readonly Warehouse[];
   stock: readonly StockRow[];
-  /** Có quyền sửa danh mục (inventory.manage) thì sửa được Tối thiểu/Tối đa ngay trên dòng. */
+  /** Có quyền sửa danh mục (inventory.manage). */
   canManage?: boolean;
+  /** Có quyền ghi phát sinh tồn kho (thủ kho) thì sửa được vị trí lưu trữ ngay trong drawer. */
+  canEditLocation?: boolean;
+  /** Mẫu tên cấp vị trí lưu trữ khai ở Cài đặt (kho không có tên cấp riêng thì dùng mẫu này). */
+  locationLevels?: readonly string[];
   /** Phân loại hàng hóa khai trong Cài đặt, làm lựa chọn cho ô lọc. */
   categories?: readonly string[];
   /** Liên kết `#stock/warehouse/need-order` (từ Tổng quan): bật sẵn bộ lọc "Cần nhập". */
@@ -96,10 +107,14 @@ export function WarehouseStockTab({
   focusMaterialId?: string;
   /** Sau khi đổi định mức: để màn Kho nạp lại danh mục và tổng quan. */
   onLevelsChanged?: () => void;
-  /** Có quyền ghi giao dịch kho mới truyền; mở form nhập/xuất sẵn mã vật tư. */
-  onOpenMovement?: (init: { kind: 'receipt' | 'issue'; materialCode?: string }) => void;
+  /** Có quyền ghi giao dịch kho mới truyền; mở form nhập/xuất/chuyển sẵn mã vật tư. */
+  onOpenMovement?: (init: { kind: 'receipt' | 'issue' | 'transfer'; materialCode?: string }) => void;
   onOpenStocktake?: (init?: { warehouseCode?: string }) => void;
+  /** Nhập kho hàng loạt từ Excel (tạo phiếu nhập cho nhiều kho cùng lúc), khác "Nạp dòng từ Excel" trong form phiếu. */
   onOpenBulkImport?: () => void;
+  /** Chuyển sang một tab con khác của trang Kho (đề xuất vật tư, phiếu yêu cầu xuất của đơn bán). */
+  /** Mở form lập đề xuất vật tư mới (chỉ hiện mục menu khi có). */
+  onCreateProposal?: () => void;
   /** Danh mục tình trạng và vị trí sử dụng của serial, theo cấu hình admin. */
   statuses?: readonly string[];
   usageStates?: readonly string[];
@@ -118,8 +133,7 @@ export function WarehouseStockTab({
   const [data, setData] = useState<StockLevelPage>();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>();
-  const [exporting, setExporting] = useState(false);
-  const [savingCode, setSavingCode] = useState<string>();
+  const [exportOpen, setExportOpen] = useState(false);
   const [selectedCode, setSelectedCode] = useState<string | undefined>(focusCode);
   const warehouseCodeById = useMemo(() => new Map(warehouses.map((w) => [w.id, w.code])), [warehouses]);
   const warehouse = warehouses.find((item) => item.id === warehouseId);
@@ -191,35 +205,15 @@ export function WarehouseStockTab({
   /** Đổi bộ lọc thì về trang đầu. */
   const resetPage = () => setPage(1);
 
-  const saveLevels = useCallback(
-    async (row: StockLevelRow, patch: { minStock?: number; maxStock?: number }) => {
-      setSavingCode(row.code);
-      try {
-        await updateMaterial(row.code, patch);
-        toast.success(`Đã cập nhật định mức ${row.code}.`);
-        await reload();
-        onLevelsChanged?.();
-      } finally {
-        setSavingCode(undefined);
-      }
-    },
-    [onLevelsChanged, reload],
-  );
-
-  const exportNeedOrder = async () => {
-    setExporting(true);
-    try {
-      const result = await loadStockLevels({ ...query, status: undefined, needOrder: true, sort: 'status', direction: 'asc', limit: 5000 });
-      if (result.rows.length === 0) {
-        toast.info('Không có vật tư nào cần nhập theo bộ lọc hiện tại.');
-        return;
-      }
-      toast.success(`Đã xuất ${result.rows.length} vật tư cần nhập: ${await exportNeedOrderToExcel(result.rows)}`);
-    } catch (error) {
-      toast.error(errorMessage(error, 'Không xuất được danh sách cần nhập.'));
-    } finally {
-      setExporting(false);
-    }
+  /**
+   * Xuất đúng tập đang lọc (tìm kiếm, phân loại, kho, trạng thái) chứ không riêng "cần nhập": tải lại không phân trang
+   * (tối đa 5000 dòng) rồi ghi các cột đã chọn.
+   */
+  const exportRows = async (keys: string[]) => {
+    const result = await loadStockLevels({ ...query, sort: 'status', direction: 'asc', limit: 5000, offset: 0 });
+    if (result.rows.length === 0) throw new Error('Không có vật tư nào theo bộ lọc hiện tại để xuất.');
+    const fileName = await exportStockLevelsToExcel(result.rows, keys as StockExportColumnKey[]);
+    toast.success(`Đã xuất ${result.rows.length} vật tư ra tệp ${fileName}.`);
   };
 
   const counts = filterCounts(data?.summary ?? EMPTY_SUMMARY);
@@ -255,25 +249,6 @@ export function WarehouseStockTab({
       align: 'right',
       render: (row) => <span className={cn('tabular-nums', tone?.(row))}>{formatNumber(value(row))}</span>,
     });
-    const editable = (key: 'minStock' | 'maxStock', header: string): DataColumn<StockLevelRow> => ({
-      key,
-      header,
-      width: 112,
-      minWidth: 92,
-      align: 'right',
-      render: (row) =>
-        canManage ? (
-          <LevelInput
-            value={row[key]}
-            label={`${header} của ${row.code}`}
-            disabled={savingCode === row.code}
-            validate={(next) => (key === 'minStock' ? validateLevels(next, row.maxStock) : validateLevels(row.minStock, next))}
-            onCommit={(next) => saveLevels(row, { [key]: next })}
-          />
-        ) : (
-          <span className="tabular-nums">{formatNumber(row[key])}</span>
-        ),
-    });
     return [
       {
         key: 'code',
@@ -289,6 +264,7 @@ export function WarehouseStockTab({
         minWidth: 160,
         render: (row) => <span className="break-words text-sm text-slate-800">{row.name}</span>,
       },
+      { key: 'category', header: 'Phân loại', width: 150, minWidth: 100, render: (row) => <span className="text-sm text-slate-700">{row.category || '—'}</span> },
       { key: 'unit', header: 'ĐVT', width: 76, minWidth: 72, render: (row) => <span className="text-sm text-slate-600">{row.unit || '—'}</span> },
       ...(warehouse
         ? [
@@ -305,10 +281,6 @@ export function WarehouseStockTab({
         : []),
       number('onHand', 'Tồn thực tế', (row) => row.onHand, () => 'font-semibold text-slate-800'),
       number('available', 'Khả dụng', (row) => row.available, (row) => (row.available <= 0 ? 'font-semibold text-red-700' : 'font-semibold text-emerald-700')),
-      editable('minStock', 'Tối thiểu'),
-      editable('maxStock', 'Tối đa'),
-      number('shortage', 'Thiếu', (row) => row.shortage, (row) => (row.shortage > 0 ? 'font-semibold text-red-700' : 'text-slate-400')),
-      number('suggestedOrder', 'Đề xuất nhập', (row) => row.suggestedOrder, (row) => (row.suggestedOrder > 0 ? 'font-semibold text-blue-700' : 'text-slate-400')),
       {
         key: 'status',
         header: 'Trạng thái',
@@ -317,107 +289,107 @@ export function WarehouseStockTab({
         render: (row) => <StockLevelBadge status={row.status} />,
       },
     ];
-  }, [canManage, saveLevels, savingCode, warehouse]);
+  }, [warehouse]);
 
   return (
     <section className="flex flex-col gap-3">
       <FillCard>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3 pb-3">
-          <h2 className="m-0 text-base font-bold text-slate-900">Tồn kho theo nhà kho</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" className="whitespace-nowrap" disabled={exporting} onClick={() => void exportNeedOrder()}>
-              <Download size={14} className="mr-1.5 -mt-px" />
-              Xuất Excel cần nhập
-            </Button>
-            {onOpenBulkImport ? (
-              <Button type="button" variant="outline" className="whitespace-nowrap" onClick={onOpenBulkImport}>
-                <Upload size={14} className="mr-1.5 -mt-px" />
-                Nhập Excel
-              </Button>
-            ) : null}
-            {onOpenStocktake ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="whitespace-nowrap"
-                onClick={() => onOpenStocktake(warehouse ? { warehouseCode: warehouse.code } : undefined)}
-              >
-                <ClipboardCheck size={14} className="mr-1.5 -mt-px" />
-                Tạo đợt kiểm kê
-              </Button>
-            ) : null}
-            {onOpenMovement ? (
-              <>
-                <Button type="button" variant="outline" className="whitespace-nowrap" onClick={() => onOpenMovement({ kind: 'issue' })}>
-                  <ArrowUpFromLine size={14} className="mr-1.5 -mt-px" />
-                  Xuất kho
-                </Button>
-                <Button type="button" className="whitespace-nowrap" onClick={() => onOpenMovement({ kind: 'receipt' })}>
-                  <ArrowDownToLine size={14} className="mr-1.5 -mt-px" />
-                  Nhập kho
-                </Button>
-              </>
-            ) : null}
-          </div>
-        </div>
-        <FilterBar className="border-t">
-          <FilterSearch
-            value={search}
-            onChange={(value) => {
-              setSearch(value);
-              resetPage();
-            }}
-            placeholder="Tìm mã, tên hoặc mã vạch…"
-            aria-label="Tìm trong kho"
-          />
-          <FilterSelect
-            aria-label="Phân loại"
-            value={category}
-            options={[{ value: '', label: 'Mọi phân loại' }, ...categories.map((value) => ({ value, label: value }))]}
-            searchable
-            onChange={(value) => {
-              setCategory(value);
-              resetPage();
-            }}
-            className="w-[180px]"
-          />
-          <FilterSelect
-            aria-label="Kho"
-            value={warehouseId}
-            options={warehouseOptions}
-            onChange={(value) => {
-              setWarehouseId(value);
-              resetPage();
-            }}
-            searchable
-            className="w-[220px]"
-          />
-          {filtering ? (
-            <FilterReset
-              onClick={() => {
-                setSearch('');
-                setDebouncedSearch('');
-                setFilter('ALL');
-                setCategory('');
-                setWarehouseId('');
+        <FilterBar className="flex-nowrap items-start">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+            <FilterSearch
+              value={search}
+              onChange={(value) => {
+                setSearch(value);
                 resetPage();
               }}
+              placeholder="Tìm mã, tên hoặc mã vạch…"
+              aria-label="Tìm trong kho"
             />
-          ) : null}
-          <FilterChips
-            aria-label="Lọc theo trạng thái tồn"
-            value={filter}
-            onChange={(value) => {
-              setFilter(value);
-              resetPage();
-            }}
-            options={STOCK_LEVEL_FILTERS.map((item) => ({
-              id: item.id,
-              label: item.label,
-              count: counts[item.id],
-              alert: item.id === 'NEED_ORDER' && counts.NEED_ORDER > 0,
-            }))}
-          />
+            <FilterSelect
+              aria-label="Phân loại"
+              value={category}
+              options={[{ value: '', label: 'Mọi phân loại' }, ...categories.map((value) => ({ value, label: value }))]}
+              searchable
+              onChange={(value) => {
+                setCategory(value);
+                resetPage();
+              }}
+              className="w-[180px]"
+            />
+            <FilterSelect
+              aria-label="Kho"
+              value={warehouseId}
+              options={warehouseOptions}
+              onChange={(value) => {
+                setWarehouseId(value);
+                resetPage();
+              }}
+              searchable
+              className="w-[220px]"
+            />
+            <FilterChips
+              aria-label="Lọc theo trạng thái tồn"
+              value={filter}
+              onChange={(value) => {
+                setFilter(value);
+                resetPage();
+              }}
+              options={STOCK_LEVEL_FILTERS.map((item) => ({
+                id: item.id,
+                label: item.label,
+                count: counts[item.id],
+                alert: item.id === 'NEED_ORDER' && counts.NEED_ORDER > 0,
+              }))}
+            />
+            {filtering ? (
+              <FilterReset
+                onClick={() => {
+                  setSearch('');
+                  setDebouncedSearch('');
+                  setFilter('ALL');
+                  setCategory('');
+                  setWarehouseId('');
+                  resetPage();
+                }}
+              />
+            ) : null}
+          </div>
+          <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {onOpenBulkImport ? (
+              <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => onOpenBulkImport()}>
+                <Upload size={14} />
+                Import
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setExportOpen(true)}>
+              <Download size={14} />
+              Xuất Excel
+            </Button>
+            <ActionMenu
+              label="Tạo phiếu"
+              trigger={
+                <>
+                  <Plus size={14} />
+                  Tạo phiếu
+                  <ChevronDown size={14} />
+                </>
+              }
+              items={[
+                { key: 'receipt', label: 'Nhập kho', description: 'Ghi hàng nhập vào kho', hidden: !onOpenMovement, onSelect: () => onOpenMovement?.({ kind: 'receipt' }) },
+                { key: 'issue', label: 'Xuất kho', description: 'Ghi hàng xuất khỏi kho', hidden: !onOpenMovement, onSelect: () => onOpenMovement?.({ kind: 'issue' }) },
+                { key: 'transfer', label: 'Chuyển kho', description: 'Chuyển hàng giữa hai kho', hidden: !onOpenMovement, onSelect: () => onOpenMovement?.({ kind: 'transfer' }) },
+                {
+                  key: 'stocktake',
+                  label: 'Kiểm kê',
+                  description: 'Lập đợt kiểm đếm tồn kho',
+                  separated: true,
+                  hidden: !onOpenStocktake,
+                  onSelect: () => onOpenStocktake?.(warehouse ? { warehouseCode: warehouse.code } : undefined),
+                },
+                { key: 'proposal', label: 'Đề xuất vật tư', description: 'Lập đề xuất vật tư để thủ kho xử lý', hidden: !onCreateProposal, onSelect: () => onCreateProposal?.() },
+              ]}
+            />
+          </div>
         </FilterBar>
         <DataTable<StockLevelRow>
           tableId="inventory.stock.warehouse"
@@ -448,7 +420,6 @@ export function WarehouseStockTab({
               },
             },
           }}
-          summaryExtra={canManage ? 'Sửa Tối thiểu/Tối đa ngay trên dòng; Enter hoặc rời ô để lưu.' : undefined}
           empty={
             <span role={loadError ? 'alert' : undefined}>
               {loadError ?? (filtering ? 'Không có vật tư phù hợp bộ lọc.' : 'Chưa có tồn kho nào.')}
@@ -456,6 +427,21 @@ export function WarehouseStockTab({
           }
         />
       </FillCard>
+
+      {exportOpen ? (
+        <ExportColumnsDialog
+          title="Xuất tồn kho ra Excel"
+          rowCount={data?.total ?? 0}
+          options={STOCK_EXPORT_COLUMNS.filter((column) => column.key !== 'warehouseOnHand' || warehouse).map((column) => ({
+            key: column.key,
+            label: column.header,
+          }))}
+          defaults={DEFAULT_STOCK_EXPORT_COLUMNS}
+          storageKey="inventory.stock.export-columns"
+          onExport={exportRows}
+          onClose={() => setExportOpen(false)}
+        />
+      ) : null}
 
       {selected ? (
         <Sheet onEscape={() => setSelectedCode(undefined)} onBackdropClick={() => setSelectedCode(undefined)}>
@@ -539,6 +525,18 @@ export function WarehouseStockTab({
               <DrawerSection title="Tồn theo kho">
                 <MaterialStockSection material={selected.material} stock={stock} warehouses={warehouses} />
               </DrawerSection>
+
+              {selected.material.kind !== 'SERVICE' ? (
+                <DrawerSection title="Vị trí lưu trữ">
+                  <StorageLocationPanel
+                    material={selected.material}
+                    warehouses={warehouses}
+                    templateLevels={locationLevels}
+                    canManage={canEditLocation && selected.material.isActive}
+                    requireEditMode
+                  />
+                </DrawerSection>
+              ) : null}
             </SheetBody>
           </SheetContent>
         </Sheet>

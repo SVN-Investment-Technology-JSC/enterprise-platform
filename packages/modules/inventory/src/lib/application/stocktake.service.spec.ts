@@ -1,13 +1,11 @@
 import type {
   PostedStockDocument,
-  SettingsEntry,
   StockDocument,
   StocktakeLine,
   StocktakeReservationShortfall,
   StocktakeSession,
 } from '@enterprise-platform/contracts-inventory';
 import type { InventoryActor } from './inventory.application.js';
-import type { InventoryStore } from './inventory-store.port.js';
 import type { NewStockDocumentInput, PostOptions, StockDocumentStore } from './stock-document-store.port.js';
 import { StocktakeService } from './stocktake.service.js';
 import type {
@@ -148,19 +146,6 @@ class FakeStockDocumentStore {
   }
 }
 
-function settingsStore(allowSelfApproval?: boolean): InventoryStore {
-  const entry: SettingsEntry<unknown> | null =
-    allowSelfApproval === undefined
-      ? null
-      : {
-          key: 'documents.approval',
-          value: { allowSelfApproval },
-          version: 1,
-          updatedAt: new Date(0).toISOString(),
-        };
-  return { settings: { get: async () => entry } } as unknown as InventoryStore;
-}
-
 const actor = (userId: string, rights: Partial<InventoryActor> = {}): InventoryActor => ({
   tenantId: 'tenant',
   userId,
@@ -232,12 +217,8 @@ describe('StocktakeService duyệt và ghi sổ', () => {
   let stocktakes: FakeStocktakeStore;
   let documents: FakeStockDocumentStore;
 
-  const service = (allowSelfApproval?: boolean) =>
-    new StocktakeService(
-      stocktakes as unknown as StocktakeStore,
-      documents as unknown as StockDocumentStore,
-      settingsStore(allowSelfApproval),
-    );
+  const service = () =>
+    new StocktakeService(stocktakes as unknown as StocktakeStore, documents as unknown as StockDocumentStore);
 
   beforeEach(() => {
     stocktakes = new FakeStocktakeStore();
@@ -257,23 +238,21 @@ describe('StocktakeService duyệt và ghi sổ', () => {
     expect(stocktakes.sessions.get('st-1')?.status).toBe('PENDING_APPROVAL');
   });
 
-  it('chặn người lập hoặc gửi duyệt tự duyệt khi cấu hình mặc định', async () => {
-    const error = await rejection(service().approve(creatorApprover, 'st-1'));
-    expect(error).toMatchObject({ statusCode: 403, code: 'SELF_APPROVAL_FORBIDDEN' });
-    expect(error.message).toContain('cần người khác duyệt');
-    expect(stocktakes.sessions.get('st-1')?.status).toBe('PENDING_APPROVAL');
-
-    // Chỉ người gửi duyệt là người duyệt cũng bị chặn.
-    stocktakes.sessions.set('st-1', session({ createdBy: 'someone', submittedBy: 'clerk' }));
-    expect(await rejection(service(false).approve(creatorApprover, 'st-1'))).toMatchObject({
-      code: 'SELF_APPROVAL_FORBIDDEN',
-    });
-  });
-
-  it('allowSelfApproval=true cho người lập tự duyệt', async () => {
-    const approved = await service(true).approve(creatorApprover, 'st-1');
+  it('người lập hoặc người gửi duyệt tự duyệt được, như phiếu kho; chỉ cần quyền duyệt kiểm kê', async () => {
+    const approved = await service().approve(creatorApprover, 'st-1');
     expect(approved.status).toBe('APPROVED');
     expect(approved.approvedBy).toBe('clerk');
+
+    // Chỉ người gửi duyệt là người duyệt cũng được.
+    stocktakes.sessions.set('st-1', session({ createdBy: 'someone', submittedBy: 'clerk' }));
+    expect((await service().approve(creatorApprover, 'st-1')).status).toBe('APPROVED');
+  });
+
+  it('người lập tự duyệt rồi ghi sổ được, đợt thành Đã ghi sổ và sinh một chứng từ điều chỉnh', async () => {
+    await service().approve(creatorApprover, 'st-1');
+    const result = await service().post(creatorApprover, 'st-1');
+    expect(result.session.status).toBe('POSTED');
+    expect(documents.posted).toHaveLength(1);
   });
 
   it('người khác có quyền thì duyệt được', async () => {

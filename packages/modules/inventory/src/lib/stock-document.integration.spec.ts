@@ -94,11 +94,15 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
       ],
     });
     await documents.submit(clerk, draft.id);
-    await documents.approve(keeper, draft.id);
-    const posted = await documents.post(clerk, draft.id);
+    // Duyệt là ghi sổ luôn (không còn bước ghi sổ riêng): người duyệt vừa là người ghi sổ.
+    const approved = await documents.approve(keeper, draft.id);
 
-    expect(posted.document).toMatchObject({ status: 'POSTED', postedBy: clerk.userId, approvedBy: keeper.userId });
-    expect(posted.transactions.map((row) => [row.type, row.quantity, row.documentId])).toEqual([
+    expect(approved).toMatchObject({ status: 'POSTED', postedBy: keeper.userId, approvedBy: keeper.userId });
+    const ledger = await pool.query(
+      `SELECT type, quantity::float AS quantity, document_id FROM inventory_schema.inventory_transactions WHERE document_id = $1 ORDER BY created_at, transaction_code`,
+      [draft.id],
+    );
+    expect(ledger.rows.map((row) => [row.type, row.quantity, row.document_id])).toEqual([
       ['IMPORT', 10, draft.id],
       ['IMPORT', 20, draft.id],
       ['IMPORT', 30, draft.id],
@@ -158,9 +162,9 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
 
     // Người lập tự duyệt được (Posotec, 2026-12-13): không cần cài đặt riêng, nhưng để lại dấu vết trong nhật ký.
-    await documents.approve(keeper, draft.id);
-    expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
-    await documents.post(keeper, draft.id);
+    // Duyệt và ghi sổ cùng một bước: tồn đổi ngay khi duyệt, không dừng ở Đã duyệt.
+    const approved = await documents.approve(keeper, draft.id);
+    expect(approved.status).toBe('POSTED');
     expect((await onHand('KHO-C', 'VT-1')).quantity).toBe(before.quantity + 10);
     const events = (await documents.get(keeper, draft.id)).events ?? [];
     expect(events.map((event) => event.action)).toEqual(['CREATED', 'SUBMITTED', 'APPROVED', 'POSTED']);
@@ -292,6 +296,23 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     }
   });
 
+  it('thu hồi: Chờ duyệt về Nháp, tồn không đổi, nhật ký ghi WITHDRAWN; sửa rồi gửi duyệt lại; người lạ bị 403', async () => {
+    const before = await onHand('KHO-C', 'VT-1');
+    const draft = await documents.create(keeper, { docType: 'RECEIPT_OTHER', warehouseCode: 'KHO-C', lines: [{ materialCode: 'VT-1', quantity: 7 }] });
+    await documents.submit(keeper, draft.id);
+    const stranger = { ...clerk, userId: randomUUID(), canManage: false };
+    expect((await rejection(documents.withdraw(stranger, draft.id))).statusCode).toBe(403);
+    const withdrawn = await documents.withdraw(keeper, draft.id);
+    expect(withdrawn).toMatchObject({ status: 'DRAFT' });
+    expect(withdrawn.submittedBy).toBeUndefined();
+    expect(await onHand('KHO-C', 'VT-1')).toEqual(before);
+    await documents.update(keeper, draft.id, { note: 'Sửa sau thu hồi' });
+    expect((await documents.submit(keeper, draft.id)).status).toBe('PENDING');
+    const events = (await documents.get(keeper, draft.id)).events ?? [];
+    expect(events.map((event) => event.action)).toEqual(['CREATED', 'SUBMITTED', 'WITHDRAWN', 'UPDATED', 'SUBMITTED']);
+    expect((await rejection(documents.withdraw(keeper, withdrawn.id).then(() => documents.withdraw(keeper, withdrawn.id)))).statusCode).toBe(409);
+  });
+
   it('TC-INV-05: xuất theo đơn bán ghi sổ thẳng từ Nháp', async () => {
     const draft = await documents.create(clerk, {
       docType: 'ISSUE_SALES',
@@ -334,6 +355,25 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
       `SELECT count(*)::int AS n FROM inventory_schema.stock_documents WHERE doc_type = 'TRANSFER' AND status <> 'POSTED'`,
     );
     expect((rows[0] as { n: number }).n).toBe(0);
+  });
+
+  it('điều chuyển kho do người dùng lập: Chờ duyệt không đổi tồn, không bút toán; duyệt là ghi sổ luôn cả hai vế', async () => {
+    const sourceBefore = await onHand('KHO-A', 'VT-2');
+    const targetBefore = await onHand('KHO-B', 'VT-2');
+    const requested = await app.requestTransfer(clerk, { fromWarehouseCode: 'KHO-A', toWarehouseCode: 'KHO-B', materialCode: 'VT-2', quantity: 4 });
+    expect(requested.document).toMatchObject({ docType: 'TRANSFER', status: 'PENDING' });
+    expect(requested.transactions).toEqual([]);
+    expect(await ledgerCount(requested.document.id)).toBe(0);
+    expect(await onHand('KHO-A', 'VT-2')).toEqual(sourceBefore);
+    expect(await onHand('KHO-B', 'VT-2')).toEqual(targetBefore);
+
+    const approved = await documents.approve(keeper, requested.document.id);
+    expect(approved).toMatchObject({ status: 'POSTED', approvedBy: keeper.userId, postedBy: keeper.userId });
+    expect(await ledgerCount(requested.document.id)).toBe(2);
+    expect((await onHand('KHO-A', 'VT-2')).quantity).toBe(sourceBefore.quantity - 4);
+    expect((await onHand('KHO-B', 'VT-2')).quantity).toBe(targetBefore.quantity + 4);
+    const actions = ((await documents.get(keeper, requested.document.id)).events ?? []).map((event) => event.action);
+    expect(actions).toEqual(['CREATED', 'SUBMITTED', 'APPROVED', 'POSTED']);
   });
 
   it('TC-REG-01: API cũ nhập, xuất, điều chuyển giữ response, bút toán có document_id', async () => {
@@ -386,13 +426,14 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
       lines: [{ materialCode: 'VT-3', quantity: 10 }],
     });
     await documents.submit(clerk, draft.id);
-    await documents.approve(admin, draft.id);
-    const error = await rejection(documents.post(clerk, draft.id));
+    // Ghi sổ lỗi thì cả duyệt lẫn ghi sổ cùng rollback: phiếu vẫn Chờ duyệt.
+    const error = await rejection(documents.approve(admin, draft.id));
     expect([error.statusCode, error.code]).toEqual([409, 'INSUFFICIENT_AVAILABLE_STOCK']);
     expect(await onHand('KHO-C', 'VT-3')).toEqual({ quantity: 20, reserved: 15 });
+    expect((await documents.get(admin, draft.id)).status).toBe('PENDING');
   });
 
-  it('TC-CONC-07: ba người cùng ghi sổ một chứng từ — ghi một lần, tồn đổi một lần', async () => {
+  it('TC-CONC-07: ba người cùng duyệt (và ghi sổ) một chứng từ — ghi một lần, tồn đổi một lần', async () => {
     const before = await onHand('KHO-A', 'VT-1');
     const draft = await documents.create(clerk, {
       docType: 'ISSUE_OTHER',
@@ -403,11 +444,10 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
       ],
     });
     await documents.submit(clerk, draft.id);
-    await documents.approve(keeper, draft.id);
     const results = await Promise.allSettled([
-      documents.post(clerk, draft.id),
-      documents.post(keeper, draft.id),
-      documents.post(admin, draft.id),
+      documents.approve(keeper, draft.id),
+      documents.approve(admin, draft.id),
+      documents.approve(keeper, draft.id),
     ]);
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     for (const result of results) {
@@ -448,7 +488,6 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     });
     await documents.submit(clerk, draft.id);
     await documents.approve(admin, draft.id);
-    await documents.post(clerk, draft.id);
     const edit = await rejection(
       documents.update(clerk, draft.id, { lines: [{ materialCode: 'VT-3', quantity: 70 }] }),
     );
@@ -483,9 +522,8 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     // Thủ kho không ghi sổ được chứng từ chưa duyệt; người duyệt duyệt rồi mới ghi sổ.
     const early = await rejection(documents.post(clerk, receipt.document.id));
     expect([early.statusCode, early.code]).toEqual([409, 'STOCK_DOCUMENT_INVALID_TRANSITION']);
-    await documents.approve(keeper, receipt.document.id);
-    const posted = await documents.post(clerk, receipt.document.id);
-    expect(posted.document).toMatchObject({ status: 'POSTED', approvedBy: keeper.userId });
+    const posted = await documents.approve(keeper, receipt.document.id);
+    expect(posted).toMatchObject({ status: 'POSTED', approvedBy: keeper.userId });
     expect((await onHand('KHO-C', 'VT-2')).quantity).toBe(before.quantity + 6);
 
     const issue = await app.issueStock(clerk, { warehouseCode: 'KHO-C', materialCode: 'VT-2', quantity: 1 });
@@ -527,7 +565,6 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     });
     await documents.submit(keeper, draft.id);
     await documents.approve(admin, draft.id);
-    await documents.post(keeper, draft.id);
     expect((await onHand('KHO-C', 'VT-1')).quantity).toBe(before.quantity + 3);
 
     const reversal = await documents.reverse(keeper, draft.id);

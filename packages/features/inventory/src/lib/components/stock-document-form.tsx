@@ -41,11 +41,11 @@ import {
   SerialPickerDrawer,
   errorMessage,
 } from './stock-document-parts';
+import { FormAlert, FormField, FormGrid, FormSection, ReadonlyField } from './document-form-parts';
 import { Button } from '../ui/button';
 import { DialogCloseButton } from '../ui/dialog';
 import { ENTRY_NUMBER_INPUT_CLASS, EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Input } from '../ui/input';
-import { Label } from '../ui/label';
 import {
   Sheet,
   SheetBody,
@@ -72,6 +72,8 @@ export function StockDocumentForm({
   initial,
   warehouses,
   materials,
+  creatorName,
+  statusLabel,
   onSaved,
   onClose,
 }: {
@@ -81,6 +83,10 @@ export function StockDocumentForm({
   initial: DocumentDraft;
   warehouses: readonly Warehouse[];
   materials: readonly Material[];
+  /** Tên người lập hiển thị ở "Thông tin chính"; không truyền thì ghi "Bạn". */
+  creatorName?: string;
+  /** Trạng thái hiển thị; không truyền thì ghi theo việc đang lập mới hay sửa. */
+  statusLabel?: string;
   onSaved: (document: StockDocument, message: string) => void;
   onClose: () => void;
 }) {
@@ -214,8 +220,8 @@ export function StockDocumentForm({
 
   const adjusting = draft.docType === 'ADJUSTMENT';
   const entryColumns: EntryColumn[] = [
-    { key: 'no', header: 'STT', width: 56, align: 'center' },
-    { key: 'material', header: 'Mặt hàng', width: 240 },
+    { key: 'no', header: '#', width: 56, align: 'center' },
+    { key: 'material', header: 'Vật tư', width: 240 },
     ...(adjusting ? [{ key: 'direction', header: 'Chiều', width: 110 }] : []),
     { key: 'quantity', header: 'Số lượng', width: 104, align: 'right' as const },
     { key: 'unit', header: 'ĐVT', width: 68 },
@@ -298,117 +304,107 @@ export function StockDocumentForm({
         <SheetHeader>
           <SheetTitle>
             {editing ? 'Sửa chứng từ kho' : 'Lập chứng từ kho'}
+            <span className="ml-2 font-normal text-slate-500">{STOCK_DOCUMENT_TYPE_LABEL[draft.docType]}</span>
           </SheetTitle>
           <DialogCloseButton onClick={onClose} disabled={busy} />
         </SheetHeader>
-        <SheetBody className="bg-white">
-          <div className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3">
-            <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-              <span>Loại chứng từ</span>
-              <SearchableSelect
-                options={typeOptions}
-                value={draft.docType}
-                disabled={editing}
-                height={36}
-                onChange={(value) => {
-                  const docType = value as StockDocumentType;
-                  patch({
-                    docType,
-                    lines: draft.lines.map((line) => ({
-                      ...line,
-                      direction: undefined,
-                      serials: [],
-                      lotNo: undefined,
-                    })),
-                  });
-                }}
-              />
-            </Label>
-            <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-              <span>{draft.docType === 'TRANSFER' ? 'Kho đi' : 'Kho'}</span>
-              <SearchableSelect
-                options={warehouseOptions}
-                value={draft.warehouseCode}
-                height={36}
-                placeholder="Chọn kho"
-                disabled={lockedSource}
-                onChange={(code) =>
-                  patch({
-                    warehouseCode: code,
-                    lines: draft.lines.map((line) => ({
-                      ...line,
-                      serials: [],
-                      lotNo: undefined,
-                    })),
-                  })
-                }
-              />
-            </Label>
-            {draft.docType === 'TRANSFER' ? (
-              <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-                <span>Kho đến</span>
+        <SheetBody className="flex flex-col gap-3 bg-slate-50">
+          <FormSection title="Thông tin chính">
+            <FormGrid>
+              <FormField label="Loại phiếu">
                 <SearchableSelect
-                  options={warehouseOptions.filter(
-                    (option) => option.value !== draft.warehouseCode,
-                  )}
-                  value={draft.targetWarehouseCode}
+                  options={typeOptions}
+                  value={draft.docType}
+                  disabled={editing}
                   height={36}
-                  placeholder="Chọn kho đến"
-                  onChange={(code) => patch({ targetWarehouseCode: code })}
+                  onChange={(value) => {
+                    const docType = value as StockDocumentType;
+                    patch({
+                      docType,
+                      lines: draft.lines.map((line) => ({
+                        ...line,
+                        direction: undefined,
+                        serials: [],
+                        lotNo: undefined,
+                      })),
+                    });
+                  }}
                 />
-              </Label>
+              </FormField>
+              <FormField label={draft.docType === 'TRANSFER' ? 'Kho nguồn' : 'Kho'}>
+                <SearchableSelect
+                  options={warehouseOptions}
+                  value={draft.warehouseCode}
+                  height={36}
+                  placeholder="Chọn kho"
+                  disabled={lockedSource}
+                  onChange={(code) =>
+                    patch({
+                      warehouseCode: code,
+                      lines: draft.lines.map((line) => ({
+                        ...line,
+                        serials: [],
+                        lotNo: undefined,
+                      })),
+                    })
+                  }
+                />
+              </FormField>
+              {draft.docType === 'TRANSFER' ? (
+                <FormField label="Kho đích">
+                  <SearchableSelect
+                    options={warehouseOptions.filter((option) => option.value !== draft.warehouseCode)}
+                    value={draft.targetWarehouseCode}
+                    height={36}
+                    placeholder="Chọn kho đích"
+                    onChange={(code) => patch({ targetWarehouseCode: code })}
+                  />
+                </FormField>
+              ) : null}
+              <FormField label="Ngày chứng từ">
+                <Input
+                  className="font-normal"
+                  type="date"
+                  value={draft.documentDate}
+                  onChange={(event) => patch({ documentDate: event.target.value })}
+                />
+              </FormField>
+              <FormField label="Nguồn">
+                <Input
+                  className="font-normal"
+                  value={draft.sourceType ?? ''}
+                  placeholder="Ví dụ: đơn mua PO-001, hoặc để trống"
+                  disabled={lockedSource || editing}
+                  onChange={(event) => patch({ sourceType: event.target.value })}
+                />
+              </FormField>
+              <ReadonlyField label="Người lập">{creatorName ?? 'Bạn'}</ReadonlyField>
+              <ReadonlyField label="Trạng thái">{statusLabel ?? (editing ? 'Đang sửa' : 'Mới, chưa lưu')}</ReadonlyField>
+            </FormGrid>
+            {approval ? (
+              <p className="m-0 text-sm text-slate-500">
+                Loại phiếu này phải được duyệt trước khi ghi sổ. Người lập tự duyệt được nếu chính sách duyệt chứng từ trong Cài đặt cho phép; không thì cần người khác có quyền duyệt.
+              </p>
             ) : null}
-            <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-              <span>Ngày chứng từ</span>
-              <Input
-                className="font-normal"
-                type="date"
-                value={draft.documentDate}
-                onChange={(event) =>
-                  patch({ documentDate: event.target.value })
-                }
-              />
-            </Label>
-            <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-              <span>Nguồn (loại chứng từ gốc)</span>
-              <Input
-                className="font-normal"
-                value={draft.sourceType ?? ''}
-                placeholder="Ví dụ: đơn mua PO-001"
-                disabled={lockedSource || editing}
-                onChange={(event) => patch({ sourceType: event.target.value })}
-              />
-            </Label>
-            <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600 col-span-2">
-              <span>Ghi chú</span>
-              <Input
-                className="font-normal"
-                value={draft.note ?? ''}
-                onChange={(event) => patch({ note: event.target.value })}
-              />
-            </Label>
-          </div>
-          {approval ? (
-            <p className="my-[0.35rem] text-sm text-slate-500">
-              Cần người có quyền duyệt chứng từ duyệt trước khi ghi sổ; người lập không tự duyệt.
-            </p>
-          ) : null}
+          </FormSection>
 
-          <div className="my-2 flex items-center justify-between">
-            <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Dòng chứng từ</h4>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                setDraft((current) => ({
-                  ...current,
-                  lines: [...current.lines, emptyLine()],
-                }))
-              }
-            >
-              <Plus size={15} /> Thêm dòng
-            </Button>
-          </div>
+          <FormSection
+            title="Vật tư"
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    lines: [...current.lines, emptyLine()],
+                  }))
+                }
+              >
+                <Plus size={15} /> Thêm dòng
+              </Button>
+            }
+          >
           <EntryTable aria-label="Dòng chứng từ" columns={entryColumns}>
             {draft.lines.map((line, index) => (
               <EntryRow key={line.key} className={showErrors && validation.lines[line.key] ? 'bg-red-50' : undefined}>
@@ -510,18 +506,19 @@ export function StockDocumentForm({
               </EntryRow>
             ))}
           </EntryTable>
+          </FormSection>
 
-          {messages.length || serverError ? (
-            <div
-              role="alert"
-              className="mb-4 mt-3 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800"
-            >
-              {serverError ? <div>{serverError}</div> : null}
-              {messages.map((message) => (
-                <div key={message}>{message}</div>
-              ))}
-            </div>
-          ) : null}
+          <FormSection title="Ghi chú">
+            <Input
+              className="font-normal"
+              aria-label="Ghi chú chứng từ"
+              placeholder="Lý do hoặc diễn giải cho chứng từ"
+              value={draft.note ?? ''}
+              onChange={(event) => patch({ note: event.target.value })}
+            />
+          </FormSection>
+
+          <FormAlert messages={[...(serverError ? [serverError] : []), ...messages]} />
 
           {serialTarget ? (
             <SerialPickerDrawer
@@ -573,7 +570,7 @@ export function StockDocumentForm({
                 onClick={onClose}
                 disabled={busy}
               >
-                Đóng
+                Hủy
               </Button>
               <Button
                 type="button"

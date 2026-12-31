@@ -82,8 +82,16 @@ describe('StorageLocationService', () => {
     expect(store.replaceCalls[0].locations).toEqual([]);
   });
 
-  it('không có quyền sửa danh mục thì không ghi vị trí hay tên cấp', async () => {
-    const reader = actor({ canManage: false });
+  it('thủ kho (quyền ghi phát sinh, không quản lý danh mục) sửa được vị trí nhưng không sửa được tên cấp', async () => {
+    const keeper = actor({ canManage: false, canWriteTransactions: true });
+    await service.replace(keeper, 'VT-001', 'KHO-A', { locations: [] });
+    expect(store.replaceCalls).toHaveLength(1);
+    await expect(service.setWarehouseLevels(keeper, 'KHO-A', { levels: ['Khu'] })).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    expect(store.levelCalls).toHaveLength(0);
+  });
+
+  it('không có quyền ghi thì không ghi vị trí hay tên cấp', async () => {
+    const reader = actor({ canManage: false, canWriteTransactions: false });
     await expect(service.replace(reader, 'VT-001', 'KHO-A', { locations: [] })).rejects.toMatchObject({
       code: 'ACCESS_DENIED',
       statusCode: 403,

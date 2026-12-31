@@ -137,7 +137,7 @@ describe('InventoryReportService', () => {
     const service = new InventoryReportService(store, () => '2026-10-28');
     await service.approvals(actor, {});
     expect(store.approvals.mock.calls[0][1]).toMatchObject({
-      docTypes: ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT'],
+      docTypes: ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT', 'TRANSFER'],
       sourceLessDocTypes: ['RECEIPT_PURCHASE', 'ISSUE_PROJECT'],
     });
     await service.approvals(actor, { docType: 'ISSUE_PROJECT', status: 'PENDING' });
@@ -148,7 +148,9 @@ describe('InventoryReportService', () => {
     });
     await service.approvals(actor, { docType: 'ADJUSTMENT' });
     expect(store.approvals.mock.calls[2][1]).toMatchObject({ docTypes: ['ADJUSTMENT'], sourceLessDocTypes: [] });
-    await expect(service.approvals(actor, { docType: 'TRANSFER' })).rejects.toMatchObject({
+    await service.approvals(actor, { docType: 'TRANSFER' });
+    expect(store.approvals.mock.calls[3][1]).toMatchObject({ docTypes: ['TRANSFER'], sourceLessDocTypes: [] });
+    await expect(service.approvals(actor, { docType: 'ISSUE_SALES' })).rejects.toMatchObject({
       statusCode: 400,
     });
   });

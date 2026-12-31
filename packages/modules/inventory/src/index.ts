@@ -46,3 +46,6 @@ export * from './lib/application/inventory-insight-store.port.js';
 export * from './lib/application/inventory-insight.service.js';
 export * from './lib/presentation/inventory-insight.controller.js';
 export * from './lib/application/inventory-cost-redaction.js';
+export * from './lib/application/inventory-comment.service.js';
+export * from './lib/application/inventory-comment-store.port.js';
+export * from './lib/presentation/inventory-comment.controller.js';

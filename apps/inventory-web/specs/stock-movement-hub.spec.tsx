@@ -171,7 +171,7 @@ describe('stock-movement.model', () => {
   });
 });
 
-describe('Tab Xuất/nhập kho', () => {
+describe('Link cũ của tab Xuất/nhập kho đã gộp vào Cần xử lý', () => {
   const originalFetch = global.fetch;
   beforeAll(() => {
     window.matchMedia ??= ((query: string) => ({
@@ -202,55 +202,45 @@ describe('Tab Xuất/nhập kho', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('thanh bên không còn ba mục chứng từ; Kho hàng có tab con Xuất/nhập kho', async () => {
-    window.history.replaceState(null, '', '/#stock');
+  it('Tồn kho không còn tab Phiếu xuất/nhập; link #stock/movements chuyển sang Cần xử lý', async () => {
+    window.history.replaceState(null, '', '/#stock/movements');
     mockFetch({ canManage: false, canWriteTransactions: false });
     render(<Page />);
-    expect(await screen.findByRole('button', { name: 'Xuất/nhập kho' })).toBeTruthy();
-    expect(screen.queryByText('Chứng từ kho')).toBeNull();
-    expect(screen.queryByText('Duyệt chứng từ')).toBeNull();
-    expect(screen.queryByText('Yêu cầu xuất từ đơn bán')).toBeNull();
-  });
-
-  it('link cũ #documents mở danh sách gộp: gọi một endpoint, có nguồn phát sinh và bút toán cũ', async () => {
-    window.history.replaceState(null, '', '/#documents');
-    const calls = mockFetch({ canManage: false, canWriteTransactions: false });
-    render(<Page />);
-    await waitFor(() => expect(screen.getAllByText('PK-0001').length).toBeGreaterThan(0));
-    expect(calls.some((call) => call.includes('/stock-movements?'))).toBe(true);
-    // Giao diện không tự ghép danh sách chứng từ với sổ giao dịch.
-    expect(calls.some((call) => /\/stock-documents\?/.test(call))).toBe(false);
-    expect(screen.getByRole('columnheader', { name: /Nguồn phát sinh/ })).toBeTruthy();
-    expect(screen.getAllByText('Kiểm kê').length).toBeGreaterThan(0);
-    expect(screen.getByText('Bút toán cũ')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Chờ duyệt (3)' })).toBeTruthy();
-  });
-
-  it('nút Lập chứng từ chỉ hiện khi có quyền ghi phát sinh', async () => {
-    window.history.replaceState(null, '', '/#documents');
-    mockFetch({ canManage: false, canWriteTransactions: false });
-    render(<Page />);
-    await waitFor(() => expect(screen.getAllByText('PK-0001').length).toBeGreaterThan(0));
-    expect(screen.queryByRole('button', { name: /Lập chứng từ/ })).toBeNull();
+    expect(await screen.findByRole('table', { name: 'Danh sách việc cần xử lý' })).toBeTruthy();
+    expect(window.location.hash).toBe('#stock/queue');
+    expect(screen.queryByRole('button', { name: 'Phiếu xuất/nhập' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Cần xử lý/ }).getAttribute('aria-pressed')).toBe('true');
     cleanup();
 
-    window.history.replaceState(null, '', '/#documents');
-    mockFetch({ canManage: false, canWriteTransactions: true });
+    window.history.replaceState(null, '', '/#stock/warehouse');
+    mockFetch({ canManage: false, canWriteTransactions: false });
     render(<Page />);
-    expect(await screen.findByRole('button', { name: /Lập chứng từ/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Kiểm kê' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Phiếu xuất/nhập' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Tồn kho/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('bút toán cũ mở ra chỉ đọc, không có nút thao tác', async () => {
+  it('link cũ #documents và #vouchers/<id> đổi sang hash Cần xử lý, giữ mã chứng từ', async () => {
     window.history.replaceState(null, '', '/#documents');
-    mockFetch({ canManage: true, canWriteTransactions: true, canApproveDocuments: true });
+    mockFetch({ canManage: false, canWriteTransactions: false });
     render(<Page />);
-    fireEvent.click(await screen.findByText('OLD-0001'));
-    const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByText(/không có chứng từ kèm theo/)).toBeTruthy();
-    expect(within(drawer).getByText('Ghi chú: Nhập tồn đầu kỳ')).toBeTruthy();
-    for (const name of ['Duyệt', 'Từ chối', 'Ghi sổ', 'Huỷ', 'Sửa']) {
-      expect(within(drawer).queryByRole('button', { name })).toBeNull();
-    }
+    expect(await screen.findByRole('table', { name: 'Danh sách việc cần xử lý' })).toBeTruthy();
+    expect(window.location.hash).toBe('#stock/queue');
+    cleanup();
+
+    window.history.replaceState(null, '', '/#vouchers/doc-1');
+    mockFetch({ canManage: false, canWriteTransactions: false });
+    render(<Page />);
+    await waitFor(() => expect(window.location.hash).toBe('#stock/queue/DOCUMENT/doc-1'));
+    expect(await screen.findByRole('table', { name: 'Danh sách việc cần xử lý' })).toBeTruthy();
+  });
+
+  it('hash sâu #stock/queue/<loại>/<id> vẫn mở Cần xử lý, không bị đổi hướng', async () => {
+    window.history.replaceState(null, '', '/#stock/queue/DOCUMENT/doc-1');
+    mockFetch({ canManage: false, canWriteTransactions: false });
+    render(<Page />);
+    expect(await screen.findByRole('table', { name: 'Danh sách việc cần xử lý' })).toBeTruthy();
+    expect(window.location.hash).toBe('#stock/queue/DOCUMENT/doc-1');
   });
 
   it('link mặt hàng #stock/<id> (thông báo tồn kho dưới ngưỡng) mở Nhà kho, tìm theo mã và mở drawer của mặt hàng', async () => {
@@ -259,35 +249,8 @@ describe('Tab Xuất/nhập kho', () => {
     render(<Page />);
     const drawer = await screen.findByRole('dialog', { name: 'Tồn QA-KHO-MUC' });
     expect(within(drawer).getByRole('heading', { name: 'QA Mực in' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Nhà kho', hidden: true }).className).toContain('bg-primary');
+    expect(screen.getByRole('button', { name: 'Nhà kho', hidden: true }).getAttribute('aria-pressed')).toBe('true');
     expect(calls.some((call) => call.includes('/stock-levels?') && call.includes('search=QA-KHO-MUC'))).toBe(true);
   });
 
-  it('link #vouchers/<id> mở thẳng chi tiết chứng từ; nút duyệt theo quyền', async () => {
-    window.history.replaceState(null, '', '/#vouchers/doc-1');
-    const calls = mockFetch({ canManage: false, canWriteTransactions: false, canApproveDocuments: true });
-    render(<Page />);
-    const drawer = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(drawer).getByText(/Chứng từ PK-0001/)).toBeTruthy());
-    expect(calls.some((call) => call.endsWith('/stock-documents/doc-1'))).toBe(true);
-    expect(within(drawer).getByRole('button', { name: 'Duyệt' })).toBeTruthy();
-    cleanup();
-
-    window.history.replaceState(null, '', '/#vouchers/doc-1');
-    mockFetch({ canManage: false, canWriteTransactions: false, canApproveDocuments: false });
-    render(<Page />);
-    const readOnly = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(readOnly).getByText(/Chứng từ PK-0001/)).toBeTruthy());
-    expect(within(readOnly).queryByRole('button', { name: 'Duyệt' })).toBeNull();
-  });
-
-  it('endpoint lỗi thì báo lỗi kèm nút Thử lại, không quay về gọi API cũ', async () => {
-    window.history.replaceState(null, '', '/#documents');
-    const calls = mockFetch({ canManage: false, canWriteTransactions: false }, true);
-    render(<Page />);
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Máy chủ đang bận.');
-    expect(within(alert).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
-    expect(calls.some((call) => /\/stock-documents\?/.test(call))).toBe(false);
-  });
 });

@@ -112,4 +112,23 @@ describe('cài đặt catalog.supplier và supplier.input (danh mục nhà cung 
       expect(normalizeInventorySetting('supplier.input', value)).toEqual({ mode: 'CATALOG_ONLY' });
     },
   );
+
+  describe('duyệt đề xuất, đơn mua theo quy trình và cờ mua hàng', () => {
+    const DEF = '99999999-9999-4999-8999-999999999999';
+
+    it.each(['proposal.approval', 'purchase.approval'] as const)('%s: theo quy trình giữ id quy trình hợp lệ, cách khác bỏ id', (key) => {
+      expect(normalizeInventorySetting(key, { mode: 'PROCEDURE', procedureDefinitionId: DEF })).toMatchObject({ mode: 'PROCEDURE', procedureDefinitionId: DEF });
+      expect(normalizeInventorySetting(key, { mode: 'PROCEDURE', procedureDefinitionId: 'không phải uuid' })).not.toHaveProperty('procedureDefinitionId');
+      expect(normalizeInventorySetting(key, { mode: 'USERS', userIds: [], procedureDefinitionId: DEF })).not.toHaveProperty('procedureDefinitionId');
+    });
+
+    it('proposal.approval mặc định không áp dụng duyệt; purchase.rules mặc định tắt cờ, chỉ bật khi đúng true', () => {
+      expect(INVENTORY_SETTINGS_DEFAULTS['proposal.approval'].mode).toBe('NOT_APPLICABLE');
+      expect(INVENTORY_SETTINGS_DEFAULTS['purchase.rules']).toEqual({ requireApprovedProposal: false });
+      expect(normalizeInventorySetting('purchase.rules', { requireApprovedProposal: true })).toEqual({ requireApprovedProposal: true });
+      for (const value of [null, {}, { requireApprovedProposal: 'true' }, { requireApprovedProposal: 1 }]) {
+        expect(normalizeInventorySetting('purchase.rules', value)).toEqual({ requireApprovedProposal: false });
+      }
+    });
+  });
 });

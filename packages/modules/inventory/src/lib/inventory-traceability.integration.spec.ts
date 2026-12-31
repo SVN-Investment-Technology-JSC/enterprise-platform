@@ -10,7 +10,7 @@ import { todayInVietnam } from './domain/traceability-policy.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { PostgresTraceabilityStore } from './infrastructure/postgres-traceability.store.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, seedReceive, costedSeed, issueWaived } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, seedReceive, costedSeed, issueWaived, approveAndPostDocument } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -68,13 +68,13 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     extra: { targetWarehouseCode?: string; sourceType?: string; sourceId?: string } = {},
   ) {
     // Nhập mua, xuất dự án phải qua người duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006).
-    const needsApproval = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT';
+    const needsApproval = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT' || docType === 'TRANSFER';
     // Nhập kèm đơn giá mặc định để hàng có giá vốn: xuất bán hàng giá vốn 0 bị chặn (ISSUE_ZERO_COST).
     const costed = docType === 'RECEIPT_PURCHASE' ? lines.map((line) => ({ unitCost: 1000, ...line })) : lines;
     const draft = await documents.create(clerk, { docType, warehouseCode, lines: costed, ...extra });
     if (needsApproval) {
       await documents.submit(clerk, draft.id);
-      await documents.approve(admin, draft.id);
+      return approveAndPostDocument(documents, pool, admin, draft.id);
     }
     return documents.post(clerk, draft.id);
   }
@@ -574,7 +574,6 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     });
     await documents.submit(clerk, draft.id);
     await documents.approve(admin, draft.id);
-    await documents.post(clerk, draft.id);
     expect(await stock(lap)).toMatchObject({ quantity: 1, blocked: 0, available: 1 });
   });
 
@@ -779,8 +778,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
 
     async function approveAndPost(documentId: string) {
       await documents.submit(clerk, documentId);
-      await documents.approve(admin, documentId);
-      return documents.post(clerk, documentId);
+      return approveAndPostDocument(documents, pool, admin, documentId);
     }
 
     async function lineLotIds(documentId: string): Promise<(string | null)[]> {
@@ -963,8 +961,8 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
         lines: [{ materialCode: sr, quantity: 1 }],
       });
       await documents.submit(clerk, draft.id);
-      await documents.approve(admin, draft.id);
-      const error = await rejection(documents.post(clerk, draft.id));
+      // Duyệt là ghi sổ luôn: thiếu serial thì duyệt bị chặn, phiếu vẫn Chờ duyệt.
+      const error = await rejection(documents.approve(admin, draft.id));
       expect([error.statusCode, error.code, error.message]).toEqual([
         400,
         'SERIALS_REQUIRED',
@@ -979,8 +977,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
         lines: [{ materialCode: sr, quantity: 1, direction: 'IN' }],
       });
       await documents.submit(clerk, adjustment.id);
-      await documents.approve(admin, adjustment.id);
-      expect((await rejection(documents.post(clerk, adjustment.id))).code).toBe('SERIALS_REQUIRED');
+      expect((await rejection(documents.approve(admin, adjustment.id))).code).toBe('SERIALS_REQUIRED');
       expect(await stock(sr)).toMatchObject({ quantity: 2 });
     });
 
@@ -1035,7 +1032,6 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
       });
       expect(batch.document).toMatchObject({ status: 'PENDING' });
       await documents.approve(admin, batch.document.id);
-      await documents.post(clerk, batch.document.id);
       expect(await stock(plain)).toMatchObject({ quantity: 5 });
       expect(await stock(sr)).toMatchObject({ quantity: 1 });
       expect(await serialRow(sr, 'D1')).toMatchObject({ stock_state: 'IN_STOCK', warehouse_code: 'QA-KHO-HN' });

@@ -10,7 +10,7 @@ import { resolveTrackingMode } from '@enterprise-platform/contracts-inventory';
 import { CloseGuard, Popconfirm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { QrCode } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { formatDateTime } from '../inventory-labels';
+import { formatDateTime, formatNumber } from '../inventory-labels';
 import { useUserLabel } from '../user-names';
 import {
   DEFAULT_SALE_VAT_RATE,
@@ -79,6 +79,8 @@ interface Draft {
   usage: string;
   price: string;
   vat: string;
+  /** Định mức tồn tối thiểu; để trống hoặc 0 là chưa đặt (không cảnh báo). */
+  minStock: string;
   description: string;
 }
 
@@ -91,6 +93,7 @@ function draftOf(item: Material): Draft {
     usage: usageLabel(item.tradeMode),
     price: item.salePrice === undefined ? '' : String(item.salePrice),
     vat: item.vatRate === undefined ? '' : String(item.vatRate),
+    minStock: item.minStock ? String(item.minStock) : '',
     description: item.description ?? '',
   };
 }
@@ -183,7 +186,9 @@ export function TradeItemDrawer({
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const priceInvalid = priceValue !== undefined && (!Number.isFinite(priceValue) || priceValue < 0);
   const { value: vatValue, invalid: vatInvalid } = parseVatRateInput(draft.vat);
-  const ready = draft.name.trim() !== '' && draft.unit.trim() !== '' && !priceInvalid && !vatInvalid;
+  const minStockValue = draft.minStock.trim() === '' ? 0 : Number(draft.minStock);
+  const minStockInvalid = !Number.isFinite(minStockValue) || minStockValue < 0;
+  const ready = draft.name.trim() !== '' && draft.unit.trim() !== '' && !priceInvalid && !vatInvalid && !minStockInvalid;
 
   const startEdit = () => {
     setDraft(draftOf(item));
@@ -209,6 +214,8 @@ export function TradeItemDrawer({
         currency: priceValue === undefined ? undefined : 'VND',
         // Ô trống là xoá thuế suất (về chưa khai).
         vatRate: vatValue ?? null,
+        // Ô trống là không đặt định mức (0): Kho không cảnh báo dưới tối thiểu cho mã này.
+        minStock: minStockValue,
         // Chuỗi rỗng là xoá mô tả.
         description: draft.description.trim(),
       });
@@ -399,6 +406,30 @@ export function TradeItemDrawer({
                   <DrawerField label="Giá bán">{formatSalePrice(item.salePrice)}</DrawerField>
                 )}
                 {editing ? (
+                  <EditField label="Định mức tồn tối thiểu" htmlFor="trade-edit-min-stock">
+                    <VnNumberInput
+                      id="trade-edit-min-stock"
+                      className={NUMBER_INPUT_CLASS}
+                      placeholder="Bỏ trống nếu chưa đặt"
+                      value={draft.minStock}
+                      aria-invalid={minStockInvalid}
+                      aria-describedby="trade-edit-min-stock-hint"
+                      onChange={(minStock) => change({ minStock })}
+                    />
+                    {minStockInvalid ? (
+                      <span role="alert" className="text-xs text-red-600">
+                        Định mức phải là số không âm.
+                      </span>
+                    ) : (
+                      <span id="trade-edit-min-stock-hint" className="text-xs text-slate-500">
+                        Tồn khả dụng xuống dưới mức này thì Kho cảnh báo để thủ kho tự quyết định mua.
+                      </span>
+                    )}
+                  </EditField>
+                ) : (
+                  <DrawerField label="Định mức tồn tối thiểu">{item.minStock ? formatNumber(item.minStock) : 'Chưa đặt'}</DrawerField>
+                )}
+                {editing ? (
                   <EditField label="Thuế suất VAT (%)" htmlFor="trade-edit-vat">
                     <VnNumberInput
                       id="trade-edit-vat"
@@ -500,13 +531,10 @@ export function TradeItemDrawer({
                 <MaterialStockSection material={item} stock={stock} warehouses={warehouses} />
               </DrawerSection>
 
+              {/* Chỉ xem: vị trí cất hàng thuộc về tồn kho nên sửa ở drawer của trang Tồn kho (quyền ghi phát sinh). */}
               <DrawerSection title="Vị trí lưu trữ">
-                <StorageLocationPanel
-                  material={item}
-                  warehouses={warehouses}
-                  templateLevels={locationLevels}
-                  canManage={canManage && item.isActive}
-                />
+                <p className="m-0 mb-2 text-xs text-slate-500">Sửa vị trí ở trang Tồn kho.</p>
+                <StorageLocationPanel material={item} warehouses={warehouses} templateLevels={locationLevels} canManage={false} />
               </DrawerSection>
             </>
           ) : null}

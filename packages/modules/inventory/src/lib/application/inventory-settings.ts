@@ -6,6 +6,9 @@ import {
   INVENTORY_APPROVAL_GROUPS,
   INVENTORY_NOTIFICATION_KEYS,
   INVENTORY_SETTINGS_KEYS,
+  PURCHASE_APPROVAL_DEFAULTS,
+  PURCHASE_APPROVAL_MODES,
+  PURCHASE_RULES_DEFAULTS,
   isMaterialTrackingMode,
   materialCodeTemplateError,
   normalizeMaterialCodeTemplate,
@@ -25,6 +28,7 @@ import {
   type InventorySettingsKey,
   type MaterialCategory,
   type MaterialTrackingMode,
+  type PurchaseApprovalSettings,
   type SupplierInputMode,
   type TrackingDefaultsByCategory,
 } from '@enterprise-platform/contracts-inventory';
@@ -98,6 +102,12 @@ export const INVENTORY_SETTINGS_DEFAULTS: InventorySettings = {
   'supplier.input': { mode: 'CATALOG_ONLY' },
   // Q5: mặc định không tự duyệt, giống Tài chính.
   'documents.approval': { allowSelfApproval: false, mode: 'FIXED_APPROVER', overrides: {}, approvers: {} },
+  // Không qua duyệt: gửi đơn mua là Đã duyệt ngay.
+  'purchase.approval': PURCHASE_APPROVAL_DEFAULTS,
+  // Đề xuất vật tư không qua duyệt: vào thẳng Chờ xử lý (giữ hành vi cũ).
+  'proposal.approval': PURCHASE_APPROVAL_DEFAULTS,
+  // Cho phép mua trước, đề xuất sau.
+  'purchase.rules': PURCHASE_RULES_DEFAULTS,
   // D4: bình quân gia quyền tức thời. FIFO làm ở P2.
   'costing.method': { method: 'MOVING_AVERAGE' },
   // Không có cấp dựng sẵn: vị trí nhập thành một chuỗi cho tới khi tenant khai tên cấp (giao diện gợi ý mẫu Khu vực,
@@ -248,6 +258,9 @@ const NORMALIZERS: {
     overrides: normalizeApprovalOverrides((value as { overrides?: unknown } | null)?.overrides),
     approvers: normalizeApprovers((value as { approvers?: unknown } | null)?.approvers),
   }),
+  'purchase.approval': normalizePurchaseApproval,
+  'proposal.approval': normalizePurchaseApproval,
+  'purchase.rules': (value) => ({ requireApprovedProposal: (value as { requireApprovedProposal?: unknown } | null)?.requireApprovedProposal === true }),
   // Giá trị lạ rơi về bình quân: chỉ phương pháp có trong union đóng mới được lưu.
   'costing.method': (value) => {
     const method = (value as { method?: unknown } | null)?.method;
@@ -281,6 +294,32 @@ export function normalizeInventorySetting<K extends InventorySettingsKey>(
 
 
 const MAX_ROUTE_ENTRIES = 50;
+
+/** Giá trị lạ rơi về mặc định; người duyệt đích danh tối đa 2 người, id dạng UUID, không trùng. */
+function normalizePurchaseApproval(value: unknown): PurchaseApprovalSettings {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const mode = (PURCHASE_APPROVAL_MODES as readonly unknown[]).includes(raw['mode'])
+    ? (raw['mode'] as PurchaseApprovalSettings['mode'])
+    : PURCHASE_APPROVAL_DEFAULTS.mode;
+  const uuid = (id: unknown): string | undefined =>
+    typeof id === 'string' && UUID_PATTERN.test(id) ? id.toLowerCase() : undefined;
+  const positionId = uuid(raw['positionId']);
+  const fallback = uuid(raw['fallbackPositionId']);
+  const userIds = (Array.isArray(raw['userIds']) ? raw['userIds'] : [])
+    .map(uuid)
+    .filter((id, index, all): id is string => Boolean(id) && all.indexOf(id) === index)
+    .slice(0, 2);
+  const procedureDefinitionId = uuid(raw['procedureDefinitionId']);
+  return {
+    mode,
+    requirement: raw['requirement'] === 'ALL' ? 'ALL' : 'ANY',
+    allowSelfApproval: raw['allowSelfApproval'] === true,
+    ...(positionId ? { positionId } : {}),
+    ...(positionId && fallback && fallback !== positionId ? { fallbackPositionId: fallback } : {}),
+    userIds,
+    ...(mode === 'PROCEDURE' && procedureDefinitionId ? { procedureDefinitionId } : {}),
+  };
+}
 
 /** Chỉ giữ loại thông báo hợp lệ, id dạng UUID, bỏ trùng; loại không còn ai nhận thì bỏ dòng. */
 function normalizeNotificationRecipients(value: unknown): InventoryNotificationRecipientsSettings {

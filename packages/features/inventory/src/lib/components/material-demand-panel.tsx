@@ -1,113 +1,113 @@
 'use client';
 
-import type { Material, Reservation, Warehouse } from '@enterprise-platform/contracts-inventory';
-import { useMemo } from 'react';
-import type { ProcedureWorkOrder } from '../inventory-api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { RotateCw, TriangleAlert } from 'lucide-react';
+import type { StockDocument } from '@enterprise-platform/contracts-inventory';
+import { loadStockDocuments, type InventoryWorkspace } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
+import { materialDemandRows, type MaterialDemandRow } from '../inventory-overview.model';
+import { ISSUE_REQUEST_TYPES } from '../stock-document.model';
+import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
 
-/** Phiếu giữ chỗ còn hiệu lực — phần chưa giao vẫn đang chờ hàng. */
-const OPEN_STATUSES: ReadonlySet<Reservation['status']> = new Set([
-  'PENDING',
-  'RESERVED',
-  'PARTIALLY_ISSUED',
-]);
+/** Cột bảng nhu cầu vật tư so với tồn; dùng chung cho Tổng quan và nhóm "Cần xử lý" của Kho hàng. */
+export const MATERIAL_DEMAND_COLUMNS: DataColumn<MaterialDemandRow>[] = [
+  {
+    key: 'material',
+    header: 'Vật tư',
+    width: 230,
+    minWidth: 150,
+    sortValue: (row) => row.materialCode,
+    render: (row) => (
+      <span className="flex flex-col">
+        <span className="break-words text-sm font-semibold text-slate-800">{row.materialCode}</span>
+        <span className="break-words text-xs text-slate-500">{row.materialName}</span>
+      </span>
+    ),
+  },
+  { key: 'unit', header: 'ĐVT', width: 76, minWidth: 72, sortValue: (row) => row.unit, render: (row) => <span className="text-slate-600">{row.unit || '—'}</span> },
+  { key: 'demand', header: 'Nhu cầu', width: 100, minWidth: 84, align: 'right', sortValue: (row) => row.demand, render: (row) => <span className="font-bold tabular-nums text-slate-900">{formatNumber(row.demand)}</span> },
+  { key: 'requests', header: 'Số phiếu', width: 90, minWidth: 76, align: 'right', sortValue: (row) => row.requestCount, render: (row) => <span className="tabular-nums text-slate-700">{formatNumber(row.requestCount)}</span> },
+  { key: 'onHand', header: 'Tồn thực tế', width: 110, minWidth: 90, align: 'right', sortValue: (row) => row.onHand, render: (row) => <span className="tabular-nums text-slate-700">{formatNumber(row.onHand)}</span> },
+  { key: 'available', header: 'Khả dụng', width: 100, minWidth: 84, align: 'right', sortValue: (row) => row.available, render: (row) => <span className="tabular-nums text-slate-700">{formatNumber(row.available)}</span> },
+  {
+    key: 'shortage',
+    header: 'Thiếu',
+    width: 90,
+    minWidth: 76,
+    align: 'right',
+    sortValue: (row) => row.shortage,
+    render: (row) => (row.shortage > 0 ? <span className="font-bold tabular-nums text-red-700">{formatNumber(row.shortage)}</span> : <span className="text-emerald-700">Đủ</span>),
+  },
+];
 
 /**
- * Nhu cầu đang chờ của một mã vật tư: ai cần, bao nhiêu, cho work order nào.
- *
- * Thủ kho đứng trước phiếu nhập/xuất cần biết số mình sắp ghi có ăn vào phần đã
- * hứa cho một work order khác hay không. Con số tồn khả dụng một mình không trả
- * lời được điều đó — nó chỉ nói còn bao nhiêu, không nói bao nhiêu trong đó đã
- * có người chờ.
- *
- * Chỉ tính phần CHƯA giao (`quantityReserved - quantityIssued`): phiếu đã giao
- * xong không còn là nhu cầu, để lại chỉ làm nhiễu.
+ * Nhu cầu vật tư - thiếu hụt tồn kho: cộng số cần của mọi phiếu yêu cầu xuất đang chờ theo vật tư, đặt cạnh tồn
+ * hiện có để thủ kho thấy ngay vật tư nào không đủ cho tất cả phiếu.
  */
-export function MaterialDemandPanel({
-  materialCode,
-  materials,
-  warehouses,
-  reservations,
-  workOrders,
-}: {
-  materialCode: string;
-  materials: readonly Material[];
-  warehouses: readonly Warehouse[];
-  reservations: readonly Reservation[];
-  /** Hồ sơ bên Quy trình, để đổi id tham chiếu thành mã người đọc hiểu được. */
-  workOrders: readonly ProcedureWorkOrder[];
-}) {
-  const rows = useMemo(() => {
-    const material = materials.find((item) => item.code === materialCode);
-    if (!material) return [];
+export function MaterialDemandPanel({ workspace }: { readonly workspace: InventoryWorkspace }) {
+  const [requests, setRequests] = useState<readonly StockDocument[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
 
-    const warehouseById = new Map(warehouses.map((item) => [item.id, item]));
-    const orderById = new Map(workOrders.map((item) => [item.id, item]));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(undefined);
+    try {
+      const result = await loadStockDocuments({ docTypes: [...ISSUE_REQUEST_TYPES], status: 'DRAFT', limit: 200 });
+      setRequests(result.items);
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : 'Không tải được các phiếu yêu cầu xuất đang chờ.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-    return reservations
-      .filter((reservation) => OPEN_STATUSES.has(reservation.status))
-      .flatMap((reservation) =>
-        (reservation.items ?? [])
-          .filter((item) => item.materialId === material.id)
-          .map((item) => ({
-            key: item.id,
-            outstanding: item.quantityReserved - item.quantityIssued,
-            warehouse: warehouseById.get(item.warehouseId)?.code ?? '—',
-            order: reservation.referenceId ? orderById.get(reservation.referenceId) : undefined,
-            reservationCode: reservation.reservationCode,
-            unit: material.unit ?? '',
-          })),
-      )
-      .filter((row) => row.outstanding > 0);
-  }, [materialCode, materials, warehouses, reservations, workOrders]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  if (!materialCode) return null;
-
-  if (rows.length === 0) {
-    return <p className="m-0 mb-1 text-sm leading-normal text-slate-500">Không có nhà kho nào có tồn món hàng này.</p>;
-  }
-
-  const total = rows.reduce((sum, row) => sum + row.outstanding, 0);
-  const totalUnit = new Set(rows.map((row) => row.unit)).size === 1 ? rows[0].unit : '';
+  const rows = useMemo(() => materialDemandRows(requests, workspace.stock, workspace.materials), [requests, workspace.stock, workspace.materials]);
+  const short = rows.filter((row) => row.shortage > 0).length;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <header className="flex items-baseline justify-between gap-2 text-sm text-slate-700">
-        <strong>Đang có người chờ</strong>
-        <span className="tabular-nums">
-          <strong className="text-slate-900">{formatNumber(total)}</strong>
-          {totalUnit ? <span className="ml-1.5 text-slate-600">{totalUnit}</span> : null}
-        </span>
-      </header>
-      <table className="w-full table-fixed border-collapse text-sm">
-        <colgroup>
-          <col className="w-20" />
-          <col className="w-16" />
-          <col className="w-24" />
-          <col />
-        </colgroup>
-        <thead>
-          <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
-            <th className="px-2 py-1.5 text-right">Số lượng</th>
-            <th className="px-2 py-1.5 text-left">ĐVT</th>
-            <th className="px-2 py-1.5 text-left">Kho</th>
-            <th className="px-2 py-1.5 text-left">Đơn chờ</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key} className="border-b border-slate-100 align-top text-slate-800">
-              <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">{formatNumber(row.outstanding)}</td>
-              <td className="px-2 py-1.5 text-left text-slate-600">{row.unit || '—'}</td>
-              <td className="break-words px-2 py-1.5 text-left text-slate-600">{row.warehouse}</td>
-              {/* Quy trình không đọc được thì vẫn hiện mã phiếu giữ chỗ: thà một mã tra cứu được còn hơn một dòng trống. */}
-              <td className="break-words px-2 py-1.5 text-left text-slate-700">
-                {row.order ? `${row.order.code} · ${row.order.title}` : row.reservationCode}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <FillCard>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+        <div className="flex flex-col">
+          <h2 className="m-0 text-base font-bold text-slate-900">Nhu cầu vật tư và tồn kho</h2>
+          <span className="text-sm text-slate-500">
+            {loading
+              ? 'Đang tải…'
+              : rows.length === 0
+                ? 'Không có phiếu yêu cầu xuất nào đang chờ'
+                : short > 0
+                  ? `${rows.length} vật tư đang được yêu cầu, ${short} vật tư không đủ tồn`
+                  : `${rows.length} vật tư đang được yêu cầu, tồn đủ cho mọi phiếu`}
+          </span>
+        </div>
+        <Button type="button" variant="ghost" onClick={() => void load()} disabled={loading}>
+          <RotateCw size={14} className={loading ? 'animate-spin' : undefined} />
+          Làm mới
+        </Button>
+      </div>
+      {error ? (
+        <div role="alert" className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span className="flex items-center gap-2"><TriangleAlert size={16} /> {error}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void load()}>Thử lại</Button>
+        </div>
+      ) : null}
+      <DataTable<MaterialDemandRow>
+        tableId="inventory.stock.demand"
+        aria-label="Nhu cầu vật tư và tồn kho"
+        columns={MATERIAL_DEMAND_COLUMNS}
+        rows={rows}
+        rowKey={(row) => row.materialId}
+        loading={loading}
+        className="min-h-0 flex-1"
+        pagination={{ defaultPageSize: 20 }}
+        empty="Chưa có yêu cầu xuất nào đang chờ."
+      />
+    </FillCard>
   );
 }

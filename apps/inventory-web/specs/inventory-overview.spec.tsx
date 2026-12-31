@@ -1,16 +1,27 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { StockDocument } from '@enterprise-platform/contracts-inventory';
-import { InventoryOverview } from '@enterprise-platform/feature-inventory';
+import { InventoryOverview, InventoryPermissionsContext } from '@enterprise-platform/feature-inventory';
+
+const permissionsBase = { canManage: false, canWriteTransactions: false, canWriteQuality: false, canApproveDocuments: false, canReverseDocuments: false, canCreateStocktake: false, canApproveStocktake: false, canReadCost: true, canWriteCost: true };
 
 const mockMovements = jest.fn();
 const mockDocuments = jest.fn();
 const mockDocument = jest.fn();
+const mockProposals = jest.fn();
+const mockOrders = jest.fn();
+const mockReceipts = jest.fn();
+const mockRequisitions = jest.fn();
 
 jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({
   loadStockMovements: (query: unknown) => mockMovements(query),
   loadStockDocuments: (query: unknown) => mockDocuments(query),
   loadStockDocument: (id: string) => mockDocument(id),
+  loadMaterialProposals: () => mockProposals(),
+  loadPurchaseOrders: () => mockOrders(),
+  loadPurchaseReceipts: () => mockReceipts(),
+  loadProcedureRequisitions: () => mockRequisitions(),
+  isRequisitionApproved: () => false,
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('../../../packages/shared/ui/src/lib/date-format'),
@@ -54,16 +65,36 @@ const draftDoc = (id: string, code: string) => ({
   lines: [{ id: 'l1', lineNo: 1, materialId: 'm1', materialCode: 'CAP-1', materialName: 'Cáp 1', quantity: 2, direction: 'OUT', unitCost: 0 }],
 });
 
-function setup() {
-  mockMovements.mockImplementation(async (query: { status?: string }) =>
-    query.status === 'PENDING'
-      ? { rows: [entry('p1', 'PX-PENDING-1', 'PENDING')], total: 1, limit: 200, offset: 0, pendingCount: 1 }
-      : { rows: [entry('r1', 'PX-RECENT-1', 'POSTED'), entry('r2', 'PN-RECENT-2', 'POSTED', { type: 'RECEIPT_PURCHASE' })], total: 2, limit: 200, offset: 0, pendingCount: 1 },
-  );
-  mockDocuments.mockImplementation(async (query: { docType?: string }) => ({ items: query.docType === 'RECEIPT_SALES_RETURN' ? [] : [draftDoc('q1', 'PX-REQUEST-1')], total: 1, limit: 200, offset: 0 }));
+const pendingDoc = (id: string, code: string, docType = 'ISSUE_OTHER') => ({ ...draftDoc(id, code), docType, status: 'PENDING', sourceType: undefined });
+const proposal = (id: string, code: string) => ({
+  id, code, status: 'PENDING_APPROVAL', sourceType: 'crm_sales_order', sourceId: 's1', sourceCode: 'DH-01', note: null, createdAt: '2026-11-27T03:00:00Z', createdBy: 'u2',
+  closedAt: null, closedBy: null, closeNote: null, lines: [], purchases: [], progress: null, approval: { mode: 'USERS', canApprove: true },
+});
+const order = (id: string, code: string) => ({
+  id, code, status: 'PENDING_APPROVAL', supplierName: 'NCC A', createdAt: '2026-11-26T03:00:00Z', createdBy: 'u3', lines: [], approval: { mode: 'USERS', canApprove: true },
+});
+
+const reviewer = { ...permissionsBase, canWriteTransactions: true, canApproveDocuments: true };
+
+function setup(permissions = reviewer) {
+  mockMovements.mockResolvedValue({ rows: [entry('r1', 'PX-RECENT-1', 'POSTED'), entry('r2', 'PN-RECENT-2', 'POSTED', { type: 'RECEIPT_PURCHASE' })], total: 2, limit: 200, offset: 0, pendingCount: 1 });
+  mockDocuments.mockImplementation(async (query: { docType?: string; docTypes?: string[]; status?: string }) => {
+    let items: unknown[] = [];
+    if (query.status === 'PENDING') items = [pendingDoc('p1', 'PX-PENDING-1'), pendingDoc('p2', 'PN-PENDING-2', 'RECEIPT_OTHER')];
+    else if (query.docTypes || (query.status === 'DRAFT' && !query.docType)) items = [draftDoc('q1', 'PX-REQUEST-1')];
+    return { items, total: items.length, limit: 200, offset: 0 };
+  });
   mockDocument.mockImplementation(async (id: string) => ({ ...draftDoc(id, `DOC-${id}`) }));
+  mockProposals.mockResolvedValue([proposal('pr1', 'DX-0001')]);
+  mockOrders.mockResolvedValue([order('o1', 'DMH-0001')]);
+  mockReceipts.mockResolvedValue([]);
+  mockRequisitions.mockResolvedValue([]);
   const onNavigate = jest.fn();
-  render(<InventoryOverview workspace={workspace} ledger={[]} onNavigate={onNavigate} onOpenDocument={jest.fn()} />);
+  render(
+    <InventoryPermissionsContext.Provider value={permissions}>
+      <InventoryOverview workspace={workspace} ledger={[]} onNavigate={onNavigate} onOpenDocument={jest.fn()} />
+    </InventoryPermissionsContext.Provider>,
+  );
   return { onNavigate };
 }
 
@@ -76,37 +107,49 @@ afterEach(() => {
 });
 
 describe('Tổng quan Kho', () => {
-  it('thanh số liệu: tồn khả dụng, vật tư dưới tối thiểu, chờ duyệt, yêu cầu xuất, vật tư chưa có đầu việc', async () => {
+  it('thanh số liệu: tồn khả dụng, vật tư dưới tối thiểu, chờ tôi xử lý, yêu cầu xuất, vật tư chưa có đầu việc', async () => {
     setup();
     await screen.findByText('PX-PENDING-1');
     expect(screen.getByRole('button', { name: /Tồn khả dụng: 63/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Dưới mức tối thiểu: 1\./ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Chờ duyệt: 1\./ })).toBeTruthy();
+    // 2 phiếu chờ duyệt + 1 phiếu yêu cầu xuất + 1 đề xuất + 1 đơn mua, đúng số "Chờ tôi xử lý" của hàng đợi.
+    expect(screen.getByRole('button', { name: /Chờ tôi xử lý: 5\./ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Yêu cầu xuất từ đơn bán: 1\./ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Vật tư lắp đặt: 2\. 1 chưa có đầu việc/ })).toBeTruthy();
   });
 
-  it('mở sẵn tab Chờ duyệt khi có phiếu chờ; đổi tab hiện đúng phiếu của tab đó', async () => {
+  it('khung Phiếu kho cần duyệt chỉ liệt kê phiếu kho chờ người xem, kèm loại và người lập; không có bộ lọc tab', async () => {
     setup();
     await screen.findByText('PX-PENDING-1');
+    for (const code of ['PX-PENDING-1', 'PN-PENDING-2', 'PX-REQUEST-1']) expect(screen.getByText(code)).toBeTruthy();
+    // Đề xuất và đơn mua xem ở Cần xử lý, không lẫn vào khung phiếu kho.
+    expect(screen.queryByText('DX-0001')).toBeNull();
+    expect(screen.queryByText('DMH-0001')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.queryByText('PX-RECENT-1')).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: /Yêu cầu xuất từ đơn bán/ }));
-    expect(screen.getByText('PX-REQUEST-1')).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Gần đây' }));
-    expect(screen.getByText('PX-RECENT-1')).toBeTruthy();
-    expect(screen.getByText('PN-RECENT-2')).toBeTruthy();
+    const kinds = screen.getAllByRole('cell').map((cell) => cell.textContent);
+    for (const label of ['Phiếu xuất kho', 'Phiếu nhập kho', 'Phiếu yêu cầu vật tư']) expect(kinds).toContain(label);
+    expect(screen.getByLabelText('3 phiếu cần duyệt')).toBeTruthy();
+  });
+
+  it('người không có quyền duyệt phiếu hay ghi sổ không thấy phiếu kho của người duyệt; số Chờ tôi xử lý vẫn đếm đề xuất và đơn mua', async () => {
+    setup(permissionsBase);
+    await screen.findByRole('button', { name: /Chờ tôi xử lý: 2\./ });
+    expect(screen.queryByText('PX-PENDING-1')).toBeNull();
+    expect(screen.queryByText('PX-REQUEST-1')).toBeNull();
+    expect(await screen.findByText('Không có phiếu kho nào cần duyệt.')).toBeTruthy();
   });
 
   it('xem nhanh phiếu: bấm nút Xem hoặc cả dòng đều nạp chi tiết chứng từ và mở khung xem nhanh', async () => {
     setup();
-    await screen.findByText('PX-PENDING-1');
-    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh PX-PENDING-1' }));
+    await screen.findByText('PX-REQUEST-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh PX-REQUEST-1' }));
     const dialog = await screen.findByRole('dialog', { name: 'Chi tiết chứng từ' });
-    expect(mockDocument).toHaveBeenCalledWith('p1');
-    expect(within(dialog).getByText('Chi tiết DOC-p1')).toBeTruthy();
+    expect(mockDocument).toHaveBeenCalledWith('q1');
+    expect(within(dialog).getByText('Chi tiết DOC-q1')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng chi tiết' }));
     expect(screen.queryByRole('dialog', { name: 'Chi tiết chứng từ' })).toBeNull();
-    fireEvent.click(screen.getByText('PX-PENDING-1'));
+    fireEvent.click(screen.getByText('PX-REQUEST-1'));
     await waitFor(() => expect(mockDocument).toHaveBeenCalledTimes(2));
   });
 
@@ -121,23 +164,65 @@ describe('Tổng quan Kho', () => {
     expect(within(sheet).getByText('CAP-1')).toBeTruthy();
   });
 
+  it('thẻ Chờ tôi xử lý và nút Cần xử lý mở thẳng hàng đợi Cần xử lý', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    for (const name of [/Chờ tôi xử lý: 5\./, /^Cần xử lý/]) {
+      window.location.hash = '';
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(window.location.hash).toBe('#stock/queue');
+    }
+  });
+
+  it('thẻ Tồn khả dụng mở Nhà kho, không mở danh mục Hàng hóa', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    window.location.hash = '';
+    fireEvent.click(screen.getByRole('button', { name: /Tồn khả dụng: 63/ }));
+    expect(window.location.hash).toBe('#stock/warehouse');
+  });
+
+  it('dòng vật tư dưới tối thiểu có nút Mua mở trang Mua hàng; bấm dòng vẫn xem nhanh kho', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    window.location.hash = '';
+    fireEvent.click(screen.getByRole('button', { name: 'Mua bổ sung CAP-1' }));
+    expect(window.location.hash).toBe('#stock/purchase-orders');
+    expect(screen.queryByRole('dialog', { name: /Xem nhanh/ })).toBeNull();
+  });
+
+  it('người có quyền duyệt thấy nút Duyệt trên dòng phiếu chờ duyệt', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Duyệt PX-PENDING-1' }));
+    expect(await screen.findByRole('dialog', { name: 'Chi tiết chứng từ' })).toBeTruthy();
+    expect(mockDocument).toHaveBeenCalledWith('p1');
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng chi tiết' }));
+  });
+
+  it('thẻ Yêu cầu xuất từ đơn bán mở Cần xử lý đã lọc loại phiếu yêu cầu vật tư', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    window.location.hash = '';
+    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu xuất từ đơn bán: 1\./ }));
+    expect(window.location.hash).toBe('#stock/demand');
+  });
+
+  it('một nguồn của hàng đợi không tải được thì báo và vẫn hiện các nguồn còn lại', async () => {
+    setup();
+    await screen.findByText('PX-PENDING-1');
+    mockOrders.mockRejectedValue(new Error('lỗi'));
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText(/Chưa tải được: đơn mua/)).toBeTruthy();
+    expect(screen.getByText('PX-PENDING-1')).toBeTruthy();
+  });
+
   it('lỗi tải phiếu hiện thông báo có nút Thử lại, không làm mất số liệu tồn', async () => {
-    mockMovements.mockRejectedValue(new Error('Kho chưa trả lời'));
-    mockDocuments.mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
+    mockDocuments.mockRejectedValue(new Error('Kho chưa trả lời'));
+    for (const mock of [mockProposals, mockOrders, mockReceipts, mockRequisitions]) mock.mockResolvedValue([]);
     render(<InventoryOverview workspace={workspace} ledger={[]} onNavigate={jest.fn()} onOpenDocument={jest.fn()} />);
     expect(await screen.findByText('Kho chưa trả lời')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Tồn khả dụng: 63/ })).toBeTruthy();
-  });
-
-  it('đơn vị tính tách cột riêng "ĐVT": cột số lượng chỉ có số, không nối chữ đơn vị', async () => {
-    setup();
-    await screen.findByText('PX-PENDING-1');
-    expect(screen.getAllByRole('columnheader', { name: /ĐVT/ }).length).toBeGreaterThanOrEqual(2);
-    const row = screen.getByText('PX-PENDING-1').closest('tr') as HTMLElement;
-    const cells = within(row).getAllByRole('cell');
-    // Phiếu gồm nhiều đơn vị: số lượng chỉ có số, cột ĐVT hiện "—" thay vì nối chữ vào số.
-    expect(cells.some((cell) => cell.textContent === '−5')).toBe(true);
-    expect(cells.some((cell) => /\d\s*[A-Za-zÀ-ỹ]/.test(cell.textContent ?? '') && /^[−+-]?\d/.test(cell.textContent ?? ''))).toBe(false);
   });
 });

@@ -8,7 +8,9 @@ import {
   createPostgresPool,
 } from '@enterprise-platform/adapter-database';
 import type { Pool } from 'pg';
-import { isPendingStockMovement, type PendingStockMovement } from '@enterprise-platform/contracts-inventory';
+import { isPendingStockMovement, type PendingStockMovement, type PostedStockDocument } from '@enterprise-platform/contracts-inventory';
+import type { StockDocumentService } from './application/stock-document.service.js';
+import { mapTransaction } from './infrastructure/postgres-inventory-store.js';
 import type { InventoryActor, InventoryApplication } from './application/inventory.application.js';
 
 /**
@@ -45,6 +47,24 @@ export function posted<T>(value: T | PendingStockMovement): T {
     throw new Error(`Chứng từ ${value.document.code} đang chờ duyệt, chưa ghi sổ.`);
   }
   return value;
+}
+
+/**
+ * Duyệt chứng từ Chờ duyệt: duyệt là ghi sổ luôn (không còn bước ghi sổ riêng), nên trả chứng từ đã ghi sổ kèm bút toán
+ * như `post` trước đây để test đọc kết quả như cũ.
+ */
+export async function approveAndPostDocument(
+  documents: StockDocumentService,
+  pool: Pool,
+  approver: InventoryActor,
+  documentId: string,
+): Promise<PostedStockDocument> {
+  const document = await documents.approve(approver, documentId);
+  const { rows } = await pool.query(
+    'SELECT * FROM inventory_schema.inventory_transactions WHERE document_id = $1 ORDER BY created_at, transaction_code',
+    [documentId],
+  );
+  return { document, transactions: rows.map(mapTransaction) };
 }
 
 export function documentSource(sourceType = 'purchase_order'): { sourceType: string; sourceId: string } {

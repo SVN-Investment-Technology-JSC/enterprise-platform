@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpException, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import type {
   CreateStockDocumentRequest,
+  RejectIssueRequestRequest,
   RejectStockDocumentRequest,
   StockDocumentStatus,
   StockDocumentType,
@@ -54,6 +55,13 @@ export class StockDocumentController {
     );
   }
 
+  /** Tình trạng hàng của các phiếu yêu cầu xuất (`?ids=a,b`, tối đa 100); khai báo trước `:id` để không bị bắt nhầm. */
+  @Get('issue-readiness')
+  issueReadiness(@Req() request: InventoryRequest, @Query('ids') ids?: string) {
+    const list = (ids ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+    return this.execute(() => this.documents.issueReadiness(this.actor(request), list));
+  }
+
   @Get(':id')
   get(@Req() request: InventoryRequest, @Param('id') id: string) {
     return this.execute(() => this.documents.get(this.actor(request), id));
@@ -80,6 +88,13 @@ export class StockDocumentController {
     return this.execute(() => this.documents.submit(this.actor(request), id));
   }
 
+  /** Người lập thu hồi chứng từ đang Chờ duyệt về Nháp để sửa. */
+  @Post(':id/withdraw')
+  @HttpCode(200)
+  withdraw(@Req() request: InventoryRequest, @Param('id') id: string) {
+    return this.execute(() => this.documents.withdraw(this.actor(request), id));
+  }
+
   @Post(':id/approve')
   @HttpCode(200)
   approve(@Req() request: InventoryRequest, @Param('id') id: string) {
@@ -94,6 +109,13 @@ export class StockDocumentController {
     @Body() body: RejectStockDocumentRequest,
   ) {
     return this.execute(() => this.documents.reject(this.actor(request), id, body));
+  }
+
+  /** Thủ kho từ chối phiếu yêu cầu xuất do phân hệ khác gửi sang; lý do bắt buộc, quyền ghi phát sinh kho. */
+  @Post(':id/reject-request')
+  @HttpCode(200)
+  rejectRequest(@Req() request: InventoryRequest, @Param('id') id: string, @Body() body: RejectIssueRequestRequest) {
+    return this.execute(() => this.documents.rejectIssueRequest(this.actor(request), id, body));
   }
 
   @Post(':id/post')

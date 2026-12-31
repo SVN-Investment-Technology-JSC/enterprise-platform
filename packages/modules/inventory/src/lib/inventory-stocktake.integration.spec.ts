@@ -98,7 +98,7 @@ integration('Kiểm kê kho trên PostgreSQL', () => {
     const stocktakeStore = new PostgresStocktakeStore(database.references, database.pools);
     app = new InventoryApplication(store, documentStore);
     documents = new StockDocumentService(documentStore, store);
-    stocktakes = new StocktakeService(stocktakeStore, documentStore, store);
+    stocktakes = new StocktakeService(stocktakeStore, documentStore);
 
     for (const code of ['KK-A', 'KK-B', 'KK-C', 'KK-D', 'KK-E', 'KK-F', 'KK-G', 'KK-EMPTY']) {
       await app.createWarehouse(admin, { code, name: `Kho ${code}` });
@@ -252,19 +252,18 @@ integration('Kiểm kê kho trên PostgreSQL', () => {
     await stocktakes.cancel(counter, session.id, 'Dọn');
   });
 
-  it('người lập hoặc gửi duyệt không tự duyệt; người không có quyền duyệt bị 403', async () => {
+  it('người lập tự duyệt được như phiếu kho; người không có quyền duyệt bị 403', async () => {
     const session = await newCountingSession('KK-B', { codes: ['VT-3'] });
     const vt3 = line(session.lines, 'VT-3');
     await stocktakes.saveLines(counter, session.id, { lines: [{ lineId: vt3.id, actualQuantity: 5 }] });
     await stocktakes.submit(counter, session.id);
 
     expect((await rejection(stocktakes.approve(counter, session.id))).statusCode).toBe(403);
-    // Quản trị cũng là người khác với người lập, nhưng tự lập rồi tự duyệt thì bị chặn.
+    // Người lập có quyền duyệt (quản trị) tự duyệt được, không bị chặn như trước.
     const adminSession = await stocktakes.create(admin, { title: 'Tự lập', warehouseCode: 'KK-B', scopeType: 'SPECIFIC_ITEMS', specificMaterialCodes: ['VT-3'] });
     await stocktakes.start(admin, adminSession.id);
     await stocktakes.submit(admin, adminSession.id);
-    expect((await rejection(stocktakes.approve(admin, adminSession.id))).code).toBe('SELF_APPROVAL_FORBIDDEN');
-    expect((await stocktakes.approve(manager, adminSession.id)).status).toBe('APPROVED');
+    expect(await stocktakes.approve(admin, adminSession.id)).toMatchObject({ status: 'APPROVED', approvedBy: admin.userId, createdBy: admin.userId });
 
     const approved = await stocktakes.approve(manager, session.id);
     expect(approved).toMatchObject({ status: 'APPROVED', approvedBy: manager.userId });

@@ -16,11 +16,15 @@ import { STOCK_DOCUMENT_TYPE_LABEL, sourceTypeLabel } from './stock-document.mod
 
 // ---------------------------------------------------------------- Dòng phiếu chung
 
-export type OverviewTab = 'pending' | 'requests' | 'recent';
+export type OverviewTab = 'pending' | 'requests' | 'demand' | 'recent';
+
+/** Các tab là danh sách phiếu; `demand` là bảng riêng theo vật tư. */
+export type OverviewListTab = Exclude<OverviewTab, 'demand'>;
 
 export const OVERVIEW_TABS: readonly { readonly id: OverviewTab; readonly label: string }[] = [
-  { id: 'pending', label: 'Chờ duyệt' },
+  { id: 'pending', label: 'Cần xử lý' },
   { id: 'requests', label: 'Yêu cầu xuất từ đơn bán' },
+  { id: 'demand', label: 'Nhu cầu vật tư' },
   { id: 'recent', label: 'Gần đây' },
 ];
 
@@ -199,4 +203,66 @@ export function warehouseSummaries(
       belowMin: low.filter((entry) => entry.warehouseCode === warehouse.code).length,
     };
   });
+}
+
+// ---------------------------------------------------------------- Nhu cầu vật tư
+
+/** Một vật tư: tổng nhu cầu của mọi yêu cầu xuất đang chờ so với tồn hiện có. Mỗi dòng một đơn vị nên cộng được. */
+export interface MaterialDemandRow {
+  readonly materialId: string;
+  readonly materialCode: string;
+  readonly materialName: string;
+  readonly unit: string;
+  /** Tổng số cần của các phiếu yêu cầu xuất chưa ghi sổ. */
+  readonly demand: number;
+  /** Số phiếu yêu cầu có vật tư này. */
+  readonly requestCount: number;
+  /** Tồn thực tế mọi kho. */
+  readonly onHand: number;
+  /** Tồn khả dụng mọi kho (đã trừ phần giữ, hàng khoá). */
+  readonly available: number;
+  /** Phần thiếu khi cộng dồn mọi phiếu so với tồn khả dụng; 0 khi đủ cho tất cả. */
+  readonly shortage: number;
+}
+
+/**
+ * Tổng hợp nhu cầu vật tư để thủ kho nắm tổng thể: cộng số cần của mọi phiếu yêu cầu xuất đang chờ (chỉ dòng xuất,
+ * chưa ghi sổ) theo vật tư, đặt cạnh tồn mọi kho. Số lượng chỉ cộng trong cùng một vật tư nên cùng đơn vị. Dòng thiếu
+ * xếp trước, rồi theo nhu cầu giảm dần, rồi theo mã.
+ */
+export function materialDemandRows(
+  requests: readonly StockDocument[],
+  stock: readonly StockRow[],
+  materials: readonly Material[],
+): MaterialDemandRow[] {
+  const demand = new Map<string, { quantity: number; documents: Set<string>; code: string; name: string }>();
+  for (const document of requests) {
+    if (document.status === 'POSTED' || document.status === 'CANCELLED' || document.status === 'REJECTED') continue;
+    for (const line of document.lines) {
+      if (line.direction !== 'OUT' || !(line.quantity > 0)) continue;
+      const entry = demand.get(line.materialId) ?? { quantity: 0, documents: new Set<string>(), code: line.materialCode, name: line.materialName };
+      entry.quantity += line.quantity;
+      entry.documents.add(document.id);
+      demand.set(line.materialId, entry);
+    }
+  }
+  const materialById = new Map(materials.map((material) => [material.id, material]));
+  const rows: MaterialDemandRow[] = [];
+  for (const [materialId, entry] of demand) {
+    const material = materialById.get(materialId);
+    const own = stock.filter((row) => row.materialId === materialId);
+    const available = own.reduce((sum, row) => sum + row.available, 0);
+    rows.push({
+      materialId,
+      materialCode: material?.code ?? entry.code,
+      materialName: material?.name ?? entry.name,
+      unit: material?.unit ?? '',
+      demand: entry.quantity,
+      requestCount: entry.documents.size,
+      onHand: own.reduce((sum, row) => sum + row.quantity, 0),
+      available,
+      shortage: Math.max(0, Math.round((entry.quantity - available) * 1000) / 1000),
+    });
+  }
+  return rows.sort((a, b) => Number(b.shortage > 0) - Number(a.shortage > 0) || b.demand - a.demand || a.materialCode.localeCompare(b.materialCode));
 }

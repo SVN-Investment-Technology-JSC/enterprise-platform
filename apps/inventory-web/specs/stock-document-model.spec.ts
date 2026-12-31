@@ -8,7 +8,11 @@ import {
   issueReadiness,
   lotOptionsForWarehouse,
   parseSerialInput,
+  contestedLines,
+  contestedSummary,
+  readinessGuidance,
   salesReturnOriginalCode,
+  shortageProposalLines,
   splitLineByLots,
   validateDraft,
   validationMessages,
@@ -55,6 +59,18 @@ describe('Nút chứng từ theo trạng thái và quyền (mục 5.6)', () => {
       'cancel',
     ]);
     expect(availableDocumentActions({ docType: 'ISSUE_SALES', status: 'DRAFT' }, approver)).toEqual([]);
+  });
+
+  it('Chờ duyệt: Thu hồi chỉ hiện cho người lập, người gửi hoặc quản lý Kho có quyền ghi', () => {
+    const pending = { docType: 'ADJUSTMENT', status: 'PENDING', createdBy: 'u1', submittedBy: 'u2' } as const;
+    expect(availableDocumentActions(pending, { ...writer, userId: 'u1' })).toEqual(['withdraw', 'cancel']);
+    expect(availableDocumentActions(pending, { ...writer, userId: 'u2' })).toEqual(['withdraw', 'cancel']);
+    expect(availableDocumentActions(pending, { ...writer, userId: 'u9' })).toEqual(['cancel']);
+    expect(availableDocumentActions(pending, writer)).toEqual(['cancel']);
+    expect(availableDocumentActions(pending, { ...writer, userId: 'u9', canManage: true })).toEqual(['withdraw', 'cancel']);
+    expect(availableDocumentActions(pending, { ...both, userId: 'u1' })).toEqual(['withdraw', 'approve', 'reject', 'cancel']);
+    expect(availableDocumentActions(pending, { ...approver, userId: 'u1' })).toEqual(['approve', 'reject']);
+    expect(availableDocumentActions({ ...pending, status: 'APPROVED' }, { ...writer, userId: 'u1' })).not.toContain('withdraw');
   });
 
   it('Nháp nhập mua, xuất dự án: luôn Gửi duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006)', () => {
@@ -322,5 +338,58 @@ describe('phiếu nhập trả từ đơn bán đã huỷ', () => {
     expect(salesReturnOriginalCode({ docType: 'RECEIPT_SALES_RETURN', note: 'Nhập trả theo chứng từ PX-2' })).toBe('PX-2');
     expect(salesReturnOriginalCode({ docType: 'RECEIPT_SALES_RETURN', note: null })).toBeNull();
     expect(salesReturnOriginalCode({ docType: 'ISSUE_SALES', note: 'Nhập trả theo chứng từ PX-1' })).toBeNull();
+  });
+});
+
+describe('tình trạng hàng của phiếu yêu cầu xuất', () => {
+  const line = (materialCode: string, tier: 'READY' | 'TRANSFER_NEEDED' | 'SHORTAGE', shortage: number) => ({
+    materialCode,
+    materialName: materialCode,
+    unit: null,
+    needed: 5,
+    availableHere: 0,
+    availableTotal: 0,
+    shortage,
+    tier,
+    byWarehouse: [],
+    competing: [] as { documentId: string; documentCode: string; documentDate: string; quantity: number }[],
+    openDemand: 5,
+    cumulativeShortage: shortage,
+  });
+  const readiness = (tier: 'READY' | 'TRANSFER_NEEDED' | 'SHORTAGE', lines: ReturnType<typeof line>[]) => ({
+    documentId: 'd1',
+    warehouseCode: 'KHO-A',
+    tier,
+    contested: lines.some((item) => item.competing.length > 0 && item.cumulativeShortage > 0),
+    lines,
+  });
+
+  it('đề xuất vật tư chỉ gồm vật tư thiếu trên toàn hệ thống, số lượng là phần thiếu, kho là kho của phiếu', () => {
+    const result = shortageProposalLines(
+      readiness('SHORTAGE', [line('VT-1', 'READY', 0), line('VT-2', 'TRANSFER_NEEDED', 0), line('VT-3', 'SHORTAGE', 4)]),
+    );
+    expect(result).toEqual([{ materialCode: 'VT-3', quantity: 4, warehouseCode: 'KHO-A' }]);
+    expect(shortageProposalLines(undefined)).toEqual([]);
+    expect(shortageProposalLines(readiness('READY', [line('VT-1', 'READY', 0)]))).toEqual([]);
+  });
+
+  it('hướng dẫn thủ kho theo mức; đủ hàng hoặc chưa biết thì không có hướng dẫn', () => {
+    expect(readinessGuidance(undefined)).toBeNull();
+    expect(readinessGuidance(readiness('READY', []))).toBeNull();
+    expect(readinessGuidance(readiness('TRANSFER_NEEDED', []))).toContain('đổi kho xuất');
+    expect(readinessGuidance(readiness('SHORTAGE', [line('VT-1', 'SHORTAGE', 1), line('VT-2', 'SHORTAGE', 2)]))).toContain('Thiếu hàng ở 2 vật tư');
+  });
+
+  it('tranh hàng: chỉ vật tư có phiếu chờ khác và cộng dồn thiếu; đủ cho tất cả thì không có câu tóm tắt', () => {
+    const other = { documentId: 'd2', documentCode: 'PX-2', documentDate: '2026-12-27', quantity: 60 };
+    const contested = { ...line('VT-1', 'READY', 0), competing: [other], openDemand: 130, cumulativeShortage: 30 };
+    const enough = { ...line('VT-2', 'READY', 0), competing: [other], openDemand: 65, cumulativeShortage: 0 };
+    const alone = { ...line('VT-3', 'READY', 0), cumulativeShortage: 4 };
+    const result = readiness('READY', [contested, enough, alone]);
+    expect(contestedLines(result).map((item) => item.materialCode)).toEqual(['VT-1']);
+    expect(contestedSummary(result)).toContain('Còn 1 phiếu chờ khác cùng cần 1 vật tư');
+    expect(contestedSummary(readiness('READY', [enough, alone]))).toBeNull();
+    expect(contestedSummary(undefined)).toBeNull();
+    expect(contestedLines(undefined)).toEqual([]);
   });
 });

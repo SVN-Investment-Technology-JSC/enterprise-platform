@@ -24,14 +24,17 @@ import {
   Settings,
   Warehouse,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApprovalPolicySection } from './components/approval-policy-section';
 import {
   NotificationRecipientsSection,
   notificationRecipientsSectionKey,
 } from './components/notification-recipients-section';
 import { InventoryOverview } from './components/inventory-overview';
-import { TransactionHub } from './components/transaction-hub';
+import { ApprovalQueueHub } from './components/approval-queue-hub';
+import { loadApprovalQueue } from './approval-queue.loader';
+import { mineCount, type QueueKind, type QueueTab } from './approval-queue.model';
+import { MaterialProposalCreateDialog } from './components/material-proposal-create-dialog';
 import { StocktakeHub } from './components/stocktake-hub';
 import { SerialHub } from './components/serial-hub';
 import { AssetDetail } from './components/asset-detail';
@@ -60,7 +63,6 @@ import { MovementForm, type MovementInput, type MovementLineItem } from './compo
 import { ExcelImportDialog } from './components/excel-import-dialog';
 import { CreateStocktakeDialog } from './components/create-stocktake-dialog';
 import { LedgerTable } from './components/ledger-table';
-import { StockMovementHub } from './components/stock-movement-hub';
 import { InventoryReports } from './components/inventory-reports';
 import {
   createAsset,
@@ -94,10 +96,14 @@ import {
   type InventoryWorkspace,
 } from './inventory-api';
 import { usageLabel } from './trade-items.model';
+import { PurchaseDemandBlock } from './components/purchase-demand-block';
+import { PurchaseApprovalSection } from './components/purchase-approval-section';
+import { PurchaseOrdersPage } from './components/purchase-orders-page';
+import { SuppliersPage } from './components/suppliers-page';
 import { Button } from './ui/button';
 import { cn } from './ui/cn';
 import { InventoryPermissionsContext } from './inventory-permissions';
-import { movementHashTarget, movementOutcomeMessage, type MovementHashTarget } from './stock-movement.model';
+import { movementHashTarget, movementOutcomeMessage, queueDocumentHash, queueHashForMovementTarget } from './stock-movement.model';
 import { stockMaterialHashTarget } from './stock-levels.model';
 import { isPendingStockMovement, type MovementBatchRequest } from '@enterprise-platform/contracts-inventory';
 
@@ -112,16 +118,40 @@ type Tab =
   | 'settings';
 
 /** Các tab con của trang Kho hàng. */
-type StockSubTab = 'goods' | 'warehouse' | 'serials' | 'movements' | 'history' | 'stocktakes';
+type StockSubTab = 'goods' | 'warehouse' | 'serials' | 'stocktake' | 'queue' | 'purchase-orders' | 'suppliers';
 
 const STOCK_SUB_TABS: readonly { id: StockSubTab; label: string }[] = [
   { id: 'goods', label: 'Hàng hóa' },
   { id: 'warehouse', label: 'Nhà kho' },
   { id: 'serials', label: 'Serial' },
-  { id: 'movements', label: 'Xuất/nhập kho' },
-  { id: 'history', label: 'Lịch sử xuất nhập' },
-  { id: 'stocktakes', label: 'Lịch sử kiểm đếm' },
+  { id: 'stocktake', label: 'Kiểm kê' },
+  { id: 'queue', label: 'Cần xử lý' },
+  { id: 'purchase-orders', label: 'Đơn mua' },
+  { id: 'suppliers', label: 'Nhà cung cấp' },
 ];
+
+type StockGroupId = 'products' | 'levels' | 'todo' | 'purchasing';
+
+/**
+ * Bốn nhóm theo việc của Kho, mỗi tab con một việc, không trùng chức năng:
+ * - Sản phẩm: danh mục hàng hóa.
+ * - Tồn kho: tồn theo kho, serial, kiểm kê (việc chuyên biệt của thủ kho).
+ * - Cần xử lý: một hàng đợi duyệt và xử lý (phiếu nhập, phiếu xuất, yêu cầu vật tư, đề xuất vật tư, đơn mua, việc từ Quy trình),
+ *   gồm cả tab "Đã xử lý" là lịch sử của các việc đó.
+ * - Mua hàng: đơn mua (có khối nhu cầu cần mua ở đầu) và nhà cung cấp.
+ * Mã tab con và hash `#stock/<mã>` giữ ổn định; mã đã bỏ chuyển hướng bằng RENAMED_STOCK_SUB_TAB để link cũ, thông báo
+ * và link từ Bán hàng vẫn mở đúng chỗ. Nhóm chỉ là lớp điều hướng phía trên.
+ */
+const STOCK_GROUPS: readonly { id: StockGroupId; label: string; children: readonly StockSubTab[] }[] = [
+  { id: 'products', label: 'Sản phẩm', children: ['goods'] },
+  { id: 'levels', label: 'Tồn kho', children: ['warehouse', 'serials', 'stocktake'] },
+  { id: 'todo', label: 'Cần xử lý', children: ['queue'] },
+  { id: 'purchasing', label: 'Mua hàng', children: ['purchase-orders', 'suppliers'] },
+];
+
+function stockGroupOf(sub: StockSubTab): (typeof STOCK_GROUPS)[number] {
+  return STOCK_GROUPS.find((group) => group.children.includes(sub)) ?? STOCK_GROUPS[0];
+}
 
 // Chứng từ kho, Duyệt chứng từ, Yêu cầu xuất từ đơn bán đã gộp vào tab con
 // "Xuất/nhập kho" của Kho hàng; hash cũ chuyển hướng qua LEGACY_TAB.
@@ -158,39 +188,62 @@ const LEGACY_TAB: Readonly<Record<string, Tab>> = {
 /** Phần đường dẫn sau `#stock/` mở Nhà kho với bộ lọc "Cần nhập" đã bật. */
 const NEED_ORDER_HASH = 'warehouse/need-order';
 
-const LAST_STOCK_SUB_TAB_KEY = 'inventory:last-stock-subtab';
 
 function isStockSubTab(value: string): value is StockSubTab {
   return STOCK_SUB_TABS.some((tab) => tab.id === value);
 }
 
-function getStoredStockSubTab(): StockSubTab | undefined {
-  if (typeof window === 'undefined') return undefined;
-  try {
-    const val = sessionStorage.getItem(LAST_STOCK_SUB_TAB_KEY);
-    if (val && isStockSubTab(val)) return val;
-  } catch {
-    // sessionStorage có thể không truy cập được trong một số môi trường kiểm thử
-  }
-  return undefined;
+/**
+ * Mã tab con đã bỏ hoặc đổi tên. "Nhu cầu cần mua" nay là khối ở đầu tab Đơn mua. "Cấp từ Quy trình, mua chờ nhập", "Lịch sử xuất
+ * nhập", "Đề xuất vật tư" và "Nhu cầu - thiếu hụt" gộp vào hàng đợi Cần xử lý (xem `queueRequestOf` cho tab và loại mở sẵn);
+ * "Lịch sử kiểm đếm" nay là tab Kiểm kê của nhóm Tồn kho.
+ */
+const RENAMED_STOCK_SUB_TAB: Readonly<Record<string, StockSubTab>> = {
+  'purchase-demand': 'purchase-orders',
+  intake: 'queue',
+  history: 'queue',
+  proposals: 'queue',
+  demand: 'queue',
+  stocktakes: 'stocktake',
+  // Tab Phiếu xuất/nhập đã gộp vào Cần xử lý.
+  movements: 'queue',
+};
+
+export function resolveStockSubTab(value: string | undefined): StockSubTab | undefined {
+  if (!value) return undefined;
+  if (isStockSubTab(value)) return value;
+  return RENAMED_STOCK_SUB_TAB[value];
 }
 
-function setStoredStockSubTab(subTab: StockSubTab): void {
-  if (typeof window === 'undefined') return;
-  try {
-    sessionStorage.setItem(LAST_STOCK_SUB_TAB_KEY, subTab);
-  } catch {
-    // Bỏ qua
+/** Tab và loại việc mở sẵn của hàng đợi Cần xử lý theo mã đường dẫn cũ; mã khác trả `undefined`. */
+export function queueRequestOf(key: string | undefined): { readonly tab?: QueueTab; readonly kind?: QueueKind } | undefined {
+  switch (key) {
+    case 'history':
+    case 'transactions':
+      return { tab: 'DONE' };
+    case 'proposals':
+      return { tab: 'ALL', kind: 'PROPOSAL' };
+    case 'demand':
+      return { tab: 'ALL', kind: 'ISSUE_REQUEST' };
+    default:
+      return undefined;
   }
+}
+
+/** Link cũ (`#stock/history`, `#transactions`, `#stock/proposals`, `#stock/demand`) mở hàng đợi đúng tab và loại. */
+function queueRequestFromHash(hash: string): { readonly tab?: QueueTab; readonly kind?: QueueKind } | undefined {
+  const [head, second] = hash.replace(/^#/, '').split('/');
+  return queueRequestOf(head === 'stock' ? second : head);
 }
 
 /**
  * Trang Kho hàng gộp ba trang cũ; link cũ mở đúng tab con tương ứng.
- * Lưu lại dấu vết subtab cũ đã truy cập thay vì luôn mặc định về subtab đầu tiên.
+ * Không nhớ tab đã xem lần trước: theo hash, không có hash thì mở Hàng hóa.
  */
 function initialStockSubTab(): StockSubTab {
   if (typeof window === 'undefined') return 'goods';
-  if (movementHashTarget(window.location.hash)) return 'movements';
+  // Link chứng từ cũ (`#documents`, `#vouchers/<id>`, `#stock/movements/<id>`) mở Cần xử lý.
+  if (movementHashTarget(window.location.hash)) return 'queue';
   // Liên kết mặt hàng `#stock/<id>` (thông báo tồn kho dưới ngưỡng) mở ở Nhà kho.
   if (stockMaterialHashTarget(window.location.hash)) return 'warehouse';
 
@@ -198,25 +251,21 @@ function initialStockSubTab(): StockSubTab {
   const head = parts[0];
   const second = parts[1];
 
-  // Hash mới dạng #stock/warehouse, #stock/goods, #stock/movements, #stock/history, #stock/stocktakes
+  // Hash mới dạng #stock/warehouse, #stock/goods, #stock/movements, #stock/queue, #stock/stocktake
   if (head === 'stock') {
-    if (second && isStockSubTab(second)) return second;
+    const resolvedSecond = resolveStockSubTab(second);
+    if (resolvedSecond) return resolvedSecond;
     // Liên kết cũ tới tab "Định mức tồn" nay là Nhà kho với bộ lọc "Cần nhập".
     if (second === 'reorder') return 'warehouse';
-    const stored = getStoredStockSubTab();
-    if (stored) return stored;
     return 'goods';
   }
 
   // Hash cũ
-  if (head === 'transactions') return 'history';
+  if (head === 'transactions') return 'queue';
   if (head === 'items' || head === 'overview' || head === 'materials' || head === 'warehouses') {
     return 'warehouse';
   }
   if (head === 'serials') return 'serials';
-
-  const stored = getStoredStockSubTab();
-  if (stored) return stored;
 
   return 'goods';
 }
@@ -232,28 +281,43 @@ export function InventoryScreen() {
     legacy: LEGACY_TAB,
   });
   const [stockSubTab, setStockSubTab] = useState<StockSubTab>(initialStockSubTab);
-  const lastStockSubTabRef = useRef<StockSubTab>(stockSubTab);
+  const [queueRequestedTab, setQueueRequestedTab] = useState<QueueTab | undefined>(() => (typeof window === 'undefined' ? undefined : queueRequestFromHash(window.location.hash)?.tab));
+  const [queueRequestedKind, setQueueRequestedKind] = useState<QueueKind | undefined>(() => (typeof window === 'undefined' ? undefined : queueRequestFromHash(window.location.hash)?.kind));
+  const [purchaseRefresh, setPurchaseRefresh] = useState(0);
 
   const handleSelectSubTab = useCallback(
     (subId: StockSubTab) => {
+      // Rời hàng đợi thì bỏ tab và loại mở sẵn theo link; lần sau mở bằng nút nhóm sẽ về mặc định.
+      if (subId !== 'queue') {
+        setQueueRequestedTab(undefined);
+        setQueueRequestedKind(undefined);
+      }
       setStockSubTab(subId);
-      lastStockSubTabRef.current = subId;
-      setStoredStockSubTab(subId);
       navigate('stock', subId);
     },
     [navigate],
   );
 
+  const activeStockGroup = stockGroupOf(stockSubTab);
+
+  /** Chọn nhóm: mở việc đầu tiên của nhóm (không nhớ việc đã xem lần trước). */
+  const handleSelectGroup = useCallback(
+    (groupId: StockGroupId) => {
+      const group = STOCK_GROUPS.find((entry) => entry.id === groupId) ?? STOCK_GROUPS[0];
+      handleSelectSubTab(group.children[0]);
+    },
+    [handleSelectSubTab],
+  );
+
   const handleViewChange = useCallback(
     (nextView: Tab) => {
       if (nextView === 'stock') {
-        const remembered = lastStockSubTabRef.current || getStoredStockSubTab() || stockSubTab || 'goods';
-        navigate('stock', remembered);
+        navigate('stock', 'goods');
       } else {
         navigate(nextView);
       }
     },
-    [navigate, stockSubTab],
+    [navigate],
   );
 
   // Đồng bộ subtab khi hash đổi (qua điều hướng, nút back/forward trình duyệt, hoặc link trực tiếp)
@@ -261,24 +325,23 @@ export function InventoryScreen() {
     if (tab !== 'stock') return;
     if (hashAsset) {
       const subKey = hashAsset.split('/')[0];
+      const queueRequest = queueRequestOf(subKey);
+      if (queueRequest) {
+        setQueueRequestedTab(queueRequest.tab);
+        setQueueRequestedKind(queueRequest.kind);
+      }
       if (subKey === 'reorder') {
         navigate('stock', NEED_ORDER_HASH);
-      } else if (isStockSubTab(subKey)) {
-        setStockSubTab(subKey);
-        lastStockSubTabRef.current = subKey;
-        setStoredStockSubTab(subKey);
+      } else if (resolveStockSubTab(subKey)) {
+        const resolved = resolveStockSubTab(subKey) as StockSubTab;
+        setStockSubTab(resolved);
+        if (resolved !== subKey) navigate('stock', resolved);
       } else if (stockMaterialHashTarget(window.location.hash)) {
         setStockSubTab('warehouse');
-        lastStockSubTabRef.current = 'warehouse';
-        setStoredStockSubTab('warehouse');
       }
     } else if (typeof window !== 'undefined' && (window.location.hash === '#stock' || window.location.hash === '#stock/')) {
-      // Khi URL hash chỉ là #stock (không có subtab)
-      const remembered = lastStockSubTabRef.current || getStoredStockSubTab();
-      if (remembered && remembered !== 'goods') {
-        setStockSubTab(remembered);
-        navigate('stock', remembered);
-      }
+      // Hash chỉ là #stock (không có tab con): mở tab mặc định.
+      setStockSubTab('goods');
     }
   }, [tab, hashAsset, navigate]);
 
@@ -286,24 +349,43 @@ export function InventoryScreen() {
   // `hashAsset` đổi theo hash nên mỗi lần hash đổi đều tính lại.
   const focusMaterialId = tab === 'stock' && hashAsset && typeof window !== 'undefined' ? stockMaterialHashTarget(window.location.hash) : undefined;
 
-  const [movementTarget, setMovementTarget] = useState<MovementHashTarget | undefined>(() =>
-    typeof window === 'undefined' ? undefined : movementHashTarget(window.location.hash),
-  );
-  // Link chứng từ bấm khi đang ở sẵn trong Kho (thông báo, link cũ) chỉ đổi hash:
-  // phải tự chuyển sang tab con Xuất/nhập kho và đúng góc nhìn.
+  // Link chứng từ cũ (thông báo, `#documents`, `#vouchers/<id>`, `#stock/movements/<id>`) đổi sang hash của Cần xử lý.
+  // Chạy cả khi đang ở sẵn trong Kho, vì bấm link chỉ đổi hash.
   useEffect(() => {
-    const onHashChange = () => {
+    const redirect = () => {
       const target = movementHashTarget(window.location.hash);
       if (!target) return;
-      setMovementTarget(target);
-      setStockSubTab('movements');
-      lastStockSubTabRef.current = 'movements';
-      setStoredStockSubTab('movements');
+      window.location.replace(queueHashForMovementTarget(target));
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    redirect();
+    window.addEventListener('hashchange', redirect);
+    return () => window.removeEventListener('hashchange', redirect);
   }, []);
   const [workspace, setWorkspace] = useState<InventoryWorkspace>();
+  // Số việc chờ chính người xem ở nhóm "Cần xử lý" = số mục nhóm "Chờ tôi" của hàng đợi. Tải nền bằng đúng hàm dựng hàng đợi;
+  // khi mở hàng đợi thì số do hàng đợi báo lại (cùng định nghĩa nên hai nơi khớp nhau).
+  const [todoCount, setTodoCount] = useState<number>();
+  const todoWriter = workspace?.permissions?.canWriteTransactions ?? false;
+  const todoApprover = workspace?.permissions?.canApproveDocuments ?? false;
+  useEffect(() => {
+    if (tab !== 'stock') return;
+    let cancelled = false;
+    void (async () => {
+      // Cùng nguồn và cùng cách đếm với màn Cần xử lý (loadApprovalQueue + mineCount), để nhãn không đổi số khi chuyển tab.
+      let next: number | undefined;
+      try {
+        const loaded = await loadApprovalQueue({ canWriteTransactions: todoWriter, canApproveDocuments: todoApprover });
+        next = mineCount(loaded.items);
+      } catch {
+        next = undefined;
+      }
+      if (cancelled) return;
+      setTodoCount(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, stockSubTab, todoWriter, todoApprover]);
   const canManage = workspace?.permissions?.canManage ?? false;
   const canWriteTransactions = workspace?.permissions?.canWriteTransactions ?? false;
   const canWriteQuality = workspace?.permissions?.canWriteQuality ?? false;
@@ -350,6 +432,7 @@ export function InventoryScreen() {
     selectedMaterials?: readonly InventoryItem[];
   }>();
   const [showStocktakeDialog, setShowStocktakeDialog] = useState(false);
+  const [creatingProposal, setCreatingProposal] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<Material>();
   const [settings, setSettings] = useState<InventorySettingsSnapshot>();
   const [savingCards, setSavingCards] = useState(false);
@@ -763,17 +846,19 @@ export function InventoryScreen() {
           lots: lotAllocations(item),
           serials: item.serialNumbers?.length ? [...item.serialNumbers] : undefined,
         });
-        showInLedger([moved.out, moved.in]);
-        txCodes.push(`${moved.out.transactionCode}/${moved.in.transactionCode}`);
+        // Chuyển kho phải qua người duyệt: chứng từ ở Chờ duyệt, chưa có bút toán nào (hoặc đã ghi sổ khi tenant không áp dụng duyệt).
+        if (moved.transactions.length > 0) {
+          showInLedger(moved.transactions);
+          txCodes.push(moved.document.code);
+        } else {
+          pendingCodes.push(moved.document.code);
+        }
       }
 
-      const refText = txCodes.join(', ');
+      const refText = [...txCodes, ...pendingCodes].join(', ');
       await openOrderFor(movement, refText);
-      return `Đã chuyển kho ${lineItems.length} mặt hàng — chứng từ [${refText}].`;
+      return movementOutcomeMessage(`Đã chuyển kho ${lineItems.length} mặt hàng`, txCodes, pendingCodes);
   };
-
-  /** Dùng cho đợt kiểm kê và các luồng không có form: lỗi hiện ở dải thông báo đầu trang. */
-  const submitMovement = (movement: MovementInput) => perform(() => runMovement(movement));
 
   /** Dùng cho phiếu nhập/xuất đang mở: lỗi trả về cho form để hiện trong form. */
   const submitMovementInDialog = (movement: MovementInput) =>
@@ -1252,6 +1337,17 @@ export function InventoryScreen() {
             />
           ) : null}
 
+          {creatingProposal && workspace ? (
+            <MaterialProposalCreateDialog
+              workspace={workspace}
+              onClose={() => setCreatingProposal(false)}
+              onCreated={(proposal) => {
+                notify(`Đã lập đề xuất vật tư ${proposal.code}.`);
+                setTodoCount(undefined);
+              }}
+            />
+          ) : null}
+
           {showStocktakeDialog && workspace && canCreateStocktake ? (
             <CreateStocktakeDialog
               workspace={workspace}
@@ -1265,7 +1361,7 @@ export function InventoryScreen() {
               onSubmit={async (input) => {
                 const created = await createStocktakeSession(input, workspace);
                 const { session } = await startStocktakeCounting(created.id, workspace);
-                handleSelectSubTab('stocktakes');
+                handleSelectSubTab('stocktake');
                 setShowStocktakeDialog(false);
                 setStocktakeInit(undefined);
                 notify(`Đã tạo đợt kiểm kê ${session.code} và bắt đầu phiên đếm.`);
@@ -1348,13 +1444,13 @@ export function InventoryScreen() {
               ledger={ledger ?? []}
               onNavigate={(target) => {
                 if (target === 'transactions') {
-                  handleSelectSubTab('history');
+                  handleSelectSubTab('queue');
+                  setQueueRequestedTab('DONE');
+                  setQueueRequestedKind(undefined);
                   return;
                 }
                 if (target === 'reorder') {
                   setStockSubTab('warehouse');
-                  lastStockSubTabRef.current = 'warehouse';
-                  setStoredStockSubTab('warehouse');
                   navigate('stock', NEED_ORDER_HASH);
                   return;
                 }
@@ -1362,7 +1458,7 @@ export function InventoryScreen() {
               }}
               onOpenMovement={canWriteTransactions ? () => setForm('movement') : undefined}
               onOpenDocument={(id) => {
-                window.location.hash = `#stock/movements/${encodeURIComponent(id)}`;
+                window.location.hash = queueDocumentHash(id);
               }}
               onStockChanged={() => void reload()}
               onRefresh={() => void reload()}
@@ -1461,19 +1557,29 @@ export function InventoryScreen() {
                 },
                 {
                   id: 'approval',
-                  label: 'Duyệt chứng từ',
+                  label: 'Duyệt',
                   description:
-                    'Chọn bắt buộc duyệt hoặc không áp dụng duyệt cho chứng từ kho, và có cho người lập tự duyệt hay không. Mọi thay đổi ghi nhật ký kèm lý do.',
+                    'Chọn cách duyệt chứng từ kho, đề xuất vật tư và đơn mua (theo chức danh, đích danh hoặc theo quy trình ở Quy trình), và có cho người lập tự duyệt hay không. Thay đổi chính sách duyệt chứng từ ghi nhật ký kèm lý do.',
                   render: () => (
-                    <ApprovalPolicySection
-                      key={settings?.['documents.approval']?.version ?? 0}
-                      settings={settings}
-                      canManage={canManage}
-                      onSaved={(message) => {
-                        notify(message);
-                        void loadInventorySettings().then(setSettings).catch(() => undefined);
-                      }}
-                    />
+                    <div className="flex flex-col gap-4">
+                      <ApprovalPolicySection
+                        key={settings?.['documents.approval']?.version ?? 0}
+                        settings={settings}
+                        canManage={canManage}
+                        onSaved={(message) => {
+                          notify(message);
+                          void loadInventorySettings().then(setSettings).catch(() => undefined);
+                        }}
+                      />
+                      <PurchaseApprovalSection
+                        settings={settings}
+                        canManage={canManage}
+                        onSaved={(message) => {
+                          notify(message);
+                          void loadInventorySettings().then(setSettings).catch(() => undefined);
+                        }}
+                      />
+                    </div>
                   ),
                 },
                 {
@@ -1622,24 +1728,51 @@ export function InventoryScreen() {
 
           {tab === 'stock' ? (
             <>
-              {/* Trang Kho hàng: Hàng hóa (buôn bán) - Nhà kho (tồn kho) - Lịch sử xuất nhập - Lịch sử kiểm đếm */}
-              <div className="mb-4 flex flex-wrap gap-[0.35rem]">
-                {STOCK_SUB_TABS.map((sub) => (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    className={cn(
-                      'cursor-pointer rounded-[0.65rem] border-0 px-[0.95rem] py-2 text-sm font-medium',
-                      stockSubTab === sub.id
-                        ? 'bg-primary font-semibold text-primary-foreground'
-                        : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
-                    )}
-                    onClick={() => handleSelectSubTab(sub.id)}
-                  >
-                    {sub.label}
-                  </button>
-                ))}
+              {/* Trang Kho hàng: bốn nhóm (Sản phẩm, Tồn kho, Cần xử lý, Mua hàng); nhóm có nhiều việc con thì hiện hàng chọn cấp hai. */}
+              <div aria-label="Nhóm trong Kho hàng" className="mb-2 flex flex-wrap gap-[0.35rem]">
+                {STOCK_GROUPS.map((group) => {
+                  const active = activeStockGroup.id === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      aria-pressed={active}
+                      className={cn(
+                        'inline-flex cursor-pointer items-center gap-1.5 rounded-[0.65rem] border-0 px-[0.95rem] py-2 text-sm font-medium',
+                        active
+                          ? 'bg-primary font-semibold text-primary-foreground'
+                          : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                      )}
+                      onClick={() => handleSelectGroup(group.id)}
+                    >
+                      {group.label}
+                      {group.id === 'todo' && todoCount ? (
+                        <span className={cn('rounded-full px-1.5 text-xs tabular-nums', active ? 'bg-white/25 text-white' : 'bg-red-100 text-red-700')}>{todoCount}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
+              {activeStockGroup.children.length > 1 ? (
+                <div aria-label={`Việc trong nhóm ${activeStockGroup.label}`} className="mb-4 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 self-start">
+                  {activeStockGroup.children.map((childId) => (
+                    <button
+                      key={childId}
+                      type="button"
+                      aria-pressed={stockSubTab === childId}
+                      className={cn(
+                        'cursor-pointer rounded-md border-0 px-3 py-1 text-xs font-semibold transition-colors',
+                        stockSubTab === childId ? 'bg-white text-slate-900 shadow-sm' : 'bg-transparent text-slate-600 hover:text-slate-900',
+                      )}
+                      onClick={() => handleSelectSubTab(childId)}
+                    >
+                      {STOCK_SUB_TABS.find((sub) => sub.id === childId)?.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="mb-2" />
+              )}
 
               {stockSubTab === 'goods' ? (
                 <TradeItemsPage
@@ -1662,7 +1795,10 @@ export function InventoryScreen() {
                   warehouses={workspace.warehouses}
                   stock={workspace.stock}
                   canManage={canManage}
+                  canEditLocation={canWriteTransactions || canManage}
+                  locationLevels={settings?.['warehouse.location.levels']?.value.levels}
                   categories={settings?.['catalog.trade']?.value.goodsCategories}
+                  onCreateProposal={canWriteTransactions || canManage ? () => setCreatingProposal(true) : undefined}
                   needOrderRequested={hashAsset === NEED_ORDER_HASH}
                   focusMaterialId={focusMaterialId}
                   onLevelsChanged={() => void reload()}
@@ -1697,37 +1833,32 @@ export function InventoryScreen() {
                 />
               ) : null}
 
-              {stockSubTab === 'movements' ? (
-                <StockMovementHub
-                  warehouses={workspace.warehouses}
-                  materials={workspace.materials}
-                  target={movementTarget}
+              {stockSubTab === 'queue' ? (
+                <ApprovalQueueHub
+                  workspace={workspace}
+                  requestedTab={queueRequestedTab}
+                  requestedKind={queueRequestedKind}
                   onNotice={notify}
                   onStockChanged={() => void reload()}
+                  onMineCount={setTodoCount}
                 />
               ) : null}
 
-              {stockSubTab === 'history' ? (
-                <TransactionHub
-                  workspace={workspace}
-                  ledger={ledger ?? []}
-                  busy={busy}
-                  onSubmitMovement={submitMovement}
-                  onSubmitMovementInDialog={submitMovementInDialog}
-                  onReload={async () => { await reload(); }}
-                  onNotice={notify}
-                  hideSubTabs={true}
-                  onOpenProfile={(code) => setProfileCode(code)}
-                />
-              ) : null}
-
-              {stockSubTab === 'stocktakes' ? (
+              {stockSubTab === 'stocktake' ? (
                 <StocktakeHub
                   workspace={workspace}
                   busy={busy}
                   onNotice={notify}
                 />
               ) : null}
+
+              {stockSubTab === 'purchase-orders' ? (
+                <div className="flex min-h-0 flex-1 flex-col gap-3">
+                  <PurchaseDemandBlock workspace={workspace} refreshKey={purchaseRefresh} onOrdersChanged={() => setPurchaseRefresh((value) => value + 1)} />
+                  <PurchaseOrdersPage key={purchaseRefresh} workspace={workspace} />
+                </div>
+              ) : null}
+              {stockSubTab === 'suppliers' ? <SuppliersPage /> : null}
             </>
           ) : null}
 

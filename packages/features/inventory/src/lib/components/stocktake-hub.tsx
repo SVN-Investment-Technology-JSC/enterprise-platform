@@ -20,13 +20,10 @@ import {
   approveAndPostStocktake,
   postStocktake,
   cancelStocktakeSession,
-  loadCurrentUserId,
-  loadInventorySettings,
 } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ArrowLeft,
   Plus,
   Download,
   Upload,
@@ -43,7 +40,7 @@ import {
 import { Popconfirm, VnNumberInput, formatCurrencyVn } from '@enterprise-platform/shared-ui';
 import { CreateStocktakeDialog } from './create-stocktake-dialog';
 import { StocktakeLotSerialDrawer } from './stocktake-lot-serial-drawer';
-import { Badge, Button, Input, Label, Textarea } from '../ui';
+import { Badge, Button, Input, Label, Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle, Textarea } from '../ui';
 import { cn } from '../ui/cn';
 import { DataTable, type DataColumn } from '../ui/data-table';
 import { FillCard } from '../ui/fill-card';
@@ -125,19 +122,6 @@ export function ReservationShortfallBanner({
   );
 }
 
-/**
- * Người xem là người lập hoặc người gửi duyệt đợt, và cấu hình không cho tự duyệt.
- * Chỉ để ẩn nút: server vẫn chặn tự duyệt (`SELF_APPROVAL_FORBIDDEN`).
- */
-export function isSelfApprovalBlocked(
-  session: Pick<StocktakeSession, 'createdBy' | 'submittedBy'>,
-  viewerId: string | undefined,
-  allowSelfApproval: boolean,
-): boolean {
-  if (allowSelfApproval || !viewerId) return false;
-  return session.createdBy === viewerId || session.submittedBy === viewerId;
-}
-
 export interface StocktakeHubProps {
   workspace: InventoryWorkspace;
   busy?: boolean;
@@ -183,10 +167,6 @@ export function StocktakeHub({
   // Giữ chỗ không còn đủ hàng sau ghi sổ kiểm kê: hiện dải cảnh báo vàng cho đến khi người dùng đóng.
   const [postWarning, setPostWarning] = useState<{ sessionId: string; shortfalls: readonly StocktakeReservationShortfall[] }>();
 
-  // Ai đang xem và cấu hình tự duyệt: để ẩn nút duyệt với chính người lập/gửi duyệt.
-  const [viewerId, setViewerId] = useState<string>();
-  const [allowSelfApproval, setAllowSelfApproval] = useState(false);
-
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Nạp danh sách đợt kiểm kê
@@ -215,22 +195,6 @@ export function StocktakeHub({
   useEffect(() => {
     void reloadSessions();
   }, [workspace]);
-
-  useEffect(() => {
-    let alive = true;
-    void loadCurrentUserId().then((id) => {
-      if (alive) setViewerId(id);
-    });
-    loadInventorySettings()
-      .then((settings) => {
-        if (alive) setAllowSelfApproval(settings['documents.approval']?.value?.allowSelfApproval === true);
-      })
-      // Không đọc được cấu hình thì giữ mặc định của server: không cho tự duyệt.
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Nạp chi tiết các dòng khi chọn đợt
   useEffect(() => {
@@ -825,17 +789,81 @@ export function StocktakeHub({
         onChange={handleImportExcel}
       />
 
+        <FillCard key="list" minHeight={420}>
+          <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+            <div className="min-w-0">
+              <h1 className="m-0 text-lg font-bold text-slate-900">Kiểm kê kho &amp; Đối soát số sách</h1>
+              <p className="m-0 mt-0.5 text-sm text-slate-500">Bấm một đợt để xem và nhập số đếm.</p>
+            </div>
+            <Button type="button" onClick={() => setOpenCreateDialog(true)} disabled={!canCreateStocktake} className="font-bold">
+              <Plus size={15} /> Tạo đợt
+            </Button>
+          </div>
+          <FilterBar>
+            <FilterSearch type="text" aria-label="Tìm đợt kiểm kê" placeholder="Tìm mã / tên đợt..." value={searchQuery} onChange={setSearchQuery} />
+            <FilterSelect
+              aria-label="Lọc theo kho"
+              value={warehouseFilter}
+              onChange={setWarehouseFilter}
+              options={[{ value: 'all', label: 'Tất cả kho' }, ...workspace.warehouses.map((w) => ({ value: w.code, label: w.code }))]}
+            />
+            <FilterSelect
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: 'Tất cả trạng thái' },
+                ...(Object.keys(STATUS_BADGE) as StocktakeStatus[]).map((status) => ({ value: status, label: STATUS_BADGE[status].label })),
+              ]}
+            />
+            {statusFilter !== 'all' || warehouseFilter !== 'all' || searchQuery ? (
+              <FilterReset
+                onClick={() => {
+                  setStatusFilter('all');
+                  setWarehouseFilter('all');
+                  setSearchQuery('');
+                }}
+              />
+            ) : null}
+          </FilterBar>
+          <DataTable<StocktakeSession>
+            tableId="inventory.stocktake.sessions"
+            aria-label="Danh sách đợt kiểm kê"
+            columns={sessionColumns}
+            rows={filteredSessions}
+            rowKey={(session) => session.id}
+            onRowClick={(session) => setSelectedSessionId(session.id)}
+            loading={loadingSessions}
+            className="min-h-0 flex-1"
+            pagination={{ defaultPageSize: 20 }}
+            empty={sessions.length === 0 ? 'Chưa có đợt kiểm kê nào. Bấm "Tạo đợt" để bắt đầu.' : 'Không tìm thấy đợt kiểm kê nào phù hợp.'}
+          />
+        </FillCard>
+
+      {/* Popup Form Tạo đợt kiểm kê mới */}
+      {openCreateDialog && canCreateStocktake ? (
+        <CreateStocktakeDialog
+          workspace={workspace}
+          busy={busy}
+          onClose={() => setOpenCreateDialog(false)}
+          onSubmit={async (input) => {
+            const created = await createStocktakeSession(input, workspace);
+            const { session } = await startStocktakeCounting(created.id, workspace);
+            await reloadSessions(session.id);
+            if (onNotice) onNotice(`Đã tạo đợt kiểm kê ${session.code} và bắt đầu kiểm đếm.`);
+          }}
+        />
+      ) : null}
+
+
+      {/* DRAWER CHI TIẾT MỘT ĐỢT: hồ sơ đợt, chỉ số, bảng kiểm đếm và thao tác */}
       {selectedSession ? (
-        /* CHI TIẾT MỘT ĐỢT: hồ sơ đợt, thao tác, chỉ số và bảng kiểm đếm trong một khung hình */
-        <FillCard key="detail" minHeight={420} trigger={selectedSessionId}>
-          <div className="flex flex-none flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
-              <Button type="button" variant="outline" size="icon" aria-label="Về danh sách đợt kiểm kê" title="Về danh sách đợt kiểm kê" onClick={handleBackToList}>
-                <ArrowLeft size={15} />
-              </Button>
+        <Sheet onEscape={handleBackToList} onBackdropClick={handleBackToList}>
+          <SheetContent className="max-w-6xl">
+            <SheetHeader className="bg-white">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="m-0 text-lg font-bold text-slate-900">{selectedSession.code}</h2>
+                  <SheetTitle className="m-0 text-lg font-bold text-slate-900">{selectedSession.code}</SheetTitle>
                   <StocktakeStatusBadge status={selectedSession.status} />
                   <span className="text-sm font-semibold text-slate-600">
                     {selectedSession.warehouseName || selectedSession.warehouseCode}
@@ -848,132 +876,11 @@ export function StocktakeHub({
                   ) : null}
                 </div>
               </div>
-            </div>
-
-            {/* Thanh thao tác của đợt */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* 1. Nút bắt đầu đếm nếu DRAFT */}
-              {canCreateStocktake && selectedSession.status === 'DRAFT' ? (
-                <Button type="button" onClick={handleStartCounting} className="font-bold">
-                  <Sparkles size={14} /> Chốt snapshot &amp; Bắt đầu đếm
-                </Button>
-              ) : null}
-
-              {/* 2. Lưu nháp */}
-              {!isReadOnly ? (
-                <Button
-                  type="button"
-                  variant={dirty ? 'default' : 'outline'}
-                  onClick={handleSaveDraft}
-                  className={cn(dirty && 'bg-amber-500 text-white hover:bg-amber-600')}
-                >
-                  <Save size={14} /> {dirty ? 'Lưu thay đổi *' : 'Lưu nháp'}
-                </Button>
-              ) : null}
-
-              {/* 3. Xuất mẫu Excel */}
-              <Button type="button" variant="outline" onClick={handleExportExcel}>
-                <Download size={14} /> Xuất Excel
+              <Button type="button" variant="ghost" size="icon" aria-label="Đóng chi tiết đợt kiểm kê" title="Đóng" onClick={handleBackToList}>
+                <X size={16} />
               </Button>
-
-              {/* 4. Nhập Excel */}
-              {!isReadOnly ? (
-                <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                  <Upload size={14} /> Nhập Excel
-                </Button>
-              ) : null}
-
-              {/* 5. Gửi duyệt (khi đang COUNTING) */}
-              {canCreateStocktake && selectedSession.status === 'COUNTING' ? (
-                <Button
-                  type="button"
-                  onClick={handleSubmitApproval}
-                  className="bg-emerald-700 font-bold text-white hover:bg-emerald-800"
-                >
-                  <Send size={14} /> Gửi trình duyệt
-                </Button>
-              ) : null}
-
-              {/* 6. Phê duyệt & Ghi sổ (khi PENDING_APPROVAL) */}
-              {canApproveStocktake && selectedSession.status === 'PENDING_APPROVAL' ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleOpenRejectDialog}
-                    className="border-amber-300 text-amber-700"
-                  >
-                    <RotateCcw size={14} /> Yêu cầu đếm lại
-                  </Button>
-                  {isSelfApprovalBlocked(selectedSession, viewerId, allowSelfApproval) ? (
-                    <span className="text-sm text-slate-500">
-                      Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.
-                    </span>
-                  ) : (
-                    <Popconfirm
-                      title="Phê duyệt & Ghi sổ cân kho?"
-                      description={
-                        locationChangedLines.length > 0
-                          ? `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Có ${locationChangedLines.length} mặt hàng thay đổi vị trí sẽ được tự động đồng bộ vào danh mục lưu trữ của kho ${selectedSession.warehouseCode}, cùng bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
-                          : `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Hệ thống sẽ tự động tạo bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
-                      }
-                      okText="Duyệt & Ghi sổ"
-                      cancelText="Hủy"
-                      okType="primary"
-                      placement="bottom-end"
-                      onConfirm={() => handleApproveAndPost()}
-                    >
-                      <Button
-                        type="button"
-                        disabled={posting}
-                        className="bg-green-700 font-bold text-white hover:bg-green-800"
-                      >
-                        <CheckCircle2 size={14} /> Duyệt &amp; Ghi sổ
-                      </Button>
-                    </Popconfirm>
-                  )}
-                  {locationChangedLines.length > 0 ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setViewChangedLocations(true)}
-                      className="border-amber-300 text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                      title="Xem danh sách các mặt hàng có vị trí thực tế khác so với danh mục"
-                    >
-                      {locationChangedLines.length} vị trí đổi
-                    </Button>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* 6b. Ghi sổ lại khi đợt đã duyệt mà lần ghi sổ trước lỗi */}
-              {canApproveStocktake && selectedSession.status === 'APPROVED' ? (
-                <Button
-                  type="button"
-                  disabled={posting}
-                  onClick={() => void handleApproveAndPost(true)}
-                  className="bg-green-700 font-bold text-white hover:bg-green-800"
-                  title="Đợt đã duyệt nhưng chưa ghi sổ. Ghi sổ lại an toàn, không điều chỉnh tồn hai lần."
-                >
-                  <CheckCircle2 size={14} /> {posting ? 'Đang ghi sổ...' : 'Ghi sổ'}
-                </Button>
-              ) : null}
-
-              {/* 7. Hủy đợt nếu chưa POSTED */}
-              {canCreateStocktake && selectedSession.status !== 'POSTED' && selectedSession.status !== 'CANCELLED' ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleOpenCancelDialog}
-                  className="border-red-300 text-red-600"
-                >
-                  Hủy đợt
-                </Button>
-              ) : null}
-            </div>
-          </div>
-
+            </SheetHeader>
+            <SheetBody className="flex flex-col bg-white p-0">
           {postWarning && postWarning.sessionId === selectedSession.id ? (
             <ReservationShortfallBanner shortfalls={postWarning.shortfalls} onDismiss={() => setPostWarning(undefined)} />
           ) : null}
@@ -1041,79 +948,129 @@ export function StocktakeHub({
             rows={filteredLines}
             rowKey={(line) => line.id}
             loading={loadingLines}
-            className="min-h-0 flex-1"
+            className="min-h-[360px] flex-1"
             pagination={{ defaultPageSize: 20 }}
             empty={lines.length === 0 ? 'Đợt này chưa có mặt hàng kiểm kê.' : 'Không có mặt hàng nào khớp bộ lọc.'}
           />
-        </FillCard>
-      ) : (
-        /* DANH SÁCH ĐỢT KIỂM KÊ */
-        <FillCard key="list" minHeight={420}>
-          <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
-            <div className="min-w-0">
-              <h1 className="m-0 text-lg font-bold text-slate-900">Kiểm kê kho &amp; Đối soát số sách</h1>
-              <p className="m-0 mt-0.5 text-sm text-slate-500">Bấm một đợt để xem và nhập số đếm.</p>
-            </div>
-            <Button type="button" onClick={() => setOpenCreateDialog(true)} disabled={!canCreateStocktake} className="font-bold">
-              <Plus size={15} /> Tạo đợt
-            </Button>
-          </div>
-          <FilterBar>
-            <FilterSearch type="text" aria-label="Tìm đợt kiểm kê" placeholder="Tìm mã / tên đợt..." value={searchQuery} onChange={setSearchQuery} />
-            <FilterSelect
-              aria-label="Lọc theo kho"
-              value={warehouseFilter}
-              onChange={setWarehouseFilter}
-              options={[{ value: 'all', label: 'Tất cả kho' }, ...workspace.warehouses.map((w) => ({ value: w.code, label: w.code }))]}
-            />
-            <FilterSelect
-              aria-label="Lọc theo trạng thái"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                { value: 'all', label: 'Tất cả trạng thái' },
-                ...(Object.keys(STATUS_BADGE) as StocktakeStatus[]).map((status) => ({ value: status, label: STATUS_BADGE[status].label })),
-              ]}
-            />
-            {statusFilter !== 'all' || warehouseFilter !== 'all' || searchQuery ? (
-              <FilterReset
-                onClick={() => {
-                  setStatusFilter('all');
-                  setWarehouseFilter('all');
-                  setSearchQuery('');
-                }}
-              />
-            ) : null}
-          </FilterBar>
-          <DataTable<StocktakeSession>
-            tableId="inventory.stocktake.sessions"
-            aria-label="Danh sách đợt kiểm kê"
-            columns={sessionColumns}
-            rows={filteredSessions}
-            rowKey={(session) => session.id}
-            onRowClick={(session) => setSelectedSessionId(session.id)}
-            loading={loadingSessions}
-            className="min-h-0 flex-1"
-            pagination={{ defaultPageSize: 20 }}
-            empty={sessions.length === 0 ? 'Chưa có đợt kiểm kê nào. Bấm "Tạo đợt" để bắt đầu.' : 'Không tìm thấy đợt kiểm kê nào phù hợp.'}
-          />
-        </FillCard>
-      )}
+            </SheetBody>
+            <SheetFooter className="flex-wrap justify-between">
+              <span className="text-xs text-slate-500">{dirty ? 'Có số liệu chưa lưu.' : ''}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 1. Nút bắt đầu đếm nếu DRAFT */}
+              {canCreateStocktake && selectedSession.status === 'DRAFT' ? (
+                <Button type="button" onClick={handleStartCounting} className="font-bold">
+                  <Sparkles size={14} /> Chốt snapshot &amp; Bắt đầu đếm
+                </Button>
+              ) : null}
 
-      {/* Popup Form Tạo đợt kiểm kê mới */}
-      {openCreateDialog && canCreateStocktake ? (
-        <CreateStocktakeDialog
-          workspace={workspace}
-          busy={busy}
-          onClose={() => setOpenCreateDialog(false)}
-          onSubmit={async (input) => {
-            const created = await createStocktakeSession(input, workspace);
-            const { session } = await startStocktakeCounting(created.id, workspace);
-            await reloadSessions(session.id);
-            if (onNotice) onNotice(`Đã tạo đợt kiểm kê ${session.code} và bắt đầu kiểm đếm.`);
-          }}
-        />
-      ) : null}
+              {/* 2. Lưu nháp */}
+              {!isReadOnly ? (
+                <Button
+                  type="button"
+                  variant={dirty ? 'default' : 'outline'}
+                  onClick={handleSaveDraft}
+                  className={cn(dirty && 'bg-amber-500 text-white hover:bg-amber-600')}
+                >
+                  <Save size={14} /> {dirty ? 'Lưu thay đổi *' : 'Lưu nháp'}
+                </Button>
+              ) : null}
+
+              {/* 3. Xuất mẫu Excel */}
+              <Button type="button" variant="outline" onClick={handleExportExcel}>
+                <Download size={14} /> Xuất Excel
+              </Button>
+
+              {/* 4. Nhập Excel */}
+              {!isReadOnly ? (
+                <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                  <Upload size={14} /> Nhập Excel
+                </Button>
+              ) : null}
+
+              {/* 5. Gửi duyệt (khi đang COUNTING) */}
+              {canCreateStocktake && selectedSession.status === 'COUNTING' ? (
+                <Button
+                  type="button"
+                  onClick={handleSubmitApproval}
+                  className="bg-emerald-700 font-bold text-white hover:bg-emerald-800"
+                >
+                  <Send size={14} /> Gửi trình duyệt
+                </Button>
+              ) : null}
+
+              {/* 6. Phê duyệt & Ghi sổ (khi PENDING_APPROVAL) */}
+              {canApproveStocktake && selectedSession.status === 'PENDING_APPROVAL' ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleOpenRejectDialog}
+                    className="border-amber-300 text-amber-700"
+                  >
+                    <RotateCcw size={14} /> Yêu cầu đếm lại
+                  </Button>
+                  <Popconfirm
+                    title="Phê duyệt & Ghi sổ cân kho?"
+                    description={
+                      locationChangedLines.length > 0
+                        ? `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Có ${locationChangedLines.length} mặt hàng thay đổi vị trí sẽ được tự động đồng bộ vào danh mục lưu trữ của kho ${selectedSession.warehouseCode}, cùng bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
+                        : `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Hệ thống sẽ tự động tạo bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
+                    }
+                    okText="Duyệt & Ghi sổ"
+                    cancelText="Hủy"
+                    okType="primary"
+                    placement="bottom-end"
+                    onConfirm={() => handleApproveAndPost()}
+                  >
+                    <Button
+                      type="button"
+                      disabled={posting}
+                      className="bg-green-700 font-bold text-white hover:bg-green-800"
+                    >
+                      <CheckCircle2 size={14} /> Duyệt &amp; Ghi sổ
+                    </Button>
+                  </Popconfirm>
+                  {locationChangedLines.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setViewChangedLocations(true)}
+                      className="border-amber-300 text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                      title="Xem danh sách các mặt hàng có vị trí thực tế khác so với danh mục"
+                    >
+                      {locationChangedLines.length} vị trí đổi
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+
+              {/* 6b. Ghi sổ lại khi đợt đã duyệt mà lần ghi sổ trước lỗi */}
+              {canApproveStocktake && selectedSession.status === 'APPROVED' ? (
+                <Button
+                  type="button"
+                  disabled={posting}
+                  onClick={() => void handleApproveAndPost(true)}
+                  className="bg-green-700 font-bold text-white hover:bg-green-800"
+                  title="Đợt đã duyệt nhưng chưa ghi sổ. Ghi sổ lại an toàn, không điều chỉnh tồn hai lần."
+                >
+                  <CheckCircle2 size={14} /> {posting ? 'Đang ghi sổ...' : 'Ghi sổ'}
+                </Button>
+              ) : null}
+
+              {/* 7. Hủy đợt nếu chưa POSTED */}
+              {canCreateStocktake && selectedSession.status !== 'POSTED' && selectedSession.status !== 'CANCELLED' ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleOpenCancelDialog}
+                  className="border-red-300 text-red-600"
+                >
+                  Hủy đợt
+                </Button>
+              ) : null}
+            </div>
+            </SheetFooter>
 
       {/* Drawer trượt bên phải kiểm đếm Lô / Sê-ri */}
       {drawerLine ? (
@@ -1375,6 +1332,9 @@ export function StocktakeHub({
             </div>
           </div>
         </div>
+      ) : null}
+          </SheetContent>
+        </Sheet>
       ) : null}
     </div>
   );

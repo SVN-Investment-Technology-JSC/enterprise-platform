@@ -18,7 +18,7 @@ import { PostgresInventoryReportStore } from './infrastructure/postgres-inventor
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { PostgresTraceabilityStore } from './infrastructure/postgres-traceability.store.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, approveAndPostDocument } from './inventory-test-support.js';
 import { InternalCatalogController } from './presentation/internal-catalog.controller.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
@@ -84,11 +84,11 @@ integration('Báo cáo kho trên PostgreSQL (T7-06, T7-07, T4-19)', () => {
     extra: { targetWarehouseCode?: string } = {},
   ) {
     // Nhập mua, xuất dự án phải qua người duyệt, kể cả khi có chứng từ nguồn (ISS-BE-006).
-    const needsApproval = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT';
+    const needsApproval = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT' || docType === 'TRANSFER';
     const draft = await documents.create(clerk, { docType, warehouseCode, lines, ...extra });
     if (needsApproval) {
       await documents.submit(clerk, draft.id);
-      await documents.approve(admin, draft.id);
+      return approveAndPostDocument(documents, pool, admin, draft.id);
     }
     return documents.post(clerk, draft.id);
   }
@@ -226,7 +226,6 @@ integration('Báo cáo kho trên PostgreSQL (T7-06, T7-07, T4-19)', () => {
     });
     await documents.submit(clerk, adjustment.id);
     await documents.approve(admin, adjustment.id);
-    await documents.post(clerk, adjustment.id);
     const wrong = await post('RECEIPT_PURCHASE', 'RPT-HN', [{ materialCode: code, quantity: 5, unitCost: 90_000 }]);
     await documents.reverse(admin, wrong.document.id);
 
@@ -305,7 +304,7 @@ integration('Báo cáo kho trên PostgreSQL (T7-06, T7-07, T4-19)', () => {
       createdBy: clerk.userId,
       submittedBy: clerk.userId,
       approvedBy: admin.userId,
-      postedBy: clerk.userId,
+      postedBy: admin.userId,
       lineCount: 1,
       quantityOut: 2,
       value: 220_000,

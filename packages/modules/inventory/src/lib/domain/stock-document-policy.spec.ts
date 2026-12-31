@@ -29,6 +29,7 @@ const VALID: ReadonlyArray<[StockDocumentStatus, StockDocumentStatus]> = [
   ['PENDING', 'APPROVED'],
   ['PENDING', 'REJECTED'],
   ['PENDING', 'CANCELLED'],
+  ['PENDING', 'DRAFT'],
   ['REJECTED', 'DRAFT'],
   ['APPROVED', 'POSTED'],
   ['APPROVED', 'CANCELLED'],
@@ -66,10 +67,10 @@ describe('máy trạng thái chứng từ kho (TC-SM-11)', () => {
     ).toThrow('Chứng từ này cần được duyệt trước khi ghi sổ.');
   });
 
-  it('ba loại phải duyệt: nhập khác, xuất khác, điều chỉnh; loại có nguồn đã duyệt ghi sổ thẳng (TC-INV-05)', () => {
+  it('bốn loại phải duyệt: nhập khác, xuất khác, điều chỉnh, điều chuyển; loại có nguồn đã duyệt ghi sổ thẳng (TC-INV-05)', () => {
     const required = STOCK_DOCUMENT_TYPES.filter((type) => requiresApproval(type));
-    expect(required.sort()).toEqual(['ADJUSTMENT', 'ISSUE_OTHER', 'RECEIPT_OTHER']);
-    for (const type of ['ISSUE_SALES', 'RECEIPT_SALES_RETURN', 'ISSUE_WARRANTY', 'TRANSFER'] as StockDocumentType[]) {
+    expect(required.sort()).toEqual(['ADJUSTMENT', 'ISSUE_OTHER', 'RECEIPT_OTHER', 'TRANSFER']);
+    for (const type of ['ISSUE_SALES', 'RECEIPT_SALES_RETURN', 'ISSUE_WARRANTY'] as StockDocumentType[]) {
       expect(canTransition(type, 'DRAFT', 'POSTED')).toBe(true);
     }
   });
@@ -86,12 +87,23 @@ describe('máy trạng thái chứng từ kho (TC-SM-11)', () => {
         expect.objectContaining({ statusCode: 409, message: 'Chứng từ này cần được duyệt trước khi ghi sổ.' }),
       );
     }
-    for (const docType of ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT'] as StockDocumentType[]) {
+    for (const docType of ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT', 'TRANSFER'] as StockDocumentType[]) {
       expect(documentRequiresApproval({ docType, sourceId: 'src-1' })).toBe(true);
     }
-    for (const docType of ['ISSUE_SALES', 'ISSUE_WARRANTY', 'RECEIPT_SALES_RETURN', 'TRANSFER'] as StockDocumentType[]) {
+    for (const docType of ['ISSUE_SALES', 'ISSUE_WARRANTY', 'RECEIPT_SALES_RETURN'] as StockDocumentType[]) {
       expect(documentRequiresApproval({ docType })).toBe(false);
     }
+  });
+
+  it('điều chuyển kho do người dùng lập phải duyệt; chỉ đường nội bộ `internal_transfer` được ghi sổ ngay', () => {
+    expect(canTransition('TRANSFER', 'DRAFT', 'POSTED')).toBe(false);
+    expect(canTransition('TRANSFER', 'DRAFT', 'PENDING')).toBe(true);
+    expect(() => assertPostable({ docType: 'TRANSFER', status: 'DRAFT' })).toThrow('Chứng từ này cần được duyệt trước khi ghi sổ.');
+    expect(() => assertPostable({ docType: 'TRANSFER', status: 'DRAFT' }, { origin: 'internal_transfer' })).not.toThrow();
+    // Tenant không áp dụng duyệt cho nhóm Điều chuyển thì ghi sổ ngay như trước.
+    expect(() => assertPostable({ docType: 'TRANSFER', status: 'DRAFT' }, { approvalWaived: true })).not.toThrow();
+    // Đường nội bộ chỉ áp cho điều chuyển, loại khác khai sai nguồn vẫn phải duyệt.
+    expect(() => assertPostable({ docType: 'ISSUE_OTHER', status: 'DRAFT' }, { origin: 'internal_transfer' })).toThrow();
   });
 
   it('chứng từ đã ghi sổ không sửa được; chỉ sửa Nháp hoặc Từ chối (TC-INV-23)', () => {
@@ -185,7 +197,7 @@ describe('mọi đường ghi sổ đều kiểm duyệt (ISS-BE-006)', () => {
     (docType, sourced) => {
       const sourceId = sourced ? 'src-1' : undefined;
       // Có nguồn hay không đều như nhau: nguồn chỉ để tham chiếu.
-      const needsApproval = ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT', 'RECEIPT_PURCHASE', 'ISSUE_PROJECT'].includes(docType);
+      const needsApproval = ['RECEIPT_OTHER', 'ISSUE_OTHER', 'ADJUSTMENT', 'TRANSFER', 'RECEIPT_PURCHASE', 'ISSUE_PROJECT'].includes(docType);
       expect(blocked(doc({ docType, sourceId }))).toBe(needsApproval);
       expect(blocked(doc({ docType, sourceId, status: 'APPROVED' }))).toBe(false);
     },
