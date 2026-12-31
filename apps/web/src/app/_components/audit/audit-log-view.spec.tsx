@@ -61,4 +61,26 @@ describe('nhật ký hoạt động (web)', () => {
     expect(first).toContain('actorId=u1');
     expect(screen.getByText('Người thực hiện')).toBeTruthy();
   });
+
+  it('quản trị: chi tiết đăng nhập sai ghi "Tài khoản bị thử" và mục "Ai đã thử" (máy này từng đăng nhập: ai; lần cũ chưa có mã máy thì chỉ gợi ý)', async () => {
+    const trace = {
+      attempts: [
+        { seq: 7, occurredAt: '2026-12-30T02:00:00.000Z', action: 'auth.login.failed', reason: 'Sai mật khẩu', ip: '117.3.0.135', device: 'Web · Chrome · Windows', userAgent: 'x', hasDevice: true,
+          deviceUsers: [{ userId: 'u2', name: 'Trần Thị B', email: 'b@savina.vn', lastAt: '2026-12-29T01:00:00.000Z', count: 3 }], sameNetwork: [] },
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => (String(url).includes('/login-trace') ? trace : String(url).includes('/audit/events') ? page : String(url).includes('tenant-users') ? { users: [] } : { retentionMonths: 24 }),
+    }));
+    render(<AuditLogView mode="admin" />);
+    await waitFor(() => expect(screen.getAllByText('Đăng nhập thất bại').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText('Đăng nhập thất bại')[0]);
+    await waitFor(() => expect(screen.getByText('Trần Thị B')).toBeTruthy());
+    expect(screen.getByText('Tài khoản bị thử')).toBeTruthy();
+    expect(screen.getByText('Ai đã thử')).toBeTruthy();
+    expect(screen.getByText(/Máy này từng đăng nhập/)).toBeTruthy();
+    expect(String(fetchMock.mock.calls.find((call) => String(call[0]).includes('/login-trace'))?.[0])).toContain('/api/platform/v1/audit/events/7/login-trace');
+  });
 });

@@ -2,6 +2,7 @@ import {
   AUDIT_API_ROOT,
   type AuditArchiveView,
   type AuditEventPage,
+  type AuditLoginTrace,
   type AuditSettingsView,
   type AuditVerifyResult,
 } from '@enterprise-platform/contracts-identity';
@@ -102,6 +103,11 @@ function saveBlob(blob: Blob, name: string): void {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+/** Các lần đăng nhập sai của một dòng nhật ký (quản trị doanh nghiệp). */
+export function fetchLoginTrace(seq: number): Promise<AuditLoginTrace> {
+  return call<AuditLoginTrace>(`${AUDIT_API_ROOT}/events/${seq}/login-trace`, undefined, 'Không tải được chi tiết lần đăng nhập sai.');
 }
 
 export function verifyAudit(): Promise<AuditVerifyResult> {

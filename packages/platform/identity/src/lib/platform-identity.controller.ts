@@ -7,6 +7,7 @@ import { AuthRateLimiter, defaultAuthRateLimiter } from './auth-rate-limiter.js'
 import { TurnstileService } from './turnstile.service.js';
 import { AuditService } from './audit/audit.service.js';
 import { requestTrace } from './audit/audit-trace.js';
+import { authCookieSecure, ensureLoginDevice, loginDeviceTag } from './login-device.js';
 
 /** Turnstile tắt: dùng khi dựng controller không qua module (test cũ). */
 const turnstileOff = new TurnstileService({ config: null });
@@ -52,10 +53,12 @@ export class PlatformIdentityController {
     @Req() request?: Request,
   ) {
     const ip = this.clientIp(request);
+    // Mã thiết bị (cookie `ep_did` / header app): ghi vào nhật ký mọi lần đăng nhập để biết lần thử sai đến từ máy của ai.
+    const device = loginDeviceTag(ensureLoginDevice(request, response));
     try {
       this.limiter.assertAllowed('login', ip, input?.email);
     } catch (error) {
-      if (error instanceof HttpException && error.getStatus() === 429) this.auditLoginFailure(request, input, 'too_many_attempts', AUDIT_AUTH_ACTIONS.loginBlocked);
+      if (error instanceof HttpException && error.getStatus() === 429) this.auditLoginFailure(request, input, 'too_many_attempts', AUDIT_AUTH_ACTIONS.loginBlocked, device);
       throw error;
     }
     try {
@@ -70,7 +73,7 @@ export class PlatformIdentityController {
       // Chỉ đếm theo IP: lỗi xác minh không được tính vào email, kẻo ai cũng khoá được tài khoản người khác mà không cần giải ô xác minh.
       if (error instanceof ForbiddenException) {
         this.limiter.recordFailure('login', ip);
-        this.auditLoginFailure(request, input, 'captcha_failed');
+        this.auditLoginFailure(request, input, 'captcha_failed', AUDIT_AUTH_ACTIONS.loginFailed, device);
       }
       throw error;
     }
@@ -80,12 +83,12 @@ export class PlatformIdentityController {
     } catch (error) {
       if (error instanceof UnauthorizedException || error instanceof ForbiddenException) {
         this.limiter.recordFailure('login', ip, input?.email, passwordFingerprint(input?.password));
-        this.auditLoginFailure(request, input, null);
+        this.auditLoginFailure(request, input, null, AUDIT_AUTH_ACTIONS.loginFailed, device);
       }
       throw error;
     }
     this.limiter.recordSuccess('login', input?.email);
-    this.auditPrincipal(request, session.principal, AUDIT_AUTH_ACTIONS.loginSuccess, 'auth', 'success', { portal: input?.portal ?? null });
+    this.auditPrincipal(request, session.principal, AUDIT_AUTH_ACTIONS.loginSuccess, 'auth', 'success', { portal: input?.portal ?? null, ...(device ? { deviceId: device } : {}) });
     this.writeCookies(response, session);
     return {
       principal: session.principal,
@@ -243,7 +246,13 @@ export class PlatformIdentityController {
    * Đăng nhập thất bại / bị chặn: tra (nền, không làm chậm phản hồi) doanh nghiệp và người dùng theo email để ghi vào đúng nhật ký
    * doanh nghiệp; không xác định được doanh nghiệp thì ghi nhật ký nền tảng kèm email đã gõ.
    */
-  private auditLoginFailure(request: Request | undefined, input: LoginRequest | undefined, reason: string | null, action: string = AUDIT_AUTH_ACTIONS.loginFailed): void {
+  private auditLoginFailure(
+    request: Request | undefined,
+    input: LoginRequest | undefined,
+    reason: string | null,
+    action: string = AUDIT_AUTH_ACTIONS.loginFailed,
+    device: string | null = null,
+  ): void {
     if (!this.audit || !request) return;
     const email = typeof input?.email === 'string' ? input.email.trim().slice(0, 200) : '';
     const base = this.base(request, action, 'auth', action === AUDIT_AUTH_ACTIONS.loginBlocked ? 'denied' : 'failed');
@@ -259,7 +268,7 @@ export class PlatformIdentityController {
         actorKind: subject?.userId ? 'tenant-user' : 'anonymous',
         actorName: subject?.displayName ?? null,
         actorEmail: email || null,
-        detail: { portal: input?.portal ?? null, identifier: email || null },
+        detail: { portal: input?.portal ?? null, identifier: email || null, ...(device ? { deviceId: device } : {}) },
       };
       if (subject?.tenantId) await this.audit?.recordTenant(subject.tenantId, [{ ...event, tenantId: subject.tenantId }]);
       else await this.audit?.recordPlatform([event]);
@@ -282,11 +291,7 @@ export class PlatformIdentityController {
   }
 
   private writeCookies(response: Response, session: { accessToken: string; refreshToken: string; csrfToken: string }): void {
-    const configuredSecure = process.env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
-    if (configuredSecure && configuredSecure !== 'true' && configuredSecure !== 'false') {
-      throw new Error('AUTH_COOKIE_SECURE must be either true or false.');
-    }
-    const secure = configuredSecure ? configuredSecure === 'true' : process.env.NODE_ENV === 'production';
+    const secure = authCookieSecure();
     response.cookie(ACCESS_COOKIE, session.accessToken, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: ACCESS_COOKIE_AGE });
     response.cookie(REFRESH_COOKIE, session.refreshToken, { httpOnly: true, sameSite: 'lax', secure, path: '/api/auth', maxAge: REFRESH_COOKIE_AGE });
     response.cookie(CSRF_COOKIE, session.csrfToken, { httpOnly: false, sameSite: 'lax', secure, path: '/', maxAge: REFRESH_COOKIE_AGE });

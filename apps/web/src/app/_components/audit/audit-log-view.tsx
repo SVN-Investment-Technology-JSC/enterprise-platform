@@ -2,12 +2,16 @@
 
 import {
   AUDIT_CATEGORIES,
+  AUDIT_AUTH_ACTIONS,
+  AUDIT_LOGIN_TRACE_ACTIONS,
   AUDIT_CATEGORY_LABELS,
   AUDIT_MODULE_LABELS,
   AUDIT_OUTCOMES,
   AUDIT_OUTCOME_LABELS,
   type AuditArchiveView,
+  type AuditDeviceUser,
   type AuditEventView,
+  type AuditLoginTrace,
   type AuditSettingsView,
   type AuditVerifyResult,
 } from '@enterprise-platform/contracts-identity';
@@ -24,6 +28,7 @@ import {
   fetchAuditPage,
   fetchAuditSettings,
   fetchAuditUsers,
+  fetchLoginTrace,
   verifyAudit,
   type AuditFilters,
   type AuditMode,
@@ -241,7 +246,7 @@ export function AuditLogView({ mode, initialActorId = '', compact = false }: { m
           <SheetHeader className="border-b border-slate-200 px-4 py-3">
             <SheetTitle className="pr-8 text-base">{selected?.label}</SheetTitle>
           </SheetHeader>
-          {selected ? <AuditDetail item={selected} /> : null}
+          {selected ? <AuditDetail item={selected} admin={mode === 'admin'} /> : null}
         </SheetContent>
       </Sheet>
 
@@ -291,25 +296,93 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-function AuditDetail({ item }: { item: AuditEventView }) {
+function AuditDetail({ item, admin }: { item: AuditEventView; admin: boolean }) {
   const fields = Array.isArray(item.detail['fields']) ? (item.detail['fields'] as unknown[]).map(String).join(', ') : '';
+  // Đăng nhập sai / bị chặn / cảnh báo: "người thực hiện" là TÀI KHOẢN bị gõ sai, không phải người gõ; người gõ xem ở mục "Lần đăng nhập sai".
+  const loginTrace = AUDIT_LOGIN_TRACE_ACTIONS.includes(item.action);
   return (
-    <dl className="m-0 overflow-y-auto px-4 py-2">
-      <Row label="Thời gian" value={time(item.occurredAt)} />
-      <Row label="Người thực hiện" value={item.actorName ?? item.actorEmail} />
-      <Row label="Email" value={item.actorEmail} />
-      <Row label="Phân hệ" value={item.moduleLabel} />
-      <Row label="Loại" value={item.categoryLabel} />
-      <Row label="Kết quả" value={<><OutcomeBadge item={item} />{item.status ? <span className="ml-2 text-slate-500">HTTP {item.status}</span> : null}</>} />
-      <Row label="Lý do" value={item.reason} />
-      <Row label="Đối tượng" value={[item.targetType, item.targetId].filter(Boolean).join(' · ')} />
-      <Row label="Trường đã gửi" value={fields} />
-      <Row label="IP" value={item.ip} />
-      <Row label="Thiết bị" value={item.device} />
-      <Row label="Trình duyệt" value={item.userAgent} />
-      <Row label="Đường dẫn" value={item.path ? <code className="text-xs">{item.method} {item.path}</code> : null} />
-      <Row label="Thời gian xử lý" value={item.durationMs !== null ? `${item.durationMs} ms` : null} />
-      <Row label="Số thứ tự" value={`#${item.seq}`} />
-    </dl>
+    <div className="overflow-y-auto">
+      <dl className="m-0 px-4 py-2">
+        <Row label="Thời gian" value={time(item.occurredAt)} />
+        <Row label={loginTrace ? 'Tài khoản bị thử' : 'Người thực hiện'} value={item.actorName ?? item.actorEmail} />
+        <Row label="Email" value={item.actorEmail} />
+        <Row label="Phân hệ" value={item.moduleLabel} />
+        <Row label="Loại" value={item.categoryLabel} />
+        <Row label="Kết quả" value={<><OutcomeBadge item={item} />{item.status ? <span className="ml-2 text-slate-500">HTTP {item.status}</span> : null}</>} />
+        <Row label="Lý do" value={item.reason} />
+        <Row label="Đối tượng" value={[item.targetType, item.targetId].filter(Boolean).join(' · ')} />
+        <Row label="Trường đã gửi" value={fields} />
+        <Row label="IP" value={item.ip} />
+        <Row label="Thiết bị" value={item.device} />
+        <Row label="Trình duyệt" value={item.userAgent} />
+        <Row label="Đường dẫn" value={item.path ? <code className="text-xs">{item.method} {item.path}</code> : null} />
+        <Row label="Thời gian xử lý" value={item.durationMs !== null ? `${item.durationMs} ms` : null} />
+        <Row label="Số thứ tự" value={`#${item.seq}`} />
+      </dl>
+      {loginTrace && admin ? <LoginTraceSection key={item.seq} seq={item.seq} alert={item.action === AUDIT_AUTH_ACTIONS.alertFailedLogins} /> : null}
+    </div>
+  );
+}
+
+const shortTime = (iso: string) => new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const personName = (u: AuditDeviceUser) => u.name ?? u.email ?? 'Không rõ tên';
+
+/** "Lần đăng nhập sai": giờ · IP · thiết bị của từng lần thử, và ai từng đăng nhập đúng trên chính thiết bị đó (mã thiết bị). */
+function LoginTraceSection({ seq, alert }: { seq: number; alert: boolean }) {
+  const [trace, setTrace] = useState<AuditLoginTrace>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    fetchLoginTrace(seq)
+      .then((value) => live && setTrace(value))
+      .catch((cause: unknown) => live && setError(cause instanceof Error ? cause.message : 'Không tải được.'));
+    return () => {
+      live = false;
+    };
+  }, [seq]);
+  return (
+    <section className="border-t border-slate-200 px-4 py-3" aria-label="Lần đăng nhập sai">
+      <h3 className="m-0 mb-2 text-sm font-semibold text-slate-900">{alert ? `Lần đăng nhập sai${trace ? ` (${trace.attempts.length})` : ''}` : 'Ai đã thử'}</h3>
+      {error ? <p className="m-0 text-sm text-rose-700">{error}</p> : null}
+      {!trace && !error ? <p className="m-0 text-sm text-slate-500">Đang tải…</p> : null}
+      {trace && trace.attempts.length === 0 ? <p className="m-0 text-sm text-slate-500">Không có lần thử nào.</p> : null}
+      <ol className="m-0 flex list-none flex-col gap-2 p-0">
+        {(trace?.attempts ?? []).map((attempt) => (
+          <li key={attempt.seq} className="rounded-md border border-slate-200 px-3 py-2 text-sm">
+            <div className="flex flex-wrap gap-x-2 text-slate-900">
+              <b>{shortTime(attempt.occurredAt)}</b>
+              <span>{attempt.ip ?? 'IP ?'}</span>
+              <span className="text-slate-500">{attempt.device ?? ''}</span>
+            </div>
+            {attempt.reason ? <div className="text-xs text-slate-500">{attempt.reason}</div> : null}
+            {attempt.hasDevice ? (
+              attempt.deviceUsers.length > 0 ? (
+                <div className="mt-1">
+                  <span className="text-slate-500">Máy này từng đăng nhập: </span>
+                  {attempt.deviceUsers.map((u, index) => (
+                    <span key={u.userId}>
+                      {index > 0 ? ', ' : ''}
+                      <b>{personName(u)}</b>
+                      <span className="text-slate-500"> ({shortTime(u.lastAt)})</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-1 text-amber-700">Máy lạ: chưa ai đăng nhập đúng trên máy này.</div>
+              )
+            ) : (
+              <div className="mt-1 text-slate-500">
+                Chưa có mã máy (trước khi bật).
+                {attempt.sameNetwork.length > 0 ? (
+                  <>
+                    {' '}Cùng IP và trình duyệt trong ngày (chỉ gợi ý): {attempt.sameNetwork.map(personName).join(', ')}
+                  </>
+                ) : null}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

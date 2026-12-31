@@ -161,6 +161,47 @@ integration('AuditService trên PostgreSQL thật', () => {
     expect(removed.rowCount).toBe(1);
   });
 
+  it('ai đã đăng nhập sai: lần thử có mã máy → người từng đăng nhập đúng trên máy đó; lần cũ không mã → gợi ý cùng IP + trình duyệt; cảnh báo gom cả cửa sổ', async () => {
+    const ADMIN = '8b3c4d5e-1111-4222-8333-944455556666';
+    const C = '9c4d5e6f-1111-4222-8333-944455556666';
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+    const auth = { category: 'auth' as const, module: 'auth', service: 'api', method: 'POST', route: '/api/auth/v1/login', path: '/api/auth/v1/login', targetType: null, targetId: null, ip: '117.3.0.135', userAgent: chrome, device: 'Web · Chrome · Windows' };
+    await service.recordTenant(TENANT, [
+      ev({ ...auth, occurredAt: at(600), actorId: B, actorName: 'Trần Thị B', actorEmail: 'b@savina.vn', action: 'auth.login.success', outcome: 'success', detail: { deviceId: 'aaaa1111bbbb2222cccc' } }),
+      ev({ ...auth, occurredAt: at(120), actorId: C, actorName: 'Lê Văn C', actorEmail: 'c@savina.vn', action: 'GET /api/workspace/v1/tasks', module: 'workspace', outcome: 'success', category: 'view' }),
+      ev({ ...auth, occurredAt: at(9), actorId: ADMIN, actorName: 'admin', actorEmail: 'admin@savina.vn', action: 'auth.login.failed', outcome: 'failed', status: 401, reason: 'wrong_password', detail: { deviceId: 'aaaa1111bbbb2222cccc' } }),
+      ev({ ...auth, occurredAt: at(8), actorId: ADMIN, actorName: 'admin', actorEmail: 'admin@savina.vn', action: 'auth.login.failed', outcome: 'failed', status: 401, reason: 'wrong_password', detail: {} }),
+      ev({ ...auth, occurredAt: at(7), actorId: ADMIN, actorName: 'admin', actorEmail: 'admin@savina.vn', action: 'auth.login.failed', outcome: 'failed', status: 401, reason: 'wrong_password', detail: { deviceId: 'ffff0000eeee9999dddd' } }),
+    ]);
+    await service.recordTenant(TENANT, [
+      ev({ occurredAt: at(5), actorId: ADMIN, actorName: 'admin', actorEmail: 'admin@savina.vn', category: 'security', action: 'security.alert.failed_logins', module: 'audit', service: 'worker', method: null, route: null, path: null, targetType: 'security-alert', targetId: 'x', outcome: 'success', status: null, ip: null, detail: { count: 3, windowMinutes: 15 } }),
+    ]);
+    const page = await service.list(TENANT, { actorId: ADMIN, module: 'auth' });
+    const failed = page.items.filter((item) => item.action === 'auth.login.failed').sort((x, y) => x.seq - y.seq);
+    expect(failed).toHaveLength(3);
+
+    const onKnownDevice = await service.loginTrace(TENANT, failed[0].seq);
+    expect(onKnownDevice.attempts).toHaveLength(1);
+    expect(onKnownDevice.attempts[0]).toMatchObject({ hasDevice: true, ip: '117.3.0.135', reason: expect.any(String), sameNetwork: [] });
+    expect(onKnownDevice.attempts[0].deviceUsers.map((u) => u.name)).toEqual(['Trần Thị B']);
+
+    const legacy = (await service.loginTrace(TENANT, failed[1].seq)).attempts[0];
+    expect(legacy.hasDevice).toBe(false);
+    expect(legacy.deviceUsers).toEqual([]);
+    expect(legacy.sameNetwork.map((u) => u.name).sort()).toEqual(['Lê Văn C', 'Trần Thị B']);
+
+    const stranger = (await service.loginTrace(TENANT, failed[2].seq)).attempts[0];
+    expect(stranger).toMatchObject({ hasDevice: true, deviceUsers: [], sameNetwork: [] });
+
+    const alert = (await service.list(TENANT, { actorId: ADMIN, category: 'security' })).items.find((item) => item.action === 'security.alert.failed_logins');
+    const all = await service.loginTrace(TENANT, alert?.seq);
+    expect(all.attempts.map((a) => a.seq)).toEqual(failed.map((f) => f.seq));
+
+    expect((await service.loginTrace(TENANT, page.items.find((item) => item.action === 'auth.login.success')?.seq ?? 1)).attempts).toEqual([]);
+    await expect(service.loginTrace(TENANT, 'abc')).rejects.toThrow('Số thứ tự không hợp lệ.');
+  });
+
   it('danh sách nhật ký nền tảng cho Super admin', async () => {
     const page = await service.platformList({});
     expect(page.items.some((item) => item.actorName === 'Super admin')).toBe(true);

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AUDIT_AUTH_ACTIONS,
   AUDIT_AUTH_LABELS,
   AUDIT_CATEGORIES,
   AUDIT_CATEGORY_LABELS,
   AUDIT_EXPORT_MAX_ROWS,
   AUDIT_HOT_MIN_MONTHS,
+  AUDIT_LOGIN_TRACE_ACTIONS,
   AUDIT_LOGIN_REASON_LABELS,
   AUDIT_OUTCOMES,
   AUDIT_OUTCOME_LABELS,
@@ -15,9 +17,12 @@ import {
   auditModuleLabel,
   type AuditArchiveView,
   type AuditCategory,
+  type AuditDeviceUser,
   type AuditEventInput,
   type AuditEventPage,
   type AuditEventView,
+  type AuditLoginAttempt,
+  type AuditLoginTrace,
   type AuditOutcome,
   type AuditQuery,
   type AuditSettingsView,
@@ -376,6 +381,87 @@ export class AuditService {
       from: query.from,
       to: query.to,
     };
+  }
+
+  /**
+   * "Ai đã đăng nhập sai": các lần thử của một dòng nhật ký đăng nhập sai / bị chặn (chính nó) hoặc của cảnh báo "đăng nhập sai nhiều lần" (mọi lần thử vào tài khoản đó
+   * trong cửa sổ của cảnh báo). Mỗi lần thử kèm người từng đăng nhập ĐÚNG trên cùng thiết bị (mã thiết bị `detail.deviceId`, 180 ngày). Lần thử cũ chưa có mã thiết bị thì
+   * kèm gợi ý: người có hoạt động cùng IP và cùng chuỗi trình duyệt trong ±12 giờ (nhiều máy chung IP văn phòng nên chỉ là gợi ý).
+   */
+  async loginTrace(tenantId: string, seqValue: unknown): Promise<AuditLoginTrace> {
+    const seq = Number(seqValue);
+    if (!Number.isSafeInteger(seq) || seq <= 0) throw new BadRequestException('Số thứ tự không hợp lệ.');
+    const pool = await this.tenantPool(tenantId);
+    const source = (await pool.query<{ action: string; actor_id: string | null; occurred_at: Date; detail: Record<string, unknown> | null }>(
+      `SELECT action, actor_id, occurred_at, detail FROM core_schema.audit_events WHERE seq = $1 LIMIT 1`,
+      [seq],
+    )).rows[0];
+    if (!source || !AUDIT_LOGIN_TRACE_ACTIONS.includes(source.action)) return { attempts: [] };
+    type AttemptRow = { seq: string; occurred_at: Date; action: string; reason: string | null; ip: string | null; device: string | null; user_agent: string | null; device_id: string | null };
+    const columns = `seq, occurred_at, action, reason, ip, device, user_agent, detail->>'deviceId' AS device_id`;
+    let rows: AttemptRow[];
+    if (source.action === AUDIT_AUTH_ACTIONS.alertFailedLogins) {
+      if (!source.actor_id) return { attempts: [] };
+      const window = Math.min(Math.max(Number(source.detail?.['windowMinutes']) || 15, 1), 24 * 60);
+      rows = (await pool.query<AttemptRow>(
+        `SELECT ${columns} FROM core_schema.audit_events
+          WHERE action = ANY($1::text[]) AND actor_id = $2::uuid
+            AND occurred_at BETWEEN $3::timestamptz - make_interval(mins => $4 + 1) AND $3::timestamptz
+          ORDER BY occurred_at, seq LIMIT 50`,
+        [[AUDIT_AUTH_ACTIONS.loginFailed, AUDIT_AUTH_ACTIONS.loginBlocked], source.actor_id, source.occurred_at, window],
+      )).rows;
+    } else {
+      rows = (await pool.query<AttemptRow>(`SELECT ${columns} FROM core_schema.audit_events WHERE seq = $1`, [seq])).rows;
+    }
+    const people = (list: { user_id: string; name: string | null; email: string | null; last_at: Date; n: string }[]): AuditDeviceUser[] =>
+      list.map((r) => ({ userId: r.user_id, name: r.name, email: r.email, lastAt: new Date(r.last_at).toISOString(), count: Number(r.n) }));
+    const byDevice = new Map<string, AuditDeviceUser[]>();
+    const byNetwork = new Map<string, AuditDeviceUser[]>();
+    const attempts: AuditLoginAttempt[] = [];
+    for (const row of rows) {
+      const deviceId = row.device_id && /^[0-9a-f]{8,64}$/.test(row.device_id) ? row.device_id : null;
+      let deviceUsers: AuditDeviceUser[] = [];
+      let sameNetwork: AuditDeviceUser[] = [];
+      if (deviceId) {
+        if (!byDevice.has(deviceId)) {
+          byDevice.set(deviceId, people((await pool.query<{ user_id: string; name: string | null; email: string | null; last_at: Date; n: string }>(
+            `SELECT actor_id AS user_id, max(actor_name) AS name, max(actor_email) AS email, max(occurred_at) AS last_at, count(*) AS n
+               FROM core_schema.audit_events
+              WHERE action = $1 AND outcome = 'success' AND actor_id IS NOT NULL AND detail->>'deviceId' = $2
+                AND occurred_at > now() - interval '180 days'
+              GROUP BY actor_id ORDER BY max(occurred_at) DESC LIMIT 5`,
+            [AUDIT_AUTH_ACTIONS.loginSuccess, deviceId],
+          )).rows));
+        }
+        deviceUsers = byDevice.get(deviceId) ?? [];
+      } else if (row.ip && row.user_agent) {
+        const key = `${row.ip}|${row.user_agent}|${new Date(row.occurred_at).toISOString().slice(0, 13)}`;
+        if (!byNetwork.has(key)) {
+          byNetwork.set(key, people((await pool.query<{ user_id: string; name: string | null; email: string | null; last_at: Date; n: string }>(
+            `SELECT actor_id AS user_id, max(actor_name) AS name, max(actor_email) AS email, max(occurred_at) AS last_at, count(*) AS n
+               FROM core_schema.audit_events
+              WHERE ip = $1 AND user_agent = $2 AND actor_id IS NOT NULL AND outcome = 'success'
+                AND occurred_at BETWEEN $3::timestamptz - interval '12 hours' AND $3::timestamptz + interval '12 hours'
+              GROUP BY actor_id ORDER BY min(abs(extract(epoch FROM occurred_at - $3::timestamptz))) LIMIT 20`,
+            [row.ip, row.user_agent, row.occurred_at],
+          )).rows));
+        }
+        sameNetwork = byNetwork.get(key) ?? [];
+      }
+      attempts.push({
+        seq: Number(row.seq),
+        occurredAt: new Date(row.occurred_at).toISOString(),
+        action: row.action,
+        reason: reasonLabel(row.reason),
+        ip: row.ip,
+        device: row.device,
+        userAgent: row.user_agent,
+        hasDevice: deviceId !== null,
+        deviceUsers,
+        sameNetwork,
+      });
+    }
+    return { attempts };
   }
 
   private filters(query: ReturnType<typeof parseAuditQuery>, forcedActorId?: string): { where: string[]; params: unknown[] } {
