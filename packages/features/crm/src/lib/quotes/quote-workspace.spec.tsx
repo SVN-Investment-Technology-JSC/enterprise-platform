@@ -1236,6 +1236,42 @@ describe('Bảng giá trên báo giá (C4)', () => {
     );
   });
 
+  it('thêm nhiều mặt hàng, một mặt hàng thiếu giá: lỗi hiện ngay trên dòng đó, dòng lỗi lên đầu, nhập giá thì gỡ đánh dấu', async () => {
+    const detail = fixtureDetail(fixtureVersion({ lines: [] }));
+    mockApi.searchCatalog.mockResolvedValue({
+      items: [
+        { id: 'm1', code: 'VT-01', name: 'Có giá', unit: 'Cái', kind: 'STOCK', totalAvailable: 3, avgCost: null, salePrice: 1000 },
+        { id: 'm4', code: 'VT-04', name: 'Van chưa giá', unit: 'Cái', kind: 'STOCK', totalAvailable: 3, avgCost: null, salePrice: null },
+      ],
+      nextCursor: null,
+    });
+    mockApi.addQuoteLines.mockRejectedValueOnce({
+      statusCode: 400,
+      code: 'LINES_INVALID',
+      message: 'Có dòng không hợp lệ.',
+      errors: [{ line: 2, materialId: 'm4', code: 'PRICE_NOT_FOUND', message: 'Mặt hàng VT-04 chưa nhập giá ở Kho; vui lòng nhập đơn giá ghi đè.' }],
+    });
+    renderEditor(detail);
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(button('Thêm dòng hàng'));
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm dòng báo giá' });
+    // Mặt hàng Kho chưa khai giá được nhắc ngay từ danh sách, trước khi bấm Thêm.
+    expect(await within(dialog).findByText('Chưa có giá ở Kho')).toBeTruthy();
+    fireEvent.click(await within(dialog).findByText('VT-01'));
+    fireEvent.click(within(dialog).getByText('VT-04'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm 2 dòng' }));
+    // Câu lỗi nằm ngay dưới ô đơn giá của đúng mặt hàng, và có nút bỏ chọn các mặt hàng lỗi.
+    const inline = await within(dialog).findAllByText('Mặt hàng VT-04 chưa nhập giá ở Kho; vui lòng nhập đơn giá ghi đè.');
+    expect(inline.length).toBeGreaterThan(0);
+    expect(within(dialog).getByLabelText('Đơn giá ghi đè VT-04').getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByLabelText('Đơn giá ghi đè VT-01').getAttribute('aria-invalid')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Bỏ chọn 1 mặt hàng lỗi' })).toBeTruthy();
+    // Nhập giá cho dòng lỗi thì đánh dấu của dòng đó biến mất.
+    fireEvent.change(within(dialog).getByLabelText('Đơn giá ghi đè VT-04'), { target: { value: '12.500' } });
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Bỏ chọn 1 mặt hàng lỗi' })).toBeNull());
+    expect(within(dialog).getByLabelText('Đơn giá ghi đè VT-04').getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('thêm dòng: ô "Thuế suất (%)" gợi ý thuế suất Kho; nhập "8,5" thì gửi overrideVatRate 8.5', async () => {
     const detail = fixtureDetail(fixtureVersion({ lines: [] }));
     mockApi.searchCatalog.mockResolvedValue({

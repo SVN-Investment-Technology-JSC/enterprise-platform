@@ -102,9 +102,10 @@ import { CancelOrderDialog } from './cancel-order-dialog';
 import { HistoryCard, MaterialCell, ProgressBar, ReasonDialog, StepsCard, TotalRow, Totals, canonicalNumber } from './fulfillment-ui';
 import local from './fulfillment.module.scss';
 import { OrderInfoNote } from './order-info-note';
+import { OrderLinePickerDialog } from './order-line-picker';
 
 const ACTION_DONE: Readonly<Record<OrderAction, string>> = {
-  confirm: 'Đã xác nhận đơn và giữ hàng ở Kho.',
+  confirm: 'Đã xác nhận đơn.',
   cancel: 'Đã huỷ đơn; phần giữ còn lại được nhả.',
   close: 'Đã đóng đơn.',
 };
@@ -138,7 +139,7 @@ function reportIssueAll(result: RequestIssueAllResult) {
 /**
  * Chi tiết đơn bán (T4-16): các bước của đơn, dòng hàng (đã giữ, đã lập đợt, đã giao, serial, giá vốn thực tế), các
  * đợt giao (yêu cầu xuất kho, cờ giao trễ), tài liệu; cột phải tóm tắt tổng tiền, tiến độ giao, công nợ, thông tin,
- * ghi chú và nhật ký. Xác nhận (giữ hàng tất cả hoặc không), huỷ (nhả phần giữ còn lại), đóng.
+ * ghi chú và nhật ký. Xác nhận (tự gửi Kho phiếu yêu cầu xuất, không giữ hàng), huỷ (đơn cũ nhả phần giữ còn lại), đóng.
  */
 export function OrderDetail({
   orderId,
@@ -169,7 +170,6 @@ export function OrderDetail({
   const [replacing, setReplacing] = useState<SalesOrderLine>();
   const [planning, setPlanning] = useState<DeliveryPlan | 'new'>();
   const [reasonFor, setReasonFor] = useState<'cancel' | 'close'>();
-  const [confirming, setConfirming] = useState(false);
   const [issuingAll, setIssuingAll] = useState(false);
   const { lists: priceLists, loaded: priceListsLoaded } = usePriceLists();
   /** Bảng giá vừa chọn đang chờ xác nhận (đơn đã có dòng thì giá tính lại). */
@@ -210,6 +210,31 @@ export function OrderDetail({
     } catch (cause) {
       toast.error(errorMessage(cause, 'Không thực hiện được thao tác.'));
       return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Xác nhận đơn. CRM không giữ hàng ở Kho: xác nhận xong server tự gửi Kho phiếu yêu cầu xuất (mỗi đợt giao một phiếu).
+   * Đơn vượt hạn mức sang Chờ duyệt hạn mức thì chưa gửi phiếu (sau khi được duyệt server gửi).
+   */
+  async function confirmOrder(): Promise<void> {
+    if (!detail) return;
+    const hasStock = detail.lines.some((line) => line.materialKind !== 'SERVICE');
+    setBusy(true);
+    try {
+      const confirmed = await orderAction(detail.id, 'confirm', { revision: detail.revision });
+      setDetail(confirmed);
+      if (confirmed.status === 'CREDIT_PENDING') {
+        toast.success('Đơn vượt hạn mức công nợ, đã gửi đi duyệt; phiếu yêu cầu xuất gửi Kho sau khi được duyệt.');
+      } else if (hasStock && !confirmed.deliveries.some((delivery) => delivery.status === 'REQUESTED' || delivery.status === 'ISSUED')) {
+        toast.error('Đã xác nhận đơn nhưng chưa gửi được phiếu yêu cầu xuất sang Kho. Bấm "Yêu cầu xuất kho toàn bộ" để gửi lại.');
+      } else {
+        toast.success(hasStock ? 'Đã xác nhận đơn; phiếu yêu cầu xuất đã gửi Kho.' : ACTION_DONE.confirm);
+      }
+    } catch (cause) {
+      toast.error(errorMessage(cause, 'Không xác nhận được đơn.'));
     } finally {
       setBusy(false);
     }
@@ -264,7 +289,8 @@ export function OrderDetail({
   };
   const act = (action: OrderAction, reason?: string) => run(() => orderAction(order.id, action, { revision: order.revision, reason }), ACTION_DONE[action]);
 
-  const lineWarehouse = (row: SalesOrderLine) => row.warehouseCode ?? order.warehouseCode ?? '';
+  /** Đơn xác nhận trước khi bỏ giữ hàng còn phần giữ ở Kho: giữ cột và thông tin kho cho đơn đó (Q-13). */
+  const legacyReserved = order.lines.some((line) => line.reservationStatus != null);
   const lineColumns: DataColumn<SalesOrderLine>[] = [
     { title: '#', dataIndex: 'lineNo', width: 56, ...NUMERIC_COLUMN },
     {
@@ -292,35 +318,6 @@ export function OrderDetail({
       render: (_: unknown, row) => `${formatQuantity(row.quantity)} ${row.unit}`,
     },
     {
-      // Kho giữ hàng của dòng (D3-37): đổi được khi đơn còn Nháp (kể cả đơn từ báo giá), không tính lại giá.
-      title: 'Kho giữ hàng',
-      key: 'warehouse',
-      width: 240,
-      sortValue: (row) => (row.materialKind === 'SERVICE' ? '' : lineWarehouse(row)),
-      render: (_: unknown, row) =>
-        row.materialKind === 'SERVICE' ? (
-          <span className={local.sub}>Không giữ</span>
-        ) : canEdit ? (
-          <WarehouseSelect
-            value={row.warehouseCode}
-            height={32}
-            ariaLabel={`Kho dòng ${row.lineNo}`}
-            placeholder={order.warehouseCode ? `Theo đơn (${order.warehouseCode})` : 'Chọn kho'}
-            stock={stock.find((item) => item.materialId === row.materialId)?.byWarehouse}
-            disabled={busy}
-            onChange={(code) =>
-              void run(() => updateOrder(order.id, { revision: order.revision, lineWarehouses: [{ lineId: row.id, warehouseCode: code }] }), 'Đã đổi kho của dòng.')
-            }
-          />
-        ) : row.warehouseCode ? (
-          <span className={styles.mono}>{row.warehouseCode}</span>
-        ) : order.warehouseCode ? (
-          <span className={local.sub}>{order.warehouseCode} (theo đơn)</span>
-        ) : (
-          <span className={local.sub}>Chưa chọn</span>
-        ),
-    },
-    {
       title: 'Nguồn giá',
       dataIndex: 'priceSource',
       width: 160,
@@ -342,26 +339,32 @@ export function OrderDetail({
         </span>
       ),
     },
-    {
-      title: 'Giữ hàng',
-      key: 'reservation',
-      width: 170,
-      sortValue: (row) => (row.materialKind === 'SERVICE' ? undefined : row.reservedQuantity),
-      render: (_: unknown, row) =>
-        row.materialKind === 'SERVICE' ? (
-          <span className={local.sub}>Không giữ</span>
-        ) : row.reservationStatus ? (
-          <span className={local.inline}>
-            {formatQuantity(row.reservedQuantity)}
-            <StatusPill tone={row.reservationStatus === 'HELD' ? 'success' : row.reservationStatus === 'EXPIRED' ? 'danger' : 'neutral'}>
-              {RESERVATION_STATUS_LABELS[row.reservationStatus]}
-              {row.reservationSource === 'CONTRACT' ? ' (hợp đồng)' : ''}
-            </StatusPill>
-          </span>
-        ) : (
-          <span className={local.sub}>Chưa giữ</span>
-        ),
-    },
+    // Chỉ đơn cũ còn phần giữ hàng (Q-13); đơn mới không giữ hàng ở CRM.
+    ...(legacyReserved
+      ? [
+          {
+            title: 'Giữ hàng (đơn cũ)',
+            key: 'reservation',
+            width: 190,
+            sortValue: (row: SalesOrderLine) => (row.materialKind === 'SERVICE' ? undefined : row.reservedQuantity),
+            render: (_: unknown, row: SalesOrderLine) =>
+              row.materialKind === 'SERVICE' ? (
+                <span className={local.sub}>Không giữ</span>
+              ) : row.reservationStatus ? (
+                <span className={local.inline}>
+                  {row.warehouseCode ?? order.warehouseCode ? <span className={styles.mono}>{row.warehouseCode ?? order.warehouseCode}</span> : null}
+                  {formatQuantity(row.reservedQuantity)}
+                  <StatusPill tone={row.reservationStatus === 'HELD' ? 'success' : row.reservationStatus === 'EXPIRED' ? 'danger' : 'neutral'}>
+                    {RESERVATION_STATUS_LABELS[row.reservationStatus]}
+                    {row.reservationSource === 'CONTRACT' ? ' (hợp đồng)' : ''}
+                  </StatusPill>
+                </span>
+              ) : (
+                <span className={local.sub}>Chưa giữ</span>
+              ),
+          },
+        ]
+      : []),
     { title: 'Đã lập đợt', dataIndex: 'plannedQuantity', width: 110, ...NUMERIC_COLUMN, render: (value: number) => formatQuantity(value) },
     {
       title: 'Đã giao',
@@ -376,13 +379,6 @@ export function OrderDetail({
       width: 140,
       ...NUMERIC_COLUMN,
       render: (value: number, row) => <MoneyCell value={row.deliveredQuantity ? value : null} />,
-    },
-    {
-      title: 'Serial đã giao',
-      key: 'serials',
-      width: 200,
-      sortValue: (row) => row.serials[0],
-      render: (_: unknown, row) => (row.serials.length ? <span className={local.serials}>{row.serials.join(', ')}</span> : <span className={local.sub}>—</span>),
     },
     ...(linesEditable
       ? [
@@ -411,10 +407,10 @@ export function OrderDetail({
       : []),
   ];
 
-  const warehouses = [...new Set(stock.flatMap((item) => item.byWarehouse.map((entry) => entry.warehouseCode)))].sort();
+  // Chỉ tham khảo, tồn thực tế tổng mọi kho (Q-10); Bán hàng không chọn kho, Kho quyết định kho xuất.
   const stockNote = stock
     .filter((item) => item.kind !== 'SERVICE')
-    .map((item) => `${item.materialCode} (${item.byWarehouse.map((entry) => `${entry.warehouseCode}: ${formatQuantity(entry.available)}`).join(', ') || 'hết'})`)
+    .map((item) => `${item.materialCode} (${formatQuantity(item.totalAvailable ?? item.byWarehouse.reduce((sum, entry) => sum + entry.available, 0))})`)
     .join('; ');
   const missingNotice = orderMaterialMissingNotice(order, linesEditable, canWrite);
   const progress = deliveryProgress(order.lines);
@@ -498,9 +494,21 @@ export function OrderDetail({
               ) : null}
               <ActionMenu actions={menu} />
               {actions.includes('confirm') && !approvalBlocksConfirm(order.approval) ? (
-                <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setConfirming(true)}>
-                  Xác nhận đơn
-                </button>
+                <Popconfirm
+                  title="Xác nhận đơn?"
+                  description={
+                    hasStockLines
+                      ? 'Bán hàng không giữ hàng. Xác nhận xong, Kho nhận phiếu yêu cầu xuất cho các dòng hàng (mỗi đợt giao một phiếu), kiểm tồn rồi duyệt hoặc đề xuất vật tư nếu thiếu.'
+                      : 'Đơn chỉ có dịch vụ nên không có phiếu yêu cầu xuất gửi Kho.'
+                  }
+                  okText="Xác nhận"
+                  cancelText="Huỷ"
+                  onConfirm={() => confirmOrder()}
+                >
+                  <button type="button" className={styles.buttonPrimary} disabled={busy}>
+                    Xác nhận đơn
+                  </button>
+                </Popconfirm>
               ) : null}
               {canWrite && canRequestIssueAll(order) ? (
                 <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setIssuingAll(true)}>
@@ -601,7 +609,7 @@ export function OrderDetail({
                       description: linesEditable ? 'Chọn bảng giá rồi bấm "Thêm dòng" để chọn mặt hàng.' : undefined,
                     }}
                   />
-                  {stock.some((item) => item.byWarehouse.length) ? <div className={local.tableNote}>Tồn khả dụng theo kho: {stockNote}</div> : null}
+                  {stock.some((item) => item.byWarehouse.length) ? <div className={local.tableNote}>Tồn khả dụng toàn kho: {stockNote}</div> : null}
                 </Card>
               </div>
             ) : tab === 'deliveries' ? (
@@ -710,8 +718,8 @@ export function OrderDetail({
                     )}
                   </InfoItem>
                 )}
-                <InfoItem label="Kho giữ hàng mặc định">{order.warehouseCode}</InfoItem>
-                {order.reservationExpiresAt ? <InfoItem label="Hạn giữ hàng">{formatDisplayDate(order.reservationExpiresAt, true)}</InfoItem> : null}
+                {legacyReserved ? <InfoItem label="Kho giữ hàng mặc định">{order.warehouseCode}</InfoItem> : null}
+                {legacyReserved && order.reservationExpiresAt ? <InfoItem label="Hạn giữ hàng">{formatDisplayDate(order.reservationExpiresAt, true)}</InfoItem> : null}
                 <InfoItem label="Địa chỉ giao">{order.deliveryAddress}</InfoItem>
                 {order.cancelReason ? <InfoItem label="Lý do huỷ">{order.cancelReason}</InfoItem> : null}
                 {order.closeReason ? <InfoItem label="Lý do đóng">{order.closeReason}</InfoItem> : null}
@@ -727,7 +735,7 @@ export function OrderDetail({
       {editing ? (
         <OrderHeaderDialog
           order={order}
-          warehouses={warehouses}
+          showWarehouse={legacyReserved}
           onClose={() => setEditing(false)}
           onSave={async (patch) => {
             if (await run(() => updateOrder(order.id, { revision: order.revision, ...patch }), 'Đã lưu.')) setEditing(false);
@@ -751,29 +759,22 @@ export function OrderDetail({
         </CrmDialog>
       ) : null}
       {picking ? (
-        <MaterialPickerDialog
-          title="Thêm dòng đơn"
+        <OrderLinePickerDialog
           // Đơn từ hợp đồng lập theo báo giá dùng đúng giá và thuế suất đã báo: không có ô sửa tay.
-          withOverridePrice={!order.contractFromQuote}
+          withPrice={!order.contractFromQuote}
           onClose={() => setPicking(false)}
-          onPick={async (picked) => {
-            const done = await run(
-              () =>
-                updateOrder(order.id, {
-                  revision: order.revision,
-                  lines: [
-                    ...order.lines.map(lineRequest),
-                    {
-                      materialId: picked.material.id,
-                      quantity: picked.quantity ?? 1,
-                      overrideUnitPrice: picked.unitPrice,
-                      overrideVatRate: picked.overrideVatRate,
-                    },
-                  ],
-                }),
-              'Đã thêm dòng; giá tính theo bảng giá, chính sách như báo giá.',
-            );
-            if (done) setPicking(false);
+          onAdd={async (added) => {
+            setBusy(true);
+            try {
+              setDetail(await updateOrder(order.id, { revision: order.revision, lines: [...order.lines.map(lineRequest), ...added] }));
+              toast.success(`Đã thêm ${added.length} dòng; giá tính theo bảng giá, chính sách như báo giá.`);
+              setPicking(false);
+              return undefined;
+            } catch (cause) {
+              return errorMessage(cause, 'Không thêm được các dòng.');
+            } finally {
+              setBusy(false);
+            }
           }}
         />
       ) : null}
@@ -815,20 +816,6 @@ export function OrderDetail({
               `Đã đổi vật tư dòng ${target.lineNo} sang ${picked.material.code}; giá tính lại theo bảng giá.`,
             );
             if (done) setReplacing(undefined);
-          }}
-        />
-      ) : null}
-      {confirming ? (
-        <ConfirmOrderDialog
-          order={order}
-          onClose={() => setConfirming(false)}
-          onConfirmed={(next) => {
-            setDetail(next);
-            setConfirming(false);
-          }}
-          onIssued={(result) => {
-            setDetail(result.order);
-            setTab('deliveries');
           }}
         />
       ) : null}
@@ -955,13 +942,6 @@ function DeliveryCard({
       ...NUMERIC_COLUMN,
       render: (value: number, row) => <MoneyCell value={row.deliveredQuantity ? value : null} />,
     },
-    {
-      title: 'Serial',
-      key: 'serials',
-      width: 220,
-      sortValue: (row) => row.serials[0],
-      render: (_: unknown, row) => (row.serials.length ? <span className={local.serials}>{row.serials.join(', ')}</span> : <span className={local.sub}>—</span>),
-    },
   ];
   const editable = delivery.status === 'PLANNED' && canWrite;
   return (
@@ -971,7 +951,7 @@ function DeliveryCard({
         <StatusPill tone={deliveryStatusTone(delivery)}>{deliveryStatusLabel(delivery)}</StatusPill>
         {delivery.late ? <StatusPill tone="danger">Giao trễ</StatusPill> : null}
         <span className={local.deliveryMeta}>
-          Ngày {formatDay(delivery.plannedDate)} · kho {delivery.warehouseCode ?? 'theo kho giữ hàng của dòng'}
+          Ngày {formatDay(delivery.plannedDate)}{delivery.warehouseCode ? ` · kho ${delivery.warehouseCode}` : ''}
           {delivery.address ? ` · ${delivery.address}` : ''}
           {delivery.issueDocumentCode ? (
             <>
@@ -1156,6 +1136,29 @@ function DeliveryDialog({
 
   const fillRemaining = () => setQuantities(Object.fromEntries(order.lines.map((line) => [line.id, String(remaining.get(line.id) ?? 0)])));
   const clearAll = () => setQuantities(Object.fromEntries(order.lines.map((line) => [line.id, ''])));
+  /** Đơn cũ còn phần giữ hàng ở Kho (Q-13): hiện kho giữ để chọn đúng kho xuất; đơn mới không có kho. */
+  const legacyReserved = order.lines.some((line) => line.reservationStatus != null);
+  const reservedColumn: DataColumn<SalesOrderLine> = {
+    // Kho đang giữ hàng của dòng, số còn giữ và tồn khả dụng ở kho đó: đợt nên xuất từ đúng kho này.
+    title: 'Kho giữ hàng',
+    key: 'reservedWarehouse',
+    width: 200,
+    sortValue: (row) => (row.materialKind === 'SERVICE' ? '' : (lineWarehouseCode(row, order.warehouseCode) ?? '')),
+    render: (_: unknown, row) => {
+      if (row.materialKind === 'SERVICE') return <span className={local.sub}>Không xuất kho</span>;
+      const code = lineWarehouseCode(row, order.warehouseCode);
+      const available = code ? stock.find((item) => item.materialId === row.materialId)?.byWarehouse.find((entry) => entry.warehouseCode === code)?.available : undefined;
+      return (
+        <span className={local.stack}>
+          <span className={styles.mono}>{code ?? 'Chưa chọn'}</span>
+          <span className={local.sub}>
+            {row.reservationStatus === 'HELD' ? `Giữ ${formatQuantity(row.reservedQuantity)}` : row.reservationStatus ? RESERVATION_STATUS_LABELS[row.reservationStatus] : 'Chưa giữ'}
+            {available !== undefined ? ` · khả dụng ${formatQuantity(available)}` : ''}
+          </span>
+        </span>
+      );
+    },
+  };
   const columns: DataColumn<SalesOrderLine>[] = [
     { title: '#', dataIndex: 'lineNo', width: 56, ...NUMERIC_COLUMN },
     {
@@ -1166,27 +1169,7 @@ function DeliveryDialog({
       render: (_: unknown, row) => <MaterialCell code={row.materialCode} name={row.materialName} kind={row.materialKind} />,
     },
     { title: 'Số lượng đơn', dataIndex: 'quantity', width: 120, ...NUMERIC_COLUMN, render: (_: unknown, row) => `${formatQuantity(row.quantity)} ${row.unit}` },
-    {
-      // Kho đang giữ hàng của dòng, số còn giữ và tồn khả dụng ở kho đó: đợt nên xuất từ đúng kho này.
-      title: 'Kho giữ hàng',
-      key: 'reservedWarehouse',
-      width: 200,
-      sortValue: (row) => (row.materialKind === 'SERVICE' ? '' : (lineWarehouseCode(row, order.warehouseCode) ?? '')),
-      render: (_: unknown, row) => {
-        if (row.materialKind === 'SERVICE') return <span className={local.sub}>Không xuất kho</span>;
-        const code = lineWarehouseCode(row, order.warehouseCode);
-        const available = code ? stock.find((item) => item.materialId === row.materialId)?.byWarehouse.find((entry) => entry.warehouseCode === code)?.available : undefined;
-        return (
-          <span className={local.stack}>
-            <span className={styles.mono}>{code ?? 'Chưa chọn'}</span>
-            <span className={local.sub}>
-              {row.reservationStatus === 'HELD' ? `Giữ ${formatQuantity(row.reservedQuantity)}` : row.reservationStatus ? RESERVATION_STATUS_LABELS[row.reservationStatus] : 'Chưa giữ'}
-              {available !== undefined ? ` · khả dụng ${formatQuantity(available)}` : ''}
-            </span>
-          </span>
-        );
-      },
-    },
+    ...(legacyReserved ? [reservedColumn] : []),
     {
       title: 'Còn lập được',
       key: 'remaining',
@@ -1217,8 +1200,7 @@ function DeliveryDialog({
   return (
     <CrmDialog
       open
-      drawer
-      wide
+      extraWide
       title={delivery ? `Sửa đợt ${delivery.code}` : 'Thêm đợt giao'}
       subtitle={`Đơn ${order.code} · ${order.customerName}`}
       submitting={saving}
@@ -1240,21 +1222,23 @@ function DeliveryDialog({
             aria-label="Ngày giao dự kiến"
           />
         </Field>
-        <Field
-          label="Kho xuất"
-          error={warehouseError}
-          help="Bỏ trống: xuất từ kho giữ hàng của từng dòng; hàng ở nhiều kho thì tách mỗi kho một đợt."
-        >
-          <SearchableSelect
-            options={warehouseOptions(warehouses, warehouseCode || null)}
-            value={warehouseCode}
-            placeholder="Theo kho giữ hàng của dòng"
-            searchPlaceholder="Tìm theo mã hoặc tên kho"
-            emptyText="Không có kho phù hợp"
-            clearable
-            onChange={(value) => setWarehouseCode(value)}
-          />
-        </Field>
+        {legacyReserved ? (
+          <Field
+            label="Kho xuất"
+            error={warehouseError}
+            help="Bỏ trống: xuất từ kho giữ hàng của từng dòng; hàng ở nhiều kho thì tách mỗi kho một đợt."
+          >
+            <SearchableSelect
+              options={warehouseOptions(warehouses, warehouseCode || null)}
+              value={warehouseCode}
+              placeholder="Theo kho giữ hàng của dòng"
+              searchPlaceholder="Tìm theo mã hoặc tên kho"
+              emptyText="Không có kho phù hợp"
+              clearable
+              onChange={(value) => setWarehouseCode(value)}
+            />
+          </Field>
+        ) : null}
         <Field label="Địa chỉ giao" wide>
           <input className={styles.input} maxLength={500} value={address} onChange={(event) => setAddress(event.target.value)} />
         </Field>
@@ -1291,15 +1275,17 @@ function IssueAllSummaryList({ order }: { order: SalesOrderDetail }) {
   const summary = issueAllSummary(order);
   if (!summary.length) return <p className={local.sub}>Không còn số lượng nào cần yêu cầu xuất kho.</p>;
   return (
-    <ul className={local.issueSummary} aria-label="Gửi Kho theo kho">
+    <ul className={local.issueSummary} aria-label="Phiếu yêu cầu xuất gửi Kho">
       {summary.map((entry) => (
-        <li key={entry.warehouseCode ?? 'service'}>
-          {entry.warehouseCode ? (
+        <li key={entry.service ? 'service' : (entry.warehouseCode ?? 'unassigned')}>
+          {entry.service ? (
+            <>Dịch vụ (không qua Kho): {entry.lines} dòng, ghi nhận đã giao ngay</>
+          ) : entry.warehouseCode ? (
             <>
               Kho <span className={styles.mono}>{entry.warehouseCode}</span>: {entry.lines} dòng, {formatQuantity(entry.quantity)} đơn vị
             </>
           ) : (
-            <>Dịch vụ (không qua Kho): {entry.lines} dòng, ghi nhận đã giao ngay</>
+            <>Gửi Kho (thủ kho chọn kho xuất): {entry.lines} dòng hàng</>
           )}
         </li>
       ))}
@@ -1349,82 +1335,15 @@ function IssueAllDialog({
   );
 }
 
-/**
- * Xác nhận đơn (giữ hàng ở Kho), kèm tuỳ chọn yêu cầu xuất kho toàn bộ ngay sau đó. Đơn vượt hạn mức sang Chờ duyệt
- * hạn mức thì không yêu cầu xuất (sau khi được duyệt, bấm "Yêu cầu xuất kho toàn bộ").
- */
-function ConfirmOrderDialog({
-  order,
-  onClose,
-  onConfirmed,
-  onIssued,
-}: {
-  order: SalesOrderDetail;
-  onClose: () => void;
-  onConfirmed: (order: SalesOrderDetail) => void;
-  onIssued: (result: RequestIssueAllResult) => void;
-}) {
-  const [withIssue, setWithIssue] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-  async function submit() {
-    setSaving(true);
-    setError(undefined);
-    let confirmed: SalesOrderDetail;
-    try {
-      confirmed = await orderAction(order.id, 'confirm', { revision: order.revision });
-    } catch (cause) {
-      setError(errorMessage(cause, 'Không xác nhận được đơn.'));
-      setSaving(false);
-      return;
-    }
-    onConfirmed(confirmed);
-    if (confirmed.status === 'CREDIT_PENDING') {
-      toast.success(
-        withIssue ? 'Đơn vượt hạn mức, đang chờ duyệt; yêu cầu xuất kho sau khi được duyệt.' : 'Đơn vượt hạn mức công nợ, đã gửi đi duyệt.',
-      );
-    } else if (!withIssue || confirmed.status !== 'CONFIRMED') {
-      toast.success(ACTION_DONE.confirm);
-    } else {
-      try {
-        const result = await requestIssueAll(confirmed.id, { revision: confirmed.revision });
-        onIssued(result);
-        reportIssueAll(result);
-      } catch (cause) {
-        toast.error(`Đã xác nhận đơn nhưng chưa yêu cầu xuất kho được: ${errorMessage(cause, 'vui lòng thử lại.')}`);
-      }
-    }
-    setSaving(false);
-  }
-  return (
-    <CrmDialog
-      open
-      title="Xác nhận đơn?"
-      subtitle={`Đơn ${order.code} · ${order.customerName}`}
-      submitLabel={withIssue ? 'Xác nhận và yêu cầu xuất kho' : 'Xác nhận'}
-      submitting={saving}
-      error={error}
-      onClose={onClose}
-      onSubmit={() => void submit()}
-    >
-      <p className={styles.muted}>Thiếu tồn thì không giữ dòng nào.</p>
-      <label className={local.checkRow}>
-        <input type="checkbox" checked={withIssue} disabled={saving} onChange={(event) => setWithIssue(event.target.checked)} />
-        Yêu cầu xuất kho toàn bộ ngay sau khi xác nhận (mỗi kho một đợt)
-      </label>
-      {withIssue ? <IssueAllSummaryList order={order} /> : null}
-    </CrmDialog>
-  );
-}
-
 function OrderHeaderDialog({
   order,
-  warehouses,
+  showWarehouse,
   onClose,
   onSave,
 }: {
   order: SalesOrderDetail;
-  warehouses: readonly string[];
+  /** Chỉ đơn cũ còn phần giữ hàng (Q-13); đơn mới không chọn kho. Kho đã lưu vẫn được gửi lại nguyên vẹn khi lưu. */
+  showWarehouse: boolean;
   onClose: () => void;
   onSave: (patch: { expectedDeliveryDate: string | null; warehouseCode: string | null; deliveryAddress: string | null; note: string | null }) => Promise<void>;
 }) {
@@ -1456,12 +1375,14 @@ function OrderHeaderDialog({
   return (
     <CrmDialog open wide title="Thông tin giao hàng" subtitle={`Đơn ${order.code}`} submitting={saving} dirty={dirty} onClose={onClose} onSubmit={() => void save()}>
       <FormSection>
-        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Ngày Kho cần chuẩn bị hàng; đợt giao mới lấy ngày này làm hạn giao của phiếu yêu cầu xuất">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
-        <Field label="Kho giữ hàng mặc định" hint={warehouses.length ? `Kho đang có hàng: ${warehouses.join(', ')}` : undefined}>
-          <WarehouseSelect value={warehouseCode} onChange={(code) => setWarehouseCode(code ?? '')} placeholder="Chọn kho mặc định" />
-        </Field>
+        {showWarehouse ? (
+          <Field label="Kho giữ hàng mặc định">
+            <WarehouseSelect value={warehouseCode} onChange={(code) => setWarehouseCode(code ?? '')} placeholder="Chọn kho mặc định" />
+          </Field>
+        ) : null}
         <Field label="Địa chỉ giao" wide>
           <input className={styles.input} maxLength={500} value={deliveryAddress} onChange={(event) => setDeliveryAddress(event.target.value)} />
         </Field>
@@ -1472,3 +1393,4 @@ function OrderHeaderDialog({
     </CrmDialog>
   );
 }
+

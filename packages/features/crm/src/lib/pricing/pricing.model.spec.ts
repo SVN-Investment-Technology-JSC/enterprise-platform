@@ -112,6 +112,22 @@ describe('nhãn', () => {
     });
     expect(message).toBe('Đã đồng bộ bảng giá mặc định: thêm 7, cập nhật 2, bỏ 1 dòng. Bỏ qua 1 mặt hàng chưa có đơn vị tính ở Kho.');
   });
+
+  it('kết quả đồng bộ nhắc số mặt hàng chưa có giá bán ở Kho', () => {
+    const message = syncResultMessage({
+      defaultPriceListId: 'd',
+      added: 1,
+      updated: 0,
+      removed: 0,
+      skippedWithoutUnit: 0,
+      missingPrice: 3,
+      derivedListsUpdated: 0,
+      manualPricesRemoved: 0,
+      syncedAt: '2026-11-18T00:00:00Z',
+    });
+    expect(message).toContain('Có 3 mặt hàng chưa có giá bán ở Kho');
+    expect(message).toContain('đơn giá ghi đè');
+  });
 });
 
 describe('kiểm số nhập', () => {

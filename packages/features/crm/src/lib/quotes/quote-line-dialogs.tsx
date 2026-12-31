@@ -32,6 +32,8 @@ import {
   describeLineErrors,
   duplicatePicks,
   duplicateWarning,
+  hasNoWarehousePrice,
+  lineErrorsByMaterial,
   lineErrorsHint,
   parseQuantity,
   setPicked,
@@ -91,6 +93,8 @@ export function MaterialPicker({
   const [error, setError] = useState<string>();
   const [lineErrors, setLineErrors] = useState<readonly string[]>([]);
   const [lineHint, setLineHint] = useState<string>();
+  /** Lỗi server theo mặt hàng: đánh dấu ngay trên dòng của bảng, không chỉ ở khung thông báo cuối hộp. */
+  const [rowErrors, setRowErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [shown, setShown] = useState<readonly QuoteLinePickerColumn[]>(DEFAULT_QUOTE_LINE_PICKER_COLUMNS);
 
   // Cột hiện do quản trị chọn ở Cài đặt; không tải được thì hiện mọi cột.
@@ -110,10 +114,28 @@ export function MaterialPicker({
     setInvalidIds([]);
     setLineErrors([]);
     setLineHint(undefined);
+    setRowErrors(new Map());
     setError(undefined);
   };
+  // Nhập giá cho một dòng lỗi chỉ gỡ đánh dấu của dòng đó; các dòng lỗi khác vẫn giữ để người dùng xử lý nốt.
+  const editPrice = (id: string, value: string) => {
+    if (!rowErrors.has(id)) return update(setPickedOverridePrice(picked, id, value));
+    const remaining = new Map(rowErrors);
+    remaining.delete(id);
+    setPickedState(setPickedOverridePrice(picked, id, value));
+    setRowErrors(remaining);
+    if (!remaining.size) {
+      setLineErrors([]);
+      setLineHint(undefined);
+      setError(undefined);
+    }
+  };
   const duplicates = duplicatePicks(picked, existingMaterialIds);
-  const rows = onlyPicked ? [...picked.values()].map((entry) => entry.material) : catalog.items;
+  // Có lỗi theo dòng: chỉ hiện các mặt hàng đã chọn (mặt hàng lỗi có thể không nằm ở trang tìm hiện tại), dòng lỗi lên đầu.
+  const rows = (() => {
+    const base = onlyPicked || rowErrors.size ? [...picked.values()].map((entry) => entry.material) : catalog.items;
+    return rowErrors.size ? [...base.filter((row) => rowErrors.has(row.id)), ...base.filter((row) => !rowErrors.has(row.id))] : base;
+  })();
 
   const columns = ((): DataColumn<CrmCatalogMaterial>[] => {
     const optional: Record<QuoteLinePickerColumn, DataColumn<CrmCatalogMaterial>> = {
@@ -168,6 +190,7 @@ export function MaterialPicker({
           <span className={local.lineMaterial}>
             <CodeCell value={value} />
             {existingMaterialIds.has(row.id) ? <StatusPill tone="warning">Đã có trong báo giá</StatusPill> : null}
+            {hasNoWarehousePrice(row) ? <StatusPill tone="warning">Chưa có giá ở Kho</StatusPill> : null}
           </span>
         ),
       },
@@ -193,14 +216,22 @@ export function MaterialPicker({
         'Đơn giá ghi đè',
         150,
         (row, entry) => (
-          <VnNumberInput
-            className={styles.input}
-            maxDecimals={0}
-            aria-label={`Đơn giá ghi đè ${row.code}`}
-            placeholder="Theo bảng giá"
-            value={entry.overridePrice ?? ''}
-            onChange={(value) => update(setPickedOverridePrice(picked, row.id, value))}
-          />
+          <span>
+            <VnNumberInput
+              className={styles.input}
+              maxDecimals={0}
+              aria-label={`Đơn giá ghi đè ${row.code}`}
+              aria-invalid={rowErrors.has(row.id) || undefined}
+              placeholder={hasNoWarehousePrice(row) ? 'Nhập đơn giá' : 'Theo bảng giá'}
+              value={entry.overridePrice ?? ''}
+              onChange={(value) => editPrice(row.id, value)}
+            />
+            {rowErrors.has(row.id) ? (
+              <span className={local.rowErrorText} role="alert">
+                {rowErrors.get(row.id)}
+              </span>
+            ) : null}
+          </span>
         ),
         (row) => parseNumber(picked.get(row.id)?.overridePrice ?? ''),
       ),
@@ -243,6 +274,7 @@ export function MaterialPicker({
         setError(failure.message);
         setLineErrors(describeLineErrors(failure.lineErrors, picked));
         setLineHint(lineErrorsHint(failure.lineErrors));
+        setRowErrors(lineErrorsByMaterial(failure.lineErrors, picked));
       }
     } finally {
       setSaving(false);
@@ -272,6 +304,11 @@ export function MaterialPicker({
               ))}
             </ul>
             {lineHint ? <p className={styles.muted}>{lineHint}</p> : null}
+            {rowErrors.size ? (
+              <button type="button" className={styles.linkButton} onClick={() => update(setPicked(picked, [...picked.values()].map((entry) => entry.material).filter((material) => rowErrors.has(material.id)), false))}>
+                Bỏ chọn {rowErrors.size} mặt hàng lỗi
+              </button>
+            ) : null}
           </div>
         ) : undefined
       }
@@ -284,8 +321,18 @@ export function MaterialPicker({
           <span>
             Đã chọn <strong>{picked.size}</strong> mặt hàng
           </span>
-          <button type="button" className={styles.linkButton} onClick={() => setOnlyPicked((value) => !value)}>
-            {onlyPicked ? 'Hiện kết quả tìm' : 'Chỉ hiện đã chọn'}
+          <button
+            type="button"
+            className={styles.linkButton}
+            onClick={() => {
+              // Lỗi theo dòng đang ép chỉ hiện đã chọn: bấm là xoá đánh dấu lỗi để quay về kết quả tìm.
+              if (rowErrors.size) {
+                setRowErrors(new Map());
+                setOnlyPicked(false);
+              } else setOnlyPicked((value) => !value);
+            }}
+          >
+            {onlyPicked || rowErrors.size ? 'Hiện kết quả tìm' : 'Chỉ hiện đã chọn'}
           </button>
           <button type="button" className={styles.linkButton} onClick={() => update(new Map())}>
             Bỏ chọn tất cả
@@ -302,7 +349,7 @@ export function MaterialPicker({
         loading={catalog.loading}
         scrollY={320}
         noun="mặt hàng"
-        rowClassName={(row) => (picked.has(row.id) ? local.rowPicked : '')}
+        rowClassName={(row) => (rowErrors.has(row.id) ? local.rowInvalid : picked.has(row.id) ? local.rowPicked : '')}
         rowSelection={{
           type: 'checkbox',
           selectedRowKeys: [...picked.keys()],

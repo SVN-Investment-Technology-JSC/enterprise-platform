@@ -33,7 +33,7 @@ export function OrderCreditCallout({ detail, onDecided }: { detail: SalesOrderDe
     try {
       const next = await decideOrderCredit(detail.id, decision, decision === 'reject' || comment ? { reason: comment } : {});
       onDecided(next);
-      toast.success(decision === 'approve' ? 'Đã duyệt vượt hạn mức; đơn được giữ hàng nếu đủ tồn.' : 'Đã từ chối; đơn về Nháp.');
+      toast.success(decision === 'approve' ? 'Đã duyệt vượt hạn mức; đơn được xác nhận và gửi phiếu yêu cầu xuất sang Kho.' : 'Đã từ chối; đơn về Nháp.');
     } catch (cause) {
       throw new Error(errorMessage(cause, 'Không thực hiện được thao tác.'));
     }

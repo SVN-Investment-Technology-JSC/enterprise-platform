@@ -170,13 +170,13 @@ function CustomerCodeSettings() {
   );
 }
 
-/** Hạn giữ hàng mặc định (Q12) và số ngày báo hợp đồng sắp hết hạn (CON-06). */
+/** Số ngày báo hợp đồng sắp hết hạn (CON-06). CRM không giữ hàng nên không còn cấu hình giữ hàng (Q-01). */
 function SalesSettingsPanel() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const form = useFormState({ holdDays: '', expiringDays: '' });
-  const [errors, setErrors] = useState<Partial<Record<'holdDays' | 'expiringDays', string>>>({});
+  const form = useFormState({ expiringDays: '' });
+  const [errors, setErrors] = useState<Partial<Record<'expiringDays', string>>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const { reset } = form;
@@ -185,7 +185,7 @@ function SalesSettingsPanel() {
     setLoadError(undefined);
     loadSalesSettings()
       .then((value) => {
-        reset({ holdDays: String(value.reservationHoldDays), expiringDays: String(value.contractExpiringDays) });
+        reset({ expiringDays: String(value.contractExpiringDays) });
         setLoaded(true);
       })
       .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được cấu hình hợp đồng, đơn bán.')));
@@ -193,7 +193,6 @@ function SalesSettingsPanel() {
 
   async function save() {
     const invalid = {
-      ...(form.values.holdDays.trim() ? {} : { holdDays: 'Vui lòng nhập số ngày giữ hàng.' }),
       ...(form.values.expiringDays.trim() ? {} : { expiringDays: 'Vui lòng nhập số ngày báo trước.' }),
     };
     setErrors(invalid);
@@ -201,8 +200,8 @@ function SalesSettingsPanel() {
     setSaving(true);
     setError(undefined);
     try {
-      const value = await saveSalesSettings({ reservationHoldDays: Number(form.values.holdDays), contractExpiringDays: Number(form.values.expiringDays) });
-      reset({ holdDays: String(value.reservationHoldDays), expiringDays: String(value.contractExpiringDays) });
+      const value = await saveSalesSettings({ contractExpiringDays: Number(form.values.expiringDays) });
+      reset({ expiringDays: String(value.contractExpiringDays) });
       toast.success('Đã lưu cấu hình hợp đồng, đơn bán.');
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được cấu hình.'));
@@ -233,11 +232,6 @@ function SalesSettingsPanel() {
         setError(undefined);
       }}
     >
-      <FormSection title="Giữ hàng">
-        <Field label="Giữ hàng mặc định (ngày)" help="Đơn có ngày giao dự kiến: giữ tới ngày đó + 2 ngày" error={errors.holdDays} wide>
-          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={form.values.holdDays} onChange={(value) => form.set('holdDays', value)} />
-        </Field>
-      </FormSection>
       <FormSection title="Cảnh báo hợp đồng">
         <Field label="Báo sắp hết hạn trước (ngày)" error={errors.expiringDays} wide>
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={form.values.expiringDays} onChange={(value) => form.set('expiringDays', value)} />

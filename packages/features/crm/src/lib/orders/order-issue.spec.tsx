@@ -156,7 +156,7 @@ describe('Yêu cầu xuất kho toàn bộ (PA1)', () => {
     renderDetail();
     fireEvent.click(await screen.findByRole('button', { name: /Yêu cầu xuất kho toàn bộ/ }));
     const dialog = screen.getByRole('dialog', { name: 'Yêu cầu xuất kho toàn bộ?' });
-    expect(within(dialog).getByRole('list', { name: 'Gửi Kho theo kho' }).textContent).toContain('Kho KHO-2: 1 dòng, 10 đơn vị');
+    expect(within(dialog).getByRole('list', { name: 'Phiếu yêu cầu xuất gửi Kho' }).textContent).toContain('Kho KHO-2: 1 dòng, 10 đơn vị');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi Kho' }));
     await waitFor(() => expect(mockApi.requestIssueAll).toHaveBeenCalledWith('o1', { revision: 4 }));
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(expect.stringContaining('Đã gửi Kho 1 đợt')));
@@ -189,29 +189,67 @@ describe('Yêu cầu xuất kho toàn bộ (PA1)', () => {
     expect(screen.queryByRole('button', { name: /Yêu cầu xuất kho toàn bộ/ })).toBeNull();
   });
 
-  it('xác nhận kèm tuỳ chọn "Xác nhận và yêu cầu xuất kho": xác nhận rồi gửi Kho với revision mới', async () => {
+  it('xác nhận đơn: hỏi lại bằng Popconfirm, một lần bấm; server tự gửi phiếu nên giao diện không gọi yêu cầu xuất', async () => {
     mockApi.getOrder.mockResolvedValue(order({ status: 'DRAFT' }));
-    mockApi.orderAction.mockResolvedValue(order({ status: 'CONFIRMED', revision: 5 }));
-    mockApi.requestIssueAll.mockResolvedValue({ order: order({ status: 'DELIVERING', revision: 7 }), requested: [], failed: [] });
+    mockApi.orderAction.mockResolvedValue(order({ status: 'CONFIRMED', revision: 6, deliveries: [delivery()] }));
     renderDetail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đơn' }));
-    const dialog = screen.getByRole('dialog', { name: 'Xác nhận đơn?' });
-    fireEvent.click(within(dialog).getByRole('checkbox'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận và yêu cầu xuất kho' }));
-    await waitFor(() => expect(mockApi.requestIssueAll).toHaveBeenCalledWith('o1', { revision: 5 }));
-    expect(mockApi.orderAction).toHaveBeenCalledWith('o1', 'confirm', { revision: 4 });
+    expect(await screen.findByRole('button', { name: 'Xác nhận đơn' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Xác nhận đơn?' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý: Xác nhận' }));
+    await waitFor(() => expect(mockApi.orderAction).toHaveBeenCalledWith('o1', 'confirm', { revision: 4 }));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(expect.stringContaining('phiếu yêu cầu xuất đã gửi Kho')));
+    expect(mockApi.requestIssueAll).not.toHaveBeenCalled();
   });
 
-  it('đơn sang Chờ duyệt hạn mức: không yêu cầu xuất kho, báo xuất sau khi được duyệt', async () => {
+  it('xác nhận xong mà phiếu chưa gửi được sang Kho: báo lỗi và nhắc bấm "Yêu cầu xuất kho toàn bộ"', async () => {
+    mockApi.getOrder.mockResolvedValue(order({ status: 'DRAFT' }));
+    mockApi.orderAction.mockResolvedValue(order({ status: 'CONFIRMED', revision: 5, deliveries: [] }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý: Xác nhận' }));
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(expect.stringContaining('chưa gửi được phiếu yêu cầu xuất sang Kho')));
+  });
+
+  it('đơn sang Chờ duyệt hạn mức: chưa có phiếu yêu cầu xuất, báo gửi Kho sau khi được duyệt', async () => {
     mockApi.getOrder.mockResolvedValue(order({ status: 'DRAFT' }));
     mockApi.orderAction.mockResolvedValue(order({ status: 'CREDIT_PENDING', revision: 5 }));
     renderDetail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đơn' }));
-    const dialog = screen.getByRole('dialog', { name: 'Xác nhận đơn?' });
-    fireEvent.click(within(dialog).getByRole('checkbox'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận và yêu cầu xuất kho' }));
-    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(expect.stringContaining('yêu cầu xuất kho sau khi được duyệt')));
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý: Xác nhận' }));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith(expect.stringContaining('gửi Kho sau khi được duyệt')));
     expect(mockApi.requestIssueAll).not.toHaveBeenCalled();
+  });
+});
+
+describe('Đơn không giữ hàng (Q-01, Q-10)', () => {
+  const noReservation = () =>
+    order({
+      warehouseCode: null,
+      lines: [stockLine({ reservedQuantity: 0, reservationStatus: null, warehouseCode: null })],
+    });
+
+  it('dòng hàng không có cột kho giữ hàng, cột giữ hàng; thông tin đơn không có kho, hạn giữ', async () => {
+    mockApi.getOrder.mockResolvedValue(noReservation());
+    renderDetail();
+    await screen.findByText('Dòng hàng');
+    expect(screen.queryByText('Kho giữ hàng')).toBeNull();
+    expect(screen.queryByText(/Giữ hàng/)).toBeNull();
+    expect(screen.queryByText('Hạn giữ hàng')).toBeNull();
+  });
+
+  it('hộp lập đợt giao không có ô chọn kho xuất', async () => {
+    mockApi.getOrder.mockResolvedValue(noReservation());
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: /Thêm đợt giao/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm đợt giao' });
+    expect(within(dialog).queryByText('Kho xuất')).toBeNull();
+    expect(within(dialog).queryByText('Kho giữ hàng')).toBeNull();
+  });
+
+  it('tóm tắt yêu cầu xuất toàn bộ: một nhóm gửi Kho, thủ kho chọn kho xuất', async () => {
+    mockApi.getOrder.mockResolvedValue(noReservation());
+    renderDetail();
+    fireEvent.click(await screen.findByRole('button', { name: /Yêu cầu xuất kho toàn bộ/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Yêu cầu xuất kho toàn bộ?' });
+    expect(within(dialog).getByRole('list', { name: 'Phiếu yêu cầu xuất gửi Kho' }).textContent).toContain('thủ kho chọn kho xuất');
   });
 });
 

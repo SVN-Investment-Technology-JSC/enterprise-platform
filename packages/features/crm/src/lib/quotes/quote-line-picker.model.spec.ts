@@ -4,6 +4,8 @@ import {
   buildLines,
   describeLineErrors,
   duplicatePicks,
+  hasNoWarehousePrice,
+  lineErrorsByMaterial,
   lineErrorsHint,
   lineErrorsOf,
   parseQuantity,
@@ -114,6 +116,23 @@ describe('chọn nhiều mặt hàng (TC-FB-01..04)', () => {
     expect(describeLineErrors(lineErrorsOf(cause), picked)).toEqual(['Dòng 2 (MH-b): Chưa có giá bán.']);
     expect(lineErrorsOf({ message: 'x' })).toEqual([]);
     expect(lineErrorsOf(undefined)).toEqual([]);
+  });
+});
+
+describe('đánh dấu lỗi theo mặt hàng', () => {
+  it('gắn câu lỗi vào đúng mặt hàng theo materialId, hoặc theo thứ tự dòng khi server không trả materialId', () => {
+    const picked = setPicked(empty, [a, b, c], true);
+    const byId = lineErrorsByMaterial([{ line: 3, materialId: 'b', code: 'PRICE_NOT_FOUND', message: 'Thiếu giá b' }], picked);
+    expect([...byId]).toEqual([['b', 'Thiếu giá b']]);
+    const byLine = lineErrorsByMaterial([{ line: 3, materialId: null, code: 'PRICE_NOT_FOUND', message: 'Thiếu giá c' }], picked);
+    expect([...byLine]).toEqual([['c', 'Thiếu giá c']]);
+    expect(lineErrorsByMaterial([{ line: 9, materialId: null, code: 'X', message: 'ngoài phạm vi' }], picked).size).toBe(0);
+  });
+
+  it('chỉ mặt hàng Kho khai giá rỗng (null) mới bị nhắc "chưa có giá"; undefined là chưa rõ', () => {
+    expect(hasNoWarehousePrice({ salePrice: null })).toBe(true);
+    expect(hasNoWarehousePrice({ salePrice: 0 })).toBe(false);
+    expect(hasNoWarehousePrice({})).toBe(false);
   });
 });
 

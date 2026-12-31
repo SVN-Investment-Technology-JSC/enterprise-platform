@@ -612,10 +612,12 @@ export interface ConvertQuoteResult {
 
 /** Cấu hình Bán hàng của GĐ4. */
 export interface SalesSettings {
-  /** Hạn giữ hàng mặc định (ngày) từ lúc xác nhận đơn (Q12). */
+  /** Không còn dùng cho đơn mới: CRM không giữ hàng (Q-01). Giữ lại để tương thích với bản ghi cũ. */
   readonly reservationHoldDays: number;
   /** Báo hợp đồng sắp hết hạn trước số ngày này (CON-06). */
   readonly contractExpiringDays: number;
+  /** Không còn dùng: xác nhận đơn không giữ hàng nên không chặn khi thiếu tồn; Kho xử lý thiếu hàng ở phiếu yêu cầu xuất (Q-09). */
+  readonly allowShortageConfirm: boolean;
 }
 
 /** Một kho của phân hệ Kho để chọn kho xuất (`GET v1/catalog/warehouses`, T4-19). */

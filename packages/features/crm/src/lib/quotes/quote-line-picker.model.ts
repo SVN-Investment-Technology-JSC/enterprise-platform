@@ -141,6 +141,23 @@ export function describeLineErrors(errors: readonly QuoteLineError[], picked: Pi
   });
 }
 
+/**
+ * Lỗi theo mặt hàng (id mặt hàng, câu lỗi) để đánh dấu ngay trên dòng của bảng chọn. Số dòng lỗi (`entry.line`, tính từ
+ * 1) là thứ tự trong lô đã gửi, cũng là thứ tự chọn; ưu tiên `materialId` server trả về khi khớp mặt hàng đã chọn.
+ */
+export function lineErrorsByMaterial(errors: readonly QuoteLineError[], picked: PickedMap): ReadonlyMap<string, string> {
+  const order = [...picked.values()];
+  const result = new Map<string, string>();
+  for (const entry of errors) {
+    const id = picked.has(entry.materialId ?? '') ? (entry.materialId as string) : order[entry.line - 1]?.material.id;
+    if (id && !result.has(id)) result.set(id, entry.message);
+  }
+  return result;
+}
+
+/** Mặt hàng Kho chưa khai giá bán (`null`; `undefined` là Kho chưa trả giá nên không kết luận). */
+export const hasNoWarehousePrice = (material: Pick<CrmCatalogMaterial, 'salePrice'>): boolean => material.salePrice === null;
+
 /** Gợi ý cách xử lý khi có dòng chưa có giá bán (`PRICE_NOT_FOUND`); không có lỗi loại này thì không gợi ý. */
 export function lineErrorsHint(errors: readonly QuoteLineError[]): string | undefined {
   return errors.some((entry) => entry.code === 'PRICE_NOT_FOUND')

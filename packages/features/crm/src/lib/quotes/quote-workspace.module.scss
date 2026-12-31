@@ -611,6 +611,20 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   background: var(--ept-neutral-100, #eff6ff) !important;
 }
 
+// Dòng mặt hàng bị server từ chối khi thêm (ví dụ chưa có giá): nền đỏ nhạt, câu lỗi ngay dưới ô đơn giá.
+.rowInvalid > td {
+  background: var(--ept-danger-50, #fef2f2) !important;
+}
+
+.rowErrorText {
+  display: block;
+  margin-top: 2px;
+  color: var(--ept-danger-700, #b91c1c);
+  font-size: var(--fs-small, 12px);
+  line-height: 1.3;
+  white-space: normal;
+}
+
 .pickerBar {
   display: flex;
   flex-wrap: wrap;

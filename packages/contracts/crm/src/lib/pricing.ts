@@ -264,6 +264,11 @@ export interface PriceListSyncResult {
   readonly removed: number;
   /** Mặt hàng Kho chưa có đơn vị tính, không đưa vào bảng giá. */
   readonly skippedWithoutUnit: number;
+  /**
+   * Mặt hàng còn dùng ở Kho nhưng chưa khai giá bán: vẫn vào bảng giá (đơn giá rỗng), cần nhập giá (bảng theo tỷ lệ: giá
+   * tay) hoặc nhập đơn giá ghi đè khi báo giá. Server cũ không trả trường này.
+   */
+  readonly missingPrice?: number;
   /** Số bảng theo tỷ lệ đã tính lại. */
   readonly derivedListsUpdated: number;
   /** Dòng giá tay ở bảng theo tỷ lệ bị bỏ vì mặt hàng không còn ở Kho. */

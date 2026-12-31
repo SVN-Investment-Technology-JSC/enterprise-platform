@@ -277,45 +277,47 @@ export function canCancelIssue(order: Pick<SalesOrderDetail, 'status'>, delivery
   return ['DELIVERING', 'PARTIAL', 'CONFIRMED'].includes(order.status) && delivery.status === 'REQUESTED' && !!delivery.issueDocumentId;
 }
 
-/** Một kho trong bản tóm tắt "Yêu cầu xuất kho toàn bộ". */
+/** Một nhóm trong bản tóm tắt "Yêu cầu xuất kho toàn bộ". */
 export interface IssueAllWarehouse {
-  /** Rỗng: phần chỉ có dịch vụ (không qua Kho). */
+  /** Kho giữ hàng (đơn cũ); rỗng khi chưa chọn kho (đơn không giữ hàng: Kho chọn kho xuất) hoặc là phần dịch vụ. */
   readonly warehouseCode: string | null;
+  /** Phần chỉ có dịch vụ (không qua Kho). */
+  readonly service: boolean;
   readonly lines: number;
   readonly quantity: number;
 }
 
 /**
- * Tóm tắt những gì "Yêu cầu xuất kho toàn bộ" sẽ gửi, theo kho: đợt Kế hoạch có sẵn (kho của đợt, chưa chọn thì kho
- * giữ hàng của dòng) và phần chưa lập đợt (kho giữ hàng của dòng). Server chia đợt và kiểm phần giữ lại; đây chỉ để
- * người dùng xem trước. Rỗng là không còn gì để yêu cầu xuất.
+ * Tóm tắt những gì "Yêu cầu xuất kho toàn bộ" sẽ gửi: đợt Kế hoạch có sẵn và phần chưa lập đợt. Đơn cũ đã giữ hàng chia
+ * theo kho giữ hàng của dòng; đơn không giữ hàng chỉ có một nhóm hàng chưa chọn kho (Kho chọn kho xuất). Server chia đợt
+ * và kiểm lại; đây chỉ để người dùng xem trước. Rỗng là không còn gì để yêu cầu xuất.
  */
 export function issueAllSummary(order: Pick<SalesOrderDetail, 'warehouseCode' | 'lines' | 'deliveries'>): IssueAllWarehouse[] {
   const byId = new Map(order.lines.map((line) => [line.id, line]));
+  const SERVICE_KEY = '\u0000service';
   const totals = new Map<string, { lines: Set<string>; quantity: number }>();
-  const add = (warehouse: string | null, lineId: string, quantity: number) => {
+  const add = (key: string, lineId: string, quantity: number) => {
     if (quantity <= 0) return;
-    const key = warehouse ?? '';
     const entry = totals.get(key) ?? { lines: new Set<string>(), quantity: 0 };
     entry.lines.add(lineId);
     entry.quantity = Math.round((entry.quantity + quantity) * 1000) / 1000;
     totals.set(key, entry);
   };
-  const warehouseOf = (lineId: string) => {
+  const keyOf = (lineId: string, deliveryWarehouse: string | null) => {
     const line = byId.get(lineId);
-    return !line || line.materialKind === 'SERVICE' ? null : lineWarehouseCode(line, order.warehouseCode);
+    if (!line || line.materialKind === 'SERVICE') return SERVICE_KEY;
+    return deliveryWarehouse ?? lineWarehouseCode(line, order.warehouseCode) ?? '';
   };
   for (const delivery of order.deliveries) {
     if (delivery.status !== 'PLANNED') continue;
-    for (const line of delivery.lines) {
-      const stock = byId.get(line.orderLineId)?.materialKind !== 'SERVICE';
-      add(stock ? (delivery.warehouseCode ?? warehouseOf(line.orderLineId)) : null, line.orderLineId, line.plannedQuantity);
-    }
+    for (const line of delivery.lines) add(keyOf(line.orderLineId, delivery.warehouseCode), line.orderLineId, line.plannedQuantity);
   }
-  for (const line of order.lines) add(warehouseOf(line.id), line.id, line.quantity - line.plannedQuantity);
+  for (const line of order.lines) add(keyOf(line.id, null), line.id, line.quantity - line.plannedQuantity);
+  const rank = (key: string) => (key === SERVICE_KEY ? 2 : key === '' ? 1 : 0);
   return [...totals.entries()]
-    .map(([warehouse, entry]) => ({ warehouseCode: warehouse || null, lines: entry.lines.size, quantity: entry.quantity }))
-    .sort((left, right) => (left.warehouseCode === null ? 1 : right.warehouseCode === null ? -1 : left.warehouseCode.localeCompare(right.warehouseCode)));
+    .map(([key, entry]) => ({ key, warehouseCode: key === SERVICE_KEY || key === '' ? null : key, service: key === SERVICE_KEY, lines: entry.lines.size, quantity: entry.quantity }))
+    .sort((left, right) => rank(left.key) - rank(right.key) || (left.warehouseCode ?? '').localeCompare(right.warehouseCode ?? ''))
+    .map((entry) => ({ warehouseCode: entry.warehouseCode, service: entry.service, lines: entry.lines, quantity: entry.quantity }));
 }
 
 /** Nút "Yêu cầu xuất kho toàn bộ": đơn đã xác nhận, chưa giao đủ, còn số lượng để gửi Kho. */

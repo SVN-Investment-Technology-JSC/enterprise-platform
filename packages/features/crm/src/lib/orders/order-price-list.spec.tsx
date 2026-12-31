@@ -50,14 +50,11 @@ jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
   ),
 }));
 jest.mock('../components/warehouse-select', () => ({ WarehouseSelect: () => null }));
-// Hộp chọn mặt hàng thay bằng nút trả về sẵn một mặt hàng kèm thuế suất sửa tay.
-jest.mock('../components/material-picker', () => ({
-  MaterialPickerDialog: ({ onPick, withOverridePrice }: { onPick: (picked: unknown) => Promise<void>; withOverridePrice?: boolean }) => (
-    <div role="dialog" aria-label="Thêm dòng đơn" data-override-price={String(Boolean(withOverridePrice))}>
-      <button
-        type="button"
-        onClick={() => void onPick({ material: { id: 'm9', code: 'VT-09' }, quantity: 2, unitPrice: null, vatRate: null, overrideVatRate: 8.5 })}
-      >
+// Hộp thêm dòng thay bằng nút trả về sẵn một dòng kèm thuế suất sửa tay.
+jest.mock('./order-line-picker', () => ({
+  OrderLinePickerDialog: ({ onAdd, withPrice }: { onAdd: (lines: unknown[]) => Promise<string | undefined>; withPrice: boolean }) => (
+    <div role="dialog" aria-label="Thêm dòng đơn" data-with-price={String(withPrice)}>
+      <button type="button" onClick={() => void onAdd([{ materialId: 'm9', quantity: 2, overrideUnitPrice: null, overrideVatRate: 8.5 }])}>
         Chọn VT-09
       </button>
     </div>
@@ -243,13 +240,13 @@ describe('Bảng giá ở đơn bán (C5.1, C5.2)', () => {
     const { unmount } = render(<OrderDetail orderId="o1" onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenContract={jest.fn()} onOpenQuote={jest.fn()} />);
     await screen.findByText('Dòng hàng');
     fireEvent.click(addLine());
-    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-override-price')).toBe('false');
+    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-with-price')).toBe('false');
     unmount();
     mockApi.getOrder.mockResolvedValue(draft(false));
     render(<OrderDetail orderId="o1" onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenContract={jest.fn()} onOpenQuote={jest.fn()} />);
     await screen.findByText('Dòng hàng');
     fireEvent.click(addLine());
-    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-override-price')).toBe('true');
+    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-with-price')).toBe('true');
   });
 
   it('đơn Nháp từ hợp đồng có dòng vượt số lượng hợp đồng: hiện hộp cảnh báo nêu mặt hàng', async () => {

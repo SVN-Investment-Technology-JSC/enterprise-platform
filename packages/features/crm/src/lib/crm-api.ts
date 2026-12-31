@@ -561,7 +561,7 @@ export const loadWarehouses = (codes: readonly string[] = []) =>
   request<CrmWarehouseOption[]>(`/catalog/warehouses${toQuery({ codes: codes.join(',') })}`, { cache: 'no-store' });
 export const convertQuote = (quoteId: string) => send<ConvertQuoteResult>('POST', `/quotes/${encodeURIComponent(quoteId)}/convert`);
 export const loadSalesSettings = () => request<SalesSettings>('/sales-settings', { cache: 'no-store' });
-export const saveSalesSettings = (body: SalesSettings) => send<SalesSettings>('PUT', '/sales-settings', body);
+export const saveSalesSettings = (body: Partial<SalesSettings>) => send<SalesSettings>('PUT', '/sales-settings', body);
 
 // Công nợ, thu tiền, điều chỉnh, hạn mức (GĐ5)
 export const loadAging = (query: ReceivableAgingQuery) =>

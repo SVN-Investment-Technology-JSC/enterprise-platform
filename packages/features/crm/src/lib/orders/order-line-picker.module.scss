@@ -1,0 +1,48 @@
+// Ô nhập của bảng chọn dòng đơn: ô thiếu hoặc sai dữ liệu viền đỏ, nền đỏ nhạt.
+.invalidInput {
+  border-color: var(--ept-danger-500, #dc2626) !important;
+  background: var(--ept-danger-50, #fef2f2) !important;
+
+  &:focus {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-danger-500, #dc2626) 20%, transparent) !important;
+  }
+}
+
+.rowInvalid > td {
+  background: var(--ept-danger-50, #fef2f2) !important;
+}
+
+.rowPicked > td {
+  background: var(--ept-neutral-100, #eff6ff) !important;
+}
+
+.errorList {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cell {
+  display: block;
+  min-width: 0;
+}
+
+.cellError {
+  display: block;
+  margin-top: 2px;
+  color: var(--ept-danger-700, #b91c1c);
+  font-size: var(--fs-small, 12px);
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.sectionTitle {
+  margin: 12px 0 6px;
+  font-size: var(--fs-body, 14px);
+  font-weight: 600;
+}
+
+// Vùng "đã chọn" luôn cao bằng nhau dù chưa chọn, chọn 1 hay nhiều mặt hàng; quá thì cuộn trong bảng.
+.selectedArea {
+  height: 270px;
+  overflow: hidden;
+}

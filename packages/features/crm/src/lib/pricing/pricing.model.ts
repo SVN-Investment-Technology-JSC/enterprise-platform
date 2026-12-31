@@ -146,6 +146,7 @@ export function syncResultMessage(result: PriceListSyncResult): string {
   const parts = [`thêm ${result.added}`, `cập nhật ${result.updated}`, `bỏ ${result.removed} dòng`];
   let message = `Đã đồng bộ bảng giá mặc định: ${parts.join(', ')}.`;
   if (result.skippedWithoutUnit) message += ` Bỏ qua ${result.skippedWithoutUnit} mặt hàng chưa có đơn vị tính ở Kho.`;
+  if (result.missingPrice) message += ` Có ${result.missingPrice} mặt hàng chưa có giá bán ở Kho: cần nhập giá (lọc "Chưa có giá" ở dòng giá) hoặc nhập đơn giá ghi đè khi báo giá.`;
   if (result.derivedListsUpdated) message += ` Đã tính lại ${result.derivedListsUpdated} bảng giá theo tỷ lệ.`;
   if (result.manualPricesRemoved) message += ` Bỏ ${result.manualPricesRemoved} giá tay của mặt hàng không còn ở Kho.`;
   return message;

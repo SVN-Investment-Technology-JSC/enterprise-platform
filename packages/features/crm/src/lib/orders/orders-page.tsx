@@ -17,7 +17,6 @@ import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
-import { WarehouseSelect } from '../components/warehouse-select';
 import { createOrder, errorMessage, listContracts, listCustomers, listOrders } from '../crm-api';
 import { labelOptions, useCrm } from '../crm-context';
 import { ORDER_STATUS_TONE } from '../fulfillment.model';
@@ -222,7 +221,6 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
   const [contracts, setContracts] = useState<readonly ContractSummary[]>([]);
   const [contractId, setContractId] = useState('');
   const [customerId, setCustomerId] = useState('');
-  const [warehouseCode, setWarehouseCode] = useState('');
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [note, setNote] = useState('');
@@ -233,7 +231,7 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
   const priceDate = todayInVietnam();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const dirty = Boolean(contractId || customerId || warehouseCode || expectedDeliveryDate || deliveryAddress.trim() || note.trim() || priceListId);
+  const dirty = Boolean(contractId || customerId || expectedDeliveryDate || deliveryAddress.trim() || note.trim() || priceListId);
   const contract = contracts.find((item) => item.id === contractId);
 
   useEffect(() => {
@@ -257,7 +255,6 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
         contractId: contractId || null,
         customerId: contractId ? null : customerId,
         priceListId,
-        warehouseCode: warehouseCode.trim() || null,
         expectedDeliveryDate: expectedDeliveryDate || null,
         deliveryAddress: deliveryAddress.trim() || null,
         note: note.trim() || null,
@@ -341,10 +338,7 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
             }}
           />
         </Field>
-        <Field label="Kho giữ hàng mặc định" help="Bỏ trống: dùng kho của hợp đồng (nếu có)">
-          <WarehouseSelect value={warehouseCode} onChange={(code) => setWarehouseCode(code ?? '')} placeholder="Chọn kho mặc định" />
-        </Field>
-        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Ngày khách cần nhận hàng; Kho dùng làm hạn giao của phiếu yêu cầu xuất">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
         <Field label="Địa chỉ giao" wide>

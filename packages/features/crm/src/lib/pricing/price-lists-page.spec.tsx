@@ -249,6 +249,20 @@ describe('Trang bảng giá (C2)', () => {
     expect(mockApi.setPriceListVatRate).not.toHaveBeenCalled();
   });
 
+  it('bảng có mặt hàng chưa có giá: nhắc số lượng, nhãn "Chưa có giá" trên dòng, lọc "Chưa có giá" chỉ còn dòng đó', async () => {
+    render(<PriceListsPage />);
+    await within(listTable()).findByText('BG-MAC-DINH');
+    await openList('BG-MAC-DINH');
+    const table = itemsTable();
+    expect(within(table).getByRole('status').textContent).toContain('1 mặt hàng chưa có giá');
+    expect(within(table).getByRole('status').textContent).toContain('đồng bộ lại');
+    expect(itemRow('M4').textContent).toContain('Chưa có giá');
+    expect(itemRow('M1').textContent).not.toContain('Chưa có giá');
+    fireEvent.click(within(table).getByRole('radio', { name: /Chưa có giá/ }));
+    expect(within(table).queryByText('M1')).toBeNull();
+    expect(within(table).getByText('M4')).toBeTruthy();
+  });
+
   it('C2.8: bảng theo tỷ lệ "Nhập thuế suất tay" "8,5" gửi 8.5; "abc", 101, "8,555" báo lỗi tại ô, không gửi; dòng có nhãn "Thuế suất tay"', async () => {
     mockApi.setPriceListVatRate.mockResolvedValue(
       detail(DERIVED, [item('1', { price: 12_962, priceMode: 'RATIO', vatRate: 8.5, vatManual: true }), DERIVED_ITEMS[1]]),

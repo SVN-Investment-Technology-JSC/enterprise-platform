@@ -424,7 +424,7 @@ export function PriceListDialog({
 }
 
 type ItemDialog = { readonly kind: 'add' } | { readonly kind: 'edit' | 'manual' | 'vat'; readonly item: PriceListItem };
-type ItemFilter = 'all' | 'manual' | 'vat';
+type ItemFilter = 'all' | 'manual' | 'vat' | 'noPrice';
 
 const ITEM_PAGE_SIZE = 50;
 
@@ -474,6 +474,7 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
           <span className={styles.cellWithPill}>
             {value}
             {row.sourceActive === false ? <StatusPill tone="neutral">Ngừng dùng ở Kho</StatusPill> : null}
+            {row.price === null ? <StatusPill tone="warning">Chưa có giá</StatusPill> : null}
           </span>
         ),
       },
@@ -591,9 +592,11 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
     return items.filter(
       (row) =>
         (!words || `${row.materialCode} ${row.materialName}`.toLocaleLowerCase('vi-VN').includes(words)) &&
-        (filter === 'all' || (filter === 'manual' ? row.priceMode === 'MANUAL' : row.vatManual)),
+        (filter === 'all' ||
+          (filter === 'manual' ? row.priceMode === 'MANUAL' : filter === 'noPrice' ? row.price === null : row.vatManual)),
     );
   }, [items, search, filter]);
+  const noPriceCount = useMemo(() => items.filter((row) => row.price === null).length, [items]);
   const sorted = useMemo(() => sortRows(filtered, sort, itemSortValue), [filtered, sort]);
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
   const current = Math.min(page, pageCount);
@@ -641,7 +644,7 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
           placeholder="Tìm theo mã, tên mặt hàng…"
           aria-label="Tìm dòng giá"
         />
-        {listType === 'DERIVED' ? (
+        {listType === 'DERIVED' || noPriceCount > 0 ? (
           <ChipGroup<ItemFilter>
             aria-label="Lọc dòng giá"
             value={filter}
@@ -651,12 +654,27 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
             }}
             options={[
               { value: 'all', label: 'Tất cả', count: items.length },
-              { value: 'manual', label: 'Giá tay', count: items.filter((row) => row.priceMode === 'MANUAL').length },
-              { value: 'vat', label: VAT_MANUAL_TAG, count: items.filter((row) => row.vatManual).length },
+              ...(listType === 'DERIVED'
+                ? [
+                    { value: 'manual' as const, label: 'Giá tay', count: items.filter((row) => row.priceMode === 'MANUAL').length },
+                    { value: 'vat' as const, label: VAT_MANUAL_TAG, count: items.filter((row) => row.vatManual).length },
+                  ]
+                : []),
+              { value: 'noPrice' as const, label: 'Chưa có giá', count: noPriceCount },
             ]}
           />
         ) : null}
       </FilterBar>
+      {noPriceCount > 0 ? (
+        <p className={styles.warning} role="status">
+          {noPriceCount.toLocaleString('vi-VN')} mặt hàng chưa có giá.{' '}
+          {listType === 'DERIVED'
+            ? 'Dùng "Nhập giá tay" ở từng dòng để điền giá; chưa điền thì khi báo giá phải nhập "Đơn giá ghi đè".'
+            : listType === 'DEFAULT'
+              ? 'Giá lấy từ Kho: nhập giá bán ở màn Hàng hóa của Kho rồi đồng bộ lại. Chưa có giá thì khi báo giá phải nhập "Đơn giá ghi đè".'
+              : 'Sửa dòng để điền giá; chưa điền thì khi báo giá phải nhập "Đơn giá ghi đè".'}
+        </p>
+      ) : null}
       <DataTable<PriceListItem>
         tableId={`crm.settings.price-list-items.${listType ?? 'any'}`}
         aria-label="Bảng dòng giá"

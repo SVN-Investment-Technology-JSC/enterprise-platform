@@ -128,9 +128,14 @@ describe('yêu cầu xuất kho toàn bộ, huỷ yêu cầu xuất', () => {
       ] as unknown as DeliveryPlan[],
     };
     expect(issueAllSummary(order)).toEqual([
-      { warehouseCode: 'KHO-1', lines: 1, quantity: 3 },
-      { warehouseCode: 'KHO-2', lines: 1, quantity: 10 },
-      { warehouseCode: null, lines: 1, quantity: 1 },
+      { warehouseCode: 'KHO-1', service: false, lines: 1, quantity: 3 },
+      { warehouseCode: 'KHO-2', service: false, lines: 1, quantity: 10 },
+      { warehouseCode: null, service: true, lines: 1, quantity: 1 },
+    ]);
+    // Đơn không giữ hàng, không kho mặc định: hàng vào một nhóm chưa chọn kho, tách khỏi dịch vụ.
+    expect(issueAllSummary({ warehouseCode: null, lines: [stock('a', null, 5), service('s', 1)], deliveries: [] })).toEqual([
+      { warehouseCode: null, service: false, lines: 1, quantity: 5 },
+      { warehouseCode: null, service: true, lines: 1, quantity: 1 },
     ]);
     expect(canRequestIssueAll({ ...order, status: 'CONFIRMED' })).toBe(true);
     expect(canRequestIssueAll({ ...order, status: 'DRAFT' })).toBe(false);
