@@ -23,6 +23,18 @@ describe('quyền Kho, Bảo trì, Tài chính: bao hàm quyền vào phân hệ
     expect(tenantActionHeld(['inventory.manage'], 'inventory.cost.read')).toBe(true);
   });
 
+  it('inventory.material.write: chỉ kéo theo quyền vào Kho; quản lý kho có sẵn', () => {
+    expect(expandTenantActions(['inventory.material.write']).sort()).toEqual(['inventory.material.write', 'inventory.read']);
+    expect(tenantActionHeld(['inventory.manage'], 'inventory.material.write')).toBe(true);
+    expect(tenantActionHeld(['inventory.transaction.write', 'inventory.document.approve', 'inventory.cost.write'], 'inventory.material.write')).toBe(false);
+  });
+
+  it('inventory.asset.write: chỉ kéo theo quyền vào Kho; quản lý kho có sẵn; quyền Bảo trì không kéo theo', () => {
+    expect(expandTenantActions(['inventory.asset.write']).sort()).toEqual(['inventory.asset.write', 'inventory.read']);
+    expect(tenantActionHeld(['inventory.manage'], 'inventory.asset.write')).toBe(true);
+    expect(tenantActionHeld(['maintenance.manage', 'inventory.material.write', 'inventory.transaction.write'], 'inventory.asset.write')).toBe(false);
+  });
+
   it('inventory.cost.write: sửa giá nhập, giá vốn gồm xem giá vốn; quản lý kho có sẵn; xem giá vốn hay ghi phát sinh thì không kéo theo quyền sửa', () => {
     expect(tenantActionHeld(['inventory.cost.write'], 'inventory.cost.read')).toBe(true);
     expect(tenantActionHeld(['inventory.cost.write'], 'inventory.read')).toBe(true);

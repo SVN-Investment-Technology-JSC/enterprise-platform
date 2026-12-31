@@ -54,6 +54,57 @@ describe('inventory module capabilities', () => {
     const { guard, context } = setup(['inventory.read', 'inventory.transaction.write'], '/materials');
     await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
   });
+  it('inventory.material.write: tạo, nhập Excel, sửa mã được; không duyệt chứng từ, xoá mã hay sửa danh mục khác', async () => {
+    const held = ['inventory.material.write'];
+    for (const [method, path] of [['POST', '/materials'], ['POST', '/materials/import'], ['PATCH', '/materials/VT-001']]) {
+      const allowed = setup(held, path, method);
+      await expect(allowed.guard.canActivate(allowed.context)).resolves.toBe(true);
+      expect(allowed.request.inventoryActor).toMatchObject({
+        canManage: false, canWriteMaterials: true, canApproveDocuments: false, canWriteTransactions: false, canWriteCost: false,
+      });
+      const denied = setup(['inventory.transaction.write'], path, method);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({
+        status: 403, response: { message: 'Bạn không có quyền tạo, sửa mã vật tư.' },
+      });
+      const manager = setup(['inventory.manage'], path, method);
+      await expect(manager.guard.canActivate(manager.context)).resolves.toBe(true);
+      expect(manager.request.inventoryActor).toMatchObject({ canManage: true, canWriteMaterials: true });
+    }
+    for (const [method, path] of [
+      ['POST', '/stock-documents/abc/approve'], ['POST', '/stock-documents'], ['POST', '/stocktakes/abc/approve'],
+      ['DELETE', '/materials/VT-001'], ['DELETE', '/materials/VT-001/permanent'],
+      ['PUT', '/materials/VT-001/storage-locations/KHO-A'], ['POST', '/assets'], ['PATCH', '/items/VT-001'], ['PUT', '/settings/catalog.trade'],
+    ]) {
+      const denied = setup(held, path, method);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({ status: 403 });
+    }
+  });
+  it('inventory.asset.write: khai, sửa thiết bị, phụ tùng, tài liệu được; không thanh lý, lắp tháo hay sửa danh mục khác', async () => {
+    const held = ['inventory.asset.write'];
+    for (const [method, path] of [
+      ['POST', '/assets'], ['PATCH', '/assets/TB-001'], ['POST', '/assets/TB-001/documents'],
+      ['POST', '/assets/TB-001/spare-parts'], ['DELETE', '/assets/TB-001/spare-parts/bom-1'],
+    ]) {
+      const allowed = setup(held, path, method);
+      await expect(allowed.guard.canActivate(allowed.context)).resolves.toBe(true);
+      expect(allowed.request.inventoryActor).toMatchObject({
+        canManage: false, canWriteAssets: true, canWriteMaterials: false, canWriteTransactions: false, canApproveDocuments: false, canWriteCost: false,
+      });
+      const denied = setup(['inventory.transaction.write', 'inventory.material.write'], path, method);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({
+        status: 403, response: { message: 'Bạn không có quyền khai, sửa thiết bị.' },
+      });
+      const manager = setup(['inventory.manage'], path, method);
+      await expect(manager.guard.canActivate(manager.context)).resolves.toBe(true);
+    }
+    for (const [method, path] of [
+      ['DELETE', '/assets/TB-001'], ['DELETE', '/assets/TB-001/documents/d1'], ['POST', '/items/TB-001/install'], ['POST', '/items/TB-001/return'],
+      ['PATCH', '/items/TB-001'], ['POST', '/custody/assign'], ['POST', '/materials'], ['POST', '/warehouses'], ['PUT', '/settings/catalog.asset'],
+    ]) {
+      const denied = setup(held, path, method);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({ status: 403 });
+    }
+  });
   it('allows read requests without write capabilities', async () => {
     const { guard, context, request } = setup(['inventory.read'], '/materials', 'GET');
     await expect(guard.canActivate(context)).resolves.toBe(true);

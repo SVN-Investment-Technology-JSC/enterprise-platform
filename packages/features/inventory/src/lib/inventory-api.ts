@@ -160,6 +160,10 @@ async function requestReal<T>(path: string, init?: RequestInit): Promise<T> {
 export interface InventoryWorkspace {
   readonly permissions?: {
     canManage: boolean;
+    /** Tạo, nhập Excel, sửa mã vật tư; máy chủ cũ chưa trả cờ này thì suy theo `canManage`. */
+    canWriteMaterials?: boolean;
+    /** Khai, sửa hồ sơ thiết bị; máy chủ cũ chưa trả cờ này thì suy theo `canManage`. */
+    canWriteAssets?: boolean;
     canDeleteMaterial?: boolean;
     canWriteTransactions: boolean;
     canWriteQuality?: boolean;

@@ -54,6 +54,7 @@ export function AssetTree({
   onBulkReturn,
   onMove,
   onAddAsset,
+  onDeclareAsset,
 }: {
   assets: readonly Asset[];
   installed?: readonly InstalledMaterial[];
@@ -68,6 +69,8 @@ export function AssetTree({
   onRename?: (asset: Asset, name: string) => void;
   onMove?: (asset: Asset, parentCode: string | null) => void;
   onAddAsset?: (parentCode?: string) => void;
+  /** Khai thiết bị mới không lấy từ kho (ví dụ thiết bị của khách). */
+  onDeclareAsset?: () => void;
 }) {
   const [query, setQuery] = useState('');
   /** Trạng thái mở hộp thoại Danh mục thiết bị (dạng bảng). */
@@ -161,6 +164,18 @@ export function AssetTree({
             {formatNumber(nodes.length)} vị trí / thiết bị{query.trim() ? ` khớp tìm kiếm (tổng ${formatNumber(assets.length)})` : ''}
           </span>
         </div>
+        {onDeclareAsset ? (
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="whitespace-nowrap"
+            title="Khai thiết bị mới, không xuất từ kho"
+            onClick={onDeclareAsset}
+          >
+            Khai thiết bị
+          </Button>
+        ) : null}
         {onAddAsset ? (
           <Button
             type="button"

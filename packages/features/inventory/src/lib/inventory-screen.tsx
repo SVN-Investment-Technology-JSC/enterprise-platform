@@ -313,6 +313,8 @@ export function InventoryScreen() {
   }, []);
   const [workspace, setWorkspace] = useState<InventoryWorkspace>();
   const canManage = workspace?.permissions?.canManage ?? false;
+  const canWriteMaterials = workspace?.permissions?.canWriteMaterials ?? canManage;
+  const canWriteAssets = workspace?.permissions?.canWriteAssets ?? canManage;
   const canWriteTransactions = workspace?.permissions?.canWriteTransactions ?? false;
   const canWriteQuality = workspace?.permissions?.canWriteQuality ?? false;
   const canApproveDocuments = workspace?.permissions?.canApproveDocuments ?? false;
@@ -324,6 +326,7 @@ export function InventoryScreen() {
   const uiPermissions = useMemo(
     () => ({
       canManage,
+      canWriteAssets,
       canWriteTransactions,
       canWriteQuality,
       canApproveDocuments,
@@ -333,7 +336,7 @@ export function InventoryScreen() {
       canReadCost,
       canWriteCost,
     }),
-    [canManage, canWriteTransactions, canWriteQuality, canApproveDocuments, canReverseDocuments, canCreateStocktake, canApproveStocktake, canReadCost, canWriteCost],
+    [canManage, canWriteAssets, canWriteTransactions, canWriteQuality, canApproveDocuments, canReverseDocuments, canCreateStocktake, canApproveStocktake, canReadCost, canWriteCost],
   );
   const [ledger, setLedger] = useState<InventoryLedgerRow[]>();
   const [reservations, setReservations] = useState<InventoryReservationRow[]>();
@@ -588,8 +591,11 @@ export function InventoryScreen() {
       }
 
       // Check mixed-operation forms before the first write, not after posting stock.
-      if (!canManage && (movement.targetAssetCode || lineItems.some((item) => item.newMaterial || (movement.kind === 'receipt' && item.serialNumbers?.length)))) {
-        throw new Error('Tạo mã vật tư, khai sê-ri và xuất lắp đặt cần quyền quản lý kho. Chưa ghi giao dịch.');
+      if (!canManage && (movement.targetAssetCode || (movement.kind === 'receipt' && lineItems.some((item) => item.serialNumbers?.length)))) {
+        throw new Error('Khai sê-ri và xuất lắp đặt cần quyền quản lý kho. Chưa ghi giao dịch.');
+      }
+      if (!canWriteMaterials && lineItems.some((item) => item.newMaterial)) {
+        throw new Error('Tạo mã vật tư cần quyền tạo, sửa mã vật tư. Chưa ghi giao dịch.');
       }
 
       // Mã mới phải tồn tại TRƯỚC khi ghi phiếu — phiếu tham chiếu theo mã.
@@ -1332,7 +1338,6 @@ export function InventoryScreen() {
           {form === 'asset' || form === 'asset_root' ? (
             <AssetForm
               assets={workspace.assets}
-              materials={workspace.materials}
               defaultParentCode={newAssetParent ?? selectedAsset?.code}
               isRootOnly={form === 'asset_root'}
               busy={busy}
@@ -1344,7 +1349,7 @@ export function InventoryScreen() {
                 perform(async () => {
                   const created = await createAsset(input);
                   setNewAssetParent(undefined);
-                  return `Đã thêm vật tư ${created.code}.`;
+                  return `Đã khai thiết bị ${created.code}.`;
                 }, { rethrow: true })
               }
             />
@@ -1654,6 +1659,7 @@ export function InventoryScreen() {
               {stockSubTab === 'goods' ? (
                 <TradeItemsPage
                   canManage={canManage}
+                  canWriteMaterials={canWriteMaterials}
                   canDeleteMaterial={workspace.permissions?.canDeleteMaterial}
                   warehouses={workspace.warehouses}
                   stock={workspace.stock}
@@ -1671,7 +1677,7 @@ export function InventoryScreen() {
                   materials={workspace.materials}
                   warehouses={workspace.warehouses}
                   stock={workspace.stock}
-                  canManage={canManage}
+                  canWriteMaterials={canWriteMaterials}
                   categories={settings?.['catalog.trade']?.value.goodsCategories}
                   needOrderRequested={hashAsset === NEED_ORDER_HASH}
                   focusMaterialId={focusMaterialId}
@@ -1753,6 +1759,7 @@ export function InventoryScreen() {
                 onAddAsset={canManage ? () => {
                   setInstallTarget('root');
                 } : undefined}
+                onDeclareAsset={canWriteAssets ? () => setForm('asset') : undefined}
                 onInstall={canManage ? (parent) => setInstallTarget(parent) : undefined}
                 onUninstall={canManage ? (asset, line) => setUninstallTarget({ asset, line }) : undefined}
                 onReturn={canManage ? (asset) => setReturnTarget(asset) : undefined}
@@ -1775,13 +1782,13 @@ export function InventoryScreen() {
                       : `Đã tháo dỡ ${entries.length} thiết bị về kho thành công.`;
                   }, { rethrow: true })
                 : undefined}
-                onRename={canManage ? (asset, name) =>
+                onRename={canWriteAssets ? (asset, name) =>
                   perform(async () => {
                     await updateAsset(asset.code, { name });
                     return `Đã đổi tên ${asset.code}.`;
                   })
                 : undefined}
-                onMove={canManage ? (asset, parentCode) =>
+                onMove={canWriteAssets ? (asset, parentCode) =>
                   perform(async () => {
                     await updateAsset(asset.code, { parentCode });
                     return parentCode

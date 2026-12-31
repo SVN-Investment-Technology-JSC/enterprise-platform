@@ -140,6 +140,13 @@ export interface InventoryActor {
   readonly displayName: string;
   /** Sửa danh mục: thêm/sửa/ngừng vật tư và thiết bị. */
   readonly canManage: boolean;
+  /**
+   * Tạo, nhập Excel, sửa mã vật tư (`inventory.material.write`), không gồm ngừng dùng, dùng lại, xoá. Bỏ trống = suy theo
+   * `canManage`.
+   */
+  readonly canWriteMaterials?: boolean;
+  /** Khai, sửa hồ sơ thiết bị (`inventory.asset.write`), không gồm thanh lý, lắp, tháo. Bỏ trống = suy theo `canManage`. */
+  readonly canWriteAssets?: boolean;
   readonly canDeleteMaterial?: boolean;
   /**
    * Ghi phát sinh tồn kho: nhập, xuất, chuyển kho, giữ chỗ.
@@ -276,7 +283,7 @@ export class InventoryApplication {
 
   /** Mã dự kiến cho mặt hàng sắp tạo trong nhóm `group`; số thật được cấp lúc lưu nên có thể nhảy lên. */
   async previewMaterialCode(actor: InventoryActor, group: string | undefined): Promise<MaterialCodePreview> {
-    this.requireManager(actor);
+    this.requireMaterialWriter(actor);
     const code = await new MaterialCodeAllocator(this.store, actor.tenantId).peek(group === 'SERVICE' ? 'SERVICE' : 'GOODS');
     return { code };
   }
@@ -872,6 +879,14 @@ export class InventoryApplication {
     if (patch.purchasePrice !== undefined) {
       const existing = await this.store.asset.findAnyByCode(actor.tenantId, code);
       this.requireCostWrite(actor, patch.purchasePrice, existing?.purchasePrice);
+    }
+    // Thanh lý, dùng lại thiết bị đã thanh lý là việc của quản lý kho như `retireAsset`; không cho đi vòng qua đường sửa.
+    if (patch.status !== undefined && !actor.canManage) {
+      const current = await this.store.asset.findAnyByCode(actor.tenantId, code);
+      const wasDisposed = normalizeAssetStatus(current?.status) === 'DISPOSED';
+      if (wasDisposed !== (normalizeAssetStatus(patch.status) === 'DISPOSED')) {
+        throw new InventoryError('FORBIDDEN', 'Thanh lý hoặc dùng lại thiết bị cần quyền quản lý kho.', 403);
+      }
     }
     for (const task of patch.taskTemplate ?? []) {
       if (!task.key?.trim() || !task.name?.trim()) {
@@ -1710,7 +1725,7 @@ export class InventoryApplication {
       if (await this.store.material.findAnyByCode(actor.tenantId, code)) continue;
       try {
         await this.createMaterialRecord(
-          { ...actor, canManage: true },
+          { ...actor, canManage: true, canWriteMaterials: true },
           { code, name: service.name, unit: service.unit, description: service.description, category: 'CONSUMABLE', kind: 'SERVICE' },
           createdBy,
         );
@@ -1732,7 +1747,7 @@ export class InventoryApplication {
     actor: InventoryActor,
     request: ImportMaterialsRequest,
   ): Promise<ImportMaterialsResult> {
-    this.requireManager(actor);
+    this.requireMaterialWriter(actor);
     const rows = request?.rows;
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new InventoryError('VALIDATION', 'Không có dòng nào để nhập.');
@@ -1821,7 +1836,7 @@ export class InventoryApplication {
     this.requirePurchasePrice(input.purchasePrice);
     requireTradeFields(input);
     requireMaterialTextLengths(input);
-    this.requireManager(actor);
+    this.requireMaterialWriter(actor);
     this.requireCostWrite(actor, input.purchasePrice);
     // Để trống thì Kho cấp mã theo quy tắc ở Cài đặt; gõ tay thì dùng đúng mã gõ.
     const manualCode = input.code?.trim().toUpperCase() || undefined;
@@ -1900,10 +1915,14 @@ export class InventoryApplication {
     this.requirePurchasePrice(patch.purchasePrice);
     requireTradeFields(patch);
     requireMaterialTextLengths(patch);
-    this.requireManager(actor);
+    this.requireMaterialWriter(actor);
     const current = await this.store.material.findAnyByCode(actor.tenantId, code);
     if (!current) throw new MaterialNotFoundError(code);
     this.requireCostWrite(actor, patch.purchasePrice, current.purchasePrice);
+    // Ngừng dùng, dùng lại là việc của quản lý kho như `retireMaterial`; không cho đi vòng qua đường sửa.
+    if (patch.isActive !== undefined && patch.isActive !== (current.isActive !== false) && !actor.canManage) {
+      throw new InventoryError('FORBIDDEN', 'Ngừng dùng hoặc dùng lại mã vật tư cần quyền quản lý kho.', 403);
+    }
     // Mã đã ngừng dùng chỉ được "dùng lại"; muốn sửa thông tin phải dùng lại trước.
     if (current.isActive === false && patch.isActive !== true) {
       throw new InventoryError('VALIDATION', `Mã ${code} đã ngừng dùng; hãy dùng lại trước khi sửa.`);
@@ -2007,7 +2026,7 @@ export class InventoryApplication {
 
   async createAsset(actor: InventoryActor, input: CreateAssetRequest): Promise<Asset> {
     this.requireValidYear(input.manufactureYear);
-    this.requireManager(actor);
+    this.requireAssetWriter(actor);
     this.requireCostWrite(actor, input.purchasePrice);
     const code = input.code?.trim().toUpperCase();
     if (!code) throw new InventoryError('VALIDATION', 'Mã thiết bị không được để trống.');
@@ -2086,7 +2105,7 @@ export class InventoryApplication {
     assetCode: string,
     input: AddAssetBomRequest,
   ): Promise<AssetBomLine> {
-    this.requireManager(actor);
+    this.requireAssetWriter(actor);
     const quantity = Number(input?.standardQuantity);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new InventoryError('VALIDATION', 'Định mức phụ tùng phải là số dương.');
@@ -2102,7 +2121,7 @@ export class InventoryApplication {
   }
 
   async removeAssetBom(actor: InventoryActor, assetCode: string, bomId: string): Promise<void> {
-    this.requireManager(actor);
+    this.requireAssetWriter(actor);
     const removed = await this.store.bom.remove(actor.tenantId, assetCode, bomId);
     if (!removed) {
       throw new InventoryError('BOM_NOT_FOUND', 'Không tìm thấy dòng phụ tùng cần xoá.', 404);
@@ -2335,6 +2354,20 @@ export class InventoryApplication {
   private requireManager(actor: InventoryActor): void {
     if (!actor.canManage) {
       throw new InvalidReservationError('Bạn không có quyền sửa danh mục kho.');
+    }
+  }
+
+  /** Cổng cho khai thiết bị và phụ tùng tiêu chuẩn; hẹp hơn quyền quản lý kho. */
+  private requireAssetWriter(actor: InventoryActor): void {
+    if (!(actor.canWriteAssets ?? actor.canManage)) {
+      throw new InvalidReservationError('Bạn không có quyền khai, sửa thiết bị.');
+    }
+  }
+
+  /** Cổng cho tạo, nhập Excel, sửa mã vật tư; hẹp hơn quyền quản lý kho. */
+  private requireMaterialWriter(actor: InventoryActor): void {
+    if (!(actor.canWriteMaterials ?? actor.canManage)) {
+      throw new InvalidReservationError('Bạn không có quyền tạo, sửa mã vật tư.');
     }
   }
 

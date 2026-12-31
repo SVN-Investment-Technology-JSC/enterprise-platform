@@ -54,6 +54,7 @@ function renderDetail(props: {
   asset: Asset;
   assets?: Asset[];
   canManage?: boolean;
+  canWriteAssets?: boolean;
   installed?: InstalledMaterial[];
   onHandByCode?: ReadonlyMap<string, number>;
   onSelectAsset?: (id: string) => void;
@@ -63,6 +64,7 @@ function renderDetail(props: {
     <InventoryPermissionsContext.Provider
       value={{
         canManage: props.canManage ?? true,
+        canWriteAssets: props.canWriteAssets,
         canWriteTransactions: false,
         canWriteQuality: false,
         canApproveDocuments: false,
@@ -96,6 +98,17 @@ describe('AssetDetail', () => {
   });
 
   afterEach(cleanup);
+
+  it('người chỉ có quyền khai thiết bị sửa được thông số, đầu việc nhưng không chọn được Đã thanh lý', () => {
+    renderDetail({ asset: asset(), canManage: false, canWriteAssets: true });
+    expect(screen.getByRole('button', { name: 'Khai báo' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa' }));
+    expect(screen.queryByText(/thanh lý/i)).toBeNull();
+    cleanup();
+    renderDetail({ asset: asset(), canManage: false, canWriteAssets: false });
+    expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Khai báo' })).toBeNull();
+  });
 
   it('tài sản chưa có thông số: báo "Chưa nhập thông số kỹ thuật", nút "Khai báo", không có dữ liệu bịa', async () => {
     const { container } = renderDetail({ asset: asset() });

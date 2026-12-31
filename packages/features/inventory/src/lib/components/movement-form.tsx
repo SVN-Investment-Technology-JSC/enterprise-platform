@@ -980,10 +980,12 @@ export function MovementForm({
     ? 'Bạn không có quyền ghi giao dịch kho.'
     : !workspace.permissions.canManage && (
         (kind === 'issue' && issueTargetType === 'asset') ||
-        items.some((item) => item.newMaterial || (kind === 'receipt' && item.serialNumbers?.length))
+        (kind === 'receipt' && items.some((item) => item.serialNumbers?.length))
       )
-      ? 'Tạo mã vật tư, khai sê-ri và xuất lắp đặt cần quyền quản lý kho.'
-      : undefined;
+      ? 'Khai sê-ri và xuất lắp đặt cần quyền quản lý kho.'
+      : !(workspace.permissions.canWriteMaterials ?? workspace.permissions.canManage) && items.some((item) => item.newMaterial)
+        ? 'Tạo mã vật tư cần quyền tạo, sửa mã vật tư.'
+        : undefined;
   const hasInvalidSerialSelection = items.some((item) =>
     trackingOf(item) === 'SERIAL' &&
     (item.serialNumbers?.length ?? 0) !== item.quantity,

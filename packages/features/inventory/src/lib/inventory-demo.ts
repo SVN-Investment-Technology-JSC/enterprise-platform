@@ -2616,6 +2616,8 @@ function reverseDocument(st: DemoStore, key: string): PostedStockDocument {
 
 export interface DemoCapabilities {
   canManage: boolean;
+  canWriteMaterials?: boolean;
+  canWriteAssets?: boolean;
   canWriteTransactions: boolean;
   canWriteQuality?: boolean;
   canApproveDocuments?: boolean;
@@ -2626,6 +2628,8 @@ export interface DemoCapabilities {
 
 const FULL_CAPABILITIES: DemoCapabilities = {
   canManage: true,
+  canWriteMaterials: true,
+  canWriteAssets: true,
   canWriteTransactions: true,
   canWriteQuality: true,
   canApproveDocuments: true,

@@ -167,7 +167,7 @@ describe('WarehouseStockTab', () => {
       ]),
     );
     mockUpdate.mockResolvedValue({});
-    return render(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canManage {...props} />);
+    return render(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canWriteMaterials {...props} />);
   };
 
   beforeEach(() => {
@@ -261,7 +261,7 @@ describe('WarehouseStockTab', () => {
   });
 
   it('căn lề và kiểu chữ chuẩn: số căn phải, ĐVT cột riêng, mã vật tư chữ mono không nền', async () => {
-    setup({ canManage: false });
+    setup({ canWriteMaterials: false });
     await screen.findByText('Cáp điện');
     const cells = within(bodyRows()[0]).getAllByRole('cell');
     expect(cells[2].textContent).toBe('Mét');
@@ -298,7 +298,7 @@ describe('WarehouseStockTab', () => {
   });
 
   it('người không có quyền sửa chỉ thấy số', async () => {
-    setup({ canManage: false });
+    setup({ canWriteMaterials: false });
     await screen.findByText('Cáp điện');
     expect(screen.queryByLabelText('Tối thiểu của VT-001')).toBeNull();
   });
@@ -323,10 +323,10 @@ describe('WarehouseStockTab', () => {
   it('đang ở tab mà bấm liên kết mặt hàng khác: tìm và mở mặt hàng mới; id lạ thì giữ nguyên', async () => {
     const view = setup();
     await screen.findByText('Cáp điện');
-    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canManage focusMaterialId="khong-co" />);
+    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canWriteMaterials focusMaterialId="khong-co" />);
     expect((screen.getByLabelText('Tìm trong kho') as HTMLInputElement).value).toBe('');
     expect(screen.queryByRole('dialog')).toBeNull();
-    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canManage focusMaterialId="VT-002" />);
+    view.rerender(<WarehouseStockTab materials={materials} warehouses={warehouses} stock={stock} canWriteMaterials focusMaterialId="VT-002" />);
     await waitFor(() => expect(mockLevels).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'VT-002' })));
     expect(await screen.findByRole('dialog', { name: 'Tồn VT-002' })).toBeTruthy();
   });
