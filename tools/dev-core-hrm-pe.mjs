@@ -8,9 +8,6 @@ export const PROJECTS = [
   // core
   'web',
   'api',
-  // hrm
-  'hrm-web',
-  'hrm-api',
   // procedure engine
   'procedure-web',
   'procedure-api',
