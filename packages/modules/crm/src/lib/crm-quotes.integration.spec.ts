@@ -219,6 +219,27 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
     expect(sameName.opportunityId).not.toBe(opportunityId);
   });
 
+  it('tìm báo giá theo mã, tên báo giá, tên dự án hay tên khách, vẫn trong phạm vi người xem', async () => {
+    const created = await quotes.create(nv1, { customerId, newOpportunityName: 'Trạm biến áp Phú Mỹ', priceListId });
+    await handle.pool.query('UPDATE crm_schema.quote_versions SET quote_name = $2 WHERE quote_id = $1', [created.id, 'Cung cấp cáp ngầm đợt hai']);
+    const found = async (q: string, who = nv1) => (await quotes.list(who, { q, page: 1 })).items.map((item) => item.id);
+    for (const q of [created.code, 'cáp ngầm', 'trạm biến', 'Công ty Báo Giá', 'báo giá ngầm']) expect(await found(q)).toContain(created.id);
+    expect(await found('không có tên này')).toEqual([]);
+    expect(await found('cáp ngầm', actor(randomUUID()))).toEqual([]);
+  });
+
+  it('tìm dự án bán hàng theo tên dự án, tên khách hay mã khách, vẫn trong phạm vi người xem', async () => {
+    const created = await quotes.create(nv1, { customerId, newOpportunityName: 'Nhà kho Long Thành', priceListId });
+    const found = async (q: string, who = nv1) => (await opportunities.list(who, { q, page: 1 })).items.map((item) => item.id);
+    for (const q of ['Long Thành', 'Công ty Báo Giá', created.customerCode, 'báo giá long']) {
+      expect(await found(q)).toContain(created.opportunityId);
+    }
+    const board = await opportunities.board(nv1, { q: created.customerCode });
+    expect(board.columns.flatMap((column) => column.items.map((item) => item.id))).toContain(created.opportunityId);
+    expect(await found('không có tên này')).toEqual([]);
+    expect(await found(created.customerCode, actor(randomUUID()))).toEqual([]);
+  });
+
   it('chặn trùng ngay cả khi hai người cùng lưu, kể cả khi một người dùng màn dự án', async () => {
     for (const normal of [false, true]) {
       const name = normal ? 'Tòa Bắc' : 'Tòa Nam';

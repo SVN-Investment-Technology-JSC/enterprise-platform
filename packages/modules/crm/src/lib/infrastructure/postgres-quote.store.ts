@@ -439,7 +439,8 @@ export class PostgresQuoteStore implements QuoteStore {
       const code = `q.code ILIKE ${where.param(prefixPattern(filter.q.toUpperCase()))}`;
       where.add(
         tsQuery
-          ? `(${code} OR to_tsvector('simple'::regconfig, c.name) @@ to_tsquery('simple'::regconfig, ${where.param(tsQuery)}))`
+          ? // Tên báo giá, tên dự án, tên khách: danh sách hiện tên nào thì gõ tên đó phải ra.
+            `(${code} OR to_tsvector('simple'::regconfig, concat_ws(' ', v.quote_name, o.name, c.name)) @@ to_tsquery('simple'::regconfig, ${where.param(tsQuery)}))`
           : code,
       );
     }
