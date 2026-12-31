@@ -7,7 +7,7 @@ import {
 } from '@enterprise-platform/contracts-workspace';
 import { SearchableSelect, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { ChevronDown, Link2, Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   candidateDescription,
   completedRelated,
@@ -87,6 +87,8 @@ export function RelatedObjectPicker({
     }
     let alive = true;
     setLoading(true);
+    // Kết quả của chữ cũ không còn đúng: giữ lại thì bấm Enter lúc đang tìm sẽ chọn nhầm.
+    setResults([]);
     const timer = setTimeout(
       () =>
         void api
@@ -138,12 +140,6 @@ export function RelatedObjectPicker({
     recordOptions.unshift({ value: objectId, label: label || objectId });
   }
 
-  /** Bắt chữ người dùng gõ trong ô hồ sơ (ô chọn chung không báo ra ngoài) để hỏi lại module gốc. */
-  const captureTyping = (event: FormEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (target instanceof HTMLInputElement) setSearch({ kind, text: target.value });
-  };
-
   return (
     <div className={styles.relatedPicker}>
       <Choice
@@ -158,7 +154,7 @@ export function RelatedObjectPicker({
           if (chosen) onKindChange(chosen.key);
         }}
       />
-      <div role="group" aria-label={`${ariaLabel}: hồ sơ`} onInputCapture={captureTyping}>
+      <div role="group" aria-label={`${ariaLabel}: hồ sơ`}>
         <SearchableSelect
           options={recordOptions}
           value={objectId}
@@ -167,6 +163,8 @@ export function RelatedObjectPicker({
           placeholder={kind ? 'Gõ mã hoặc tên để tìm hồ sơ…' : 'Chọn loại trước'}
           emptyText={loading ? 'Đang tìm…' : (error ?? 'Không có hồ sơ nào khớp.')}
           clearable
+          // Không nghe `input` ở thẻ bao: đổi state ở pha capture làm React ghi đè ô nhập trước khi ô kịp nhận chữ.
+          onSearchChange={(text) => setSearch({ kind, text })}
           footerAction={onCreate && !disabled ? { label: 'Tạo mới…', onClick: onCreate } : undefined}
           onChange={(value) => {
             if (value === objectId) return;

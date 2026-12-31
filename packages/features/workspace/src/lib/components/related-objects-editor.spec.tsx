@@ -4,6 +4,7 @@ import {
   type RelatedObjectKind,
 } from '@enterprise-platform/contracts-workspace';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { pendingRelatedRow, type PendingRelatedObject } from '../related-objects.model';
 import { createRelatedObjectRecord, getRelatedObjectCreateForm, searchRelatedObjects } from '../workspace-api';
 import { RelatedObjectsEditor } from './related-objects-editor';
@@ -114,6 +115,31 @@ describe('RelatedObjectsEditor', () => {
     // Gõ phím trên trình duyệt phát sự kiện `input`.
     fireEvent.input(record, { target: { value: 'công trình' } });
     await waitFor(() => expect(search).toHaveBeenCalledWith('crm.contract', 'công trình'));
+  });
+
+  it('giữ chữ đang gõ khi React cập nhật ngay giữa sự kiện, như khi gõ thật trên trình duyệt', async () => {
+    render(<Harness kinds={[CONTRACT]} initial={[pendingRelatedRow({ kind: 'crm.contract' })]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Đối tượng liên quan/ }));
+    const group = screen.getByRole('group', { name: 'Đối tượng liên quan 1: hồ sơ' });
+    const record = within(group).getByRole('textbox') as HTMLInputElement;
+    fireEvent.click(record);
+    // Trình duyệt chạy việc chờ của React giữa hai lượt nghe của một lần gõ; jsdom không, nên ép ở đây.
+    record.addEventListener('input', () => flushSync(() => undefined));
+    fireEvent.input(record, { target: { value: 'công trình' } });
+    expect(record.value).toBe('công trình');
+    await waitFor(() => expect(search).toHaveBeenCalledWith('crm.contract', 'công trình'));
+  });
+
+  it('đang tìm theo chữ mới thì không còn kết quả cũ để bấm Enter chọn nhầm', async () => {
+    const onChange = jest.fn();
+    render(<Harness kinds={[CONTRACT]} initial={[pendingRelatedRow({ kind: 'crm.contract' })]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: /Đối tượng liên quan/ }));
+    const record = within(screen.getByRole('group', { name: 'Đối tượng liên quan 1: hồ sơ' })).getByRole('textbox');
+    fireEvent.click(record);
+    await screen.findByText(/HĐ-001/);
+    fireEvent.input(record, { target: { value: 'B' } });
+    fireEvent.keyDown(record, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('nút X bỏ dòng, nút "+" thêm dòng cùng loại với dòng cuối', () => {
