@@ -1,10 +1,9 @@
-import { viewableContentType } from '@enterprise-platform/adapter-storage';
+import { isBrowserViewable, viewableContentType } from '@enterprise-platform/adapter-storage';
 import {
   SHARED_CONFIDENTIALITY_LEVELS,
   SHARED_FILING_MODULES,
   SHARED_MAX_FOLDER_DEPTH,
   SHARED_PRESIGNED_URL_TTL_SECONDS,
-  SHARED_PREVIEWABLE_CONTENT_TYPES,
   type SharedConfidentiality,
   type SharedDocumentVersion,
   type SharedDownloadMode,
@@ -41,6 +40,40 @@ export const SHARED_SYSTEM_USER_ID = '00000000-0000-0000-0000-000000000000';
 
 /** Thư mục gốc của phân hệ chiếm cấp 0, nên đường dẫn bên dưới tối đa ngần này cấp. */
 const MAX_PATH_SEGMENTS = 4;
+
+/** Loại tệp khung xem của phân hệ (Văn thư web, mobile, trợ lý) tự dựng từ nội dung tệp: Word .docx, bảng tính, trình chiếu .pptx. */
+const RENDERED_CONTENT_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel.sheet.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/json',
+  'application/xml',
+]);
+/** Như trên, theo đuôi tệp (tệp lưu nhãn chung chung `application/octet-stream`). Khớp `previewKind` của feature Văn thư. */
+const RENDERED_EXTENSIONS = new Set(
+  ['docx', 'pptx', 'xlsx', 'xlsm', 'xls', 'ods', 'csv', 'tsv', 'txt', 'md', 'json', 'xml', 'log', 'html', 'htm', 'yaml', 'yml', 'ini', 'sql', 'svg'],
+);
+
+/**
+ * Cách ký URL xem trước một tệp của phân hệ; rỗng là không xem trước được.
+ *
+ * - `inline`: PDF, ảnh, video, âm thanh — trình duyệt tự hiện tại chỗ.
+ * - `fetch`: khung xem tải nội dung về rồi tự dựng (Word, Excel, PowerPoint, văn bản; SVG hiện bằng thẻ ảnh). URL vẫn ký
+ *   `attachment` nên mở thẳng URL thì trình duyệt tải về chứ không chạy nội dung người dùng tải lên (HTML, SVG, XML).
+ */
+export function filingPreviewMode(fileName: string, contentType: string): 'inline' | 'fetch' | undefined {
+  const type = viewableContentType(fileName, contentType).split(';')[0].trim().toLowerCase();
+  if (isBrowserViewable(type) && !type.includes('svg')) return 'inline';
+  const dot = fileName.lastIndexOf('.');
+  const extension = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  if (RENDERED_CONTENT_TYPES.has(type) || type.startsWith('text/') || type.includes('svg') || RENDERED_EXTENSIONS.has(extension)) {
+    return 'fetch';
+  }
+  return undefined;
+}
 
 /**
  * Lưu tệp của phân hệ khác vào kho tài liệu công ty (route nội bộ `/v1/internal/filings/*`).
@@ -181,7 +214,8 @@ export class FilingService {
       throw new SharedValidationError('Tệp chưa tải lên xong, chưa mở được.');
     }
     const preview = mode === 'preview';
-    if (preview && !SHARED_PREVIEWABLE_CONTENT_TYPES.includes(version.contentType)) {
+    const previewAs = preview ? filingPreviewMode(version.fileName, version.contentType) : undefined;
+    if (preview && !previewAs) {
       throw new SharedValidationError('Định dạng này chưa xem trước được, hãy tải xuống để mở.');
     }
     const stored = await this.store.documents.storageRefOf(tenantId, version.id);
@@ -196,7 +230,7 @@ export class FilingService {
       downloadUrl: await storage.createDownloadUrl(
         stored.key,
         SHARED_PRESIGNED_URL_TTL_SECONDS,
-        preview
+        previewAs === 'inline'
           ? { inline: true, contentType: viewableContentType(version.fileName, version.contentType), fileName: version.fileName }
           : { attachment: true, fileName: version.fileName },
       ),

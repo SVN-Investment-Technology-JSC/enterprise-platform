@@ -30,7 +30,7 @@ import {
   sortFolders,
   withFreeName,
 } from './company-document.service.js';
-import { FilingService, SHARED_SYSTEM_USER_ID } from './filing.service.js';
+import { FilingService, filingPreviewMode, SHARED_SYSTEM_USER_ID } from './filing.service.js';
 import { canSee, FolderAccessService, type ShareRecord } from './folder-access.js';
 import { FolderSharingService } from './folder-sharing.service.js';
 import type { OrganizationSnapshot } from './organization.port.js';
@@ -1602,6 +1602,36 @@ describe('FilingService – lưu hồ sơ của phân hệ khác', () => {
     const ticket = await filings.download(TENANT, 'correspondence', created.documentId, 'user-leader', 'preview');
     expect(ticket.fileName).toBe(pdf.fileName);
     expect(files.downloads.at(-1)?.options).toMatchObject({ inline: true });
+  });
+
+  it('xem trước Word/Excel/PowerPoint/văn bản của Văn thư: cấp URL tải nội dung (ký attachment), không báo "chưa xem trước được"', async () => {
+    const { filings, files } = filingSetup();
+    const open = async (fileName: string, contentType: string) => {
+      const created = await filings.createDocument(TENANT, { ...request, name: fileName, fileName, contentType, sizeBytes: 100 });
+      await filings.completeUpload(TENANT, 'correspondence', created.documentId, created.versionId, 100);
+      const ticket = await filings.download(TENANT, 'correspondence', created.documentId, 'user-leader', 'preview');
+      return { ticket, options: files.downloads.at(-1)?.options };
+    };
+    const docx = await open('BC_thu_nghiem_2026_SAVINA.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(docx.ticket.fileName).toBe('BC_thu_nghiem_2026_SAVINA.docx');
+    expect(docx.options).toMatchObject({ attachment: true });
+    expect(docx.options?.inline).toBeUndefined();
+    expect((await open('So lieu.xlsx', 'application/octet-stream')).options).toMatchObject({ attachment: true });
+    expect((await open('Ghi chu.txt', 'text/plain')).options).toMatchObject({ attachment: true });
+    expect((await open('So do.svg', 'image/svg+xml')).options).toMatchObject({ attachment: true });
+    expect((await open('Ảnh hiện trường.png', 'application/octet-stream')).options).toMatchObject({ inline: true, contentType: 'image/png' });
+    await expect(open('Hồ sơ.zip', 'application/zip')).rejects.toThrow('Định dạng này chưa xem trước được');
+  });
+
+  it('filingPreviewMode: trình duyệt tự hiện thì inline, khung xem tự dựng thì fetch, còn lại không xem trước', () => {
+    expect(filingPreviewMode('a.pdf', 'application/pdf')).toBe('inline');
+    expect(filingPreviewMode('clip.mp4', 'video/mp4')).toBe('inline');
+    expect(filingPreviewMode('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('fetch');
+    expect(filingPreviewMode('a.pptx', 'application/octet-stream')).toBe('fetch');
+    expect(filingPreviewMode('a.csv', 'application/vnd.ms-excel')).toBe('fetch');
+    expect(filingPreviewMode('trang.html', 'text/html')).toBe('fetch');
+    expect(filingPreviewMode('a.doc', 'application/msword')).toBeUndefined();
+    expect(filingPreviewMode('a.rar', 'application/octet-stream')).toBeUndefined();
   });
 
   it('phiên bản mới của tài liệu của phân hệ đánh số tiếp', async () => {
