@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { createPostgresPool, resetSchemaProbeCache } from '@enterprise-platform/adapter-database';
 import { MAX_CHAT_PINS } from '@enterprise-platform/contracts-workspace';
 import { ProjectService } from '../application/project.service.js';
 import { WorkItemService } from '../application/work-item.service.js';
@@ -285,6 +285,8 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
     await pool.query(`ALTER TABLE workspace_schema.chat_messages RENAME COLUMN quoted_message_id TO quoted_message_id_off`);
     await pool.query(`ALTER TABLE workspace_schema.chat_message_reactions RENAME TO chat_message_reactions_off`);
     await pool.query(`ALTER TABLE workspace_schema.chat_pinned_messages RENAME TO chat_pinned_messages_off`);
+    // Kiểm tra schema được nhớ theo DB trong tiến trình: giả "chưa migrate" thì xoá phần đã nhớ, trả bảng xong xoá lại.
+    resetSchemaProbeCache();
     try {
       const reply = await say(channel, mate, 'Trả lời khi chưa có cột trích', { quotedMessageId: root.id, parentId: root.id });
       expect(reply.parentId).toBe(root.id);
@@ -306,6 +308,7 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
       await pool.query(`ALTER TABLE workspace_schema.chat_messages RENAME COLUMN quoted_message_id_off TO quoted_message_id`);
       await pool.query(`ALTER TABLE workspace_schema.chat_message_reactions_off RENAME TO chat_message_reactions`);
       await pool.query(`ALTER TABLE workspace_schema.chat_pinned_messages_off RENAME TO chat_pinned_messages`);
+      resetSchemaProbeCache();
     }
   });
 });

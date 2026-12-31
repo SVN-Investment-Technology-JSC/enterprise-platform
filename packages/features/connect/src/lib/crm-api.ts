@@ -1,6 +1,4 @@
 import {
-  CUSTOMER_CSRF_COOKIE,
-  CUSTOMER_CSRF_HEADER,
   type ConnectCrmContactOption,
   type ConnectCrmCustomerOption,
   type ConnectCrmDashboard,
@@ -23,18 +21,12 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import type { CrmPortalPromotion, SaveCrmOrderNoticeRequest } from '@enterprise-platform/contracts-integration';
 import { authFetch } from '@enterprise-platform/shared-ui';
-import { ConnectApiError, CUSTOMER_API_ROOT, STAFF_API_ROOT } from './connect-api';
+import { ConnectApiError, CUSTOMER_API_ROOT, customerFetch, STAFF_API_ROOT } from './connect-api';
 
 /**
  * API của phần Connect ↔ CRM (W4) cho web; mobile gọi đúng các đường dẫn này (xem `contracts-connect/connect-crm.ts`).
  * Khách: cookie cổng khách + `x-connect-csrf`; nhân viên: `authFetch` của ERP.
  */
-
-function csrfCookie(): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${CUSTOMER_CSRF_COOKIE}=`));
-  return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
-}
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
@@ -47,16 +39,9 @@ async function read<T>(response: Response): Promise<T> {
 }
 
 // Hàm async: lỗi lúc dựng request (môi trường thiếu fetch...) cũng thành promise bị từ chối, giao diện bắt được như lỗi mạng.
+// Cùng `customerFetch` với lõi chat (cookie cổng khách + `x-connect-csrf`; khi mở hội thoại ở doanh nghiệp khác bằng tài khoản ERP thì đi cầu nối `partner/<mã-dn>`).
 const customerJson = async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
-  read<T>(
-    await fetch(`${CUSTOMER_API_ROOT}${path}`, {
-      method,
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), [CUSTOMER_CSRF_HEADER]: csrfCookie() },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }),
-  );
+  read<T>(await customerFetch(`${CUSTOMER_API_ROOT}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
 
 const staffJson = async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
   read<T>(await authFetch(`${STAFF_API_ROOT}${path}`, { method, cache: 'no-store', ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }));

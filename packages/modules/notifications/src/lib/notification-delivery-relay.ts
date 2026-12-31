@@ -1,5 +1,11 @@
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import type { RealtimeEventEnvelope, RealtimeServerEvent } from '@enterprise-platform/contracts-realtime';
+import {
+  messageCipher,
+  notificationEventPayloadSealed,
+  openNotificationEventPayload,
+  type MessageCipher,
+} from '@enterprise-platform/contracts-integration/message-crypto';
 import type { Pool, QueryResultRow } from 'pg';
 
 export interface NotificationDeliveryPublisher {
@@ -39,8 +45,15 @@ export class NotificationDeliveryRelay {
           LIMIT $1`,
         [this.batchSize],
       );
+      // Tiêu đề/nội dung trong payload có thể đã mã hoá khi lưu: giải mã trước khi giao realtime (khoá nạp một lần, chỉ khi cần).
+      let cipher: MessageCipher | null = null;
       for (const row of result.rows) {
         currentId = row.id;
+        let data = row.payload;
+        if (notificationEventPayloadSealed(data)) {
+          cipher ??= await messageCipher(this.pool);
+          data = openNotificationEventPayload(cipher, data);
+        }
         const realtimeEvent: RealtimeEventEnvelope = {
           id: row.id,
           event: row.event_name,
@@ -49,7 +62,7 @@ export class NotificationDeliveryRelay {
           userId: row.user_id,
           sequence: Number(row.sequence),
           occurredAt: toIso(row.occurred_at),
-          data: row.payload,
+          data,
         };
         await this.publisher.publish({
           id: row.id,

@@ -11,6 +11,7 @@ import type {
   LinkableKind,
   LinkableObject,
 } from '@enterprise-platform/contracts-integration';
+import { DECISION_TYPE_LABELS, type DecisionType } from '../domain/personnel-decision.js';
 
 /**
  * Nhân sự công bố hồ sơ của mình cho module khác gắn vào (hợp đồng `LinkableObject` ở `contracts-integration`).
@@ -108,16 +109,6 @@ const STATUS_LABELS: Record<string, string> = {
   APPROVED: 'Đã duyệt',
   REJECTED: 'Từ chối',
   CANCELLED: 'Đã hủy',
-};
-
-const DECISION_TYPE_LABELS: Record<string, string> = {
-  APPOINT: 'Bổ nhiệm',
-  PROMOTE: 'Thăng chức',
-  TRANSFER: 'Điều chuyển',
-  CONCURRENT: 'Kiêm nhiệm',
-  DISMISS: 'Miễn nhiệm',
-  REVOKE: 'Bãi nhiệm',
-  CHANGE_MANAGER: 'Đổi quản lý trực tiếp',
 };
 
 const DECISION_STATUS_LABELS: Record<string, string> = {
@@ -416,7 +407,7 @@ export function decisionCandidate(row: HrmPersonnelDecision): LinkableCandidate 
     id: row.id,
     code: row.decisionNo,
     // Không đưa họ tên vào nhãn: quyết định (nhất là miễn nhiệm, bản nháp) là thông tin nhân sự nội bộ.
-    label: joined(' — ', row.decisionNo, DECISION_TYPE_LABELS[row.decisionType] ?? row.decisionType),
+    label: joined(' — ', row.decisionNo, DECISION_TYPE_LABELS[row.decisionType as DecisionType] ?? row.decisionType),
     status: DECISION_STATUS_LABELS[row.status] ?? row.status,
     hint: joined(' — ', joined(' · ', row.employeeCode, row.employeeName), dmy(row.effectiveDate)) || undefined,
   };
@@ -428,7 +419,7 @@ export function decisionObject(row: HrmPersonnelDecision, people: HrmLinkablePeo
     launchUrl: hrmLaunchUrl(HRM_LINKABLE_KINDS.decision, row.id),
     fields: [
       text('decisionNo', 'Số quyết định', row.decisionNo),
-      text('type', 'Loại quyết định', DECISION_TYPE_LABELS[row.decisionType] ?? row.decisionType),
+      text('type', 'Loại quyết định', DECISION_TYPE_LABELS[row.decisionType as DecisionType] ?? row.decisionType),
       text('employee', 'Nhân viên', joined(' · ', row.employeeCode, row.employeeName) || null),
       date('effectiveDate', 'Ngày hiệu lực', row.effectiveDate),
       text('fromPosition', 'Chức danh cũ', joined(' — ', row.fromPositionName, row.fromUnitName) || null),

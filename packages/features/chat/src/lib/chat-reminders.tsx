@@ -2,7 +2,7 @@
 
 import type { ChatReminder } from '@enterprise-platform/contracts-chat';
 import { AlarmClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styles from './chat.module.scss';
 import type { ReminderAdapter } from './chat-reminders-api';
 import { defaultReminderTime, describeReminderTime, reminderRepeatLabel, reminderState } from './reminder-format';
@@ -36,6 +36,7 @@ export function ChatReminders({
   draft,
   onDraftHandled,
   onJumpToMessage,
+  buttonClassName,
 }: {
   readonly adapter: ReminderAdapter;
   readonly open: boolean;
@@ -43,6 +44,8 @@ export function ChatReminders({
   readonly draft: ReminderDraft | null;
   readonly onDraftHandled: () => void;
   readonly onJumpToMessage?: (messageId: string) => void;
+  /** Lớp của nút ở đầu khung khi nơi dùng có kiểu nút riêng (chat với khách); vắng thì dùng nút của chat nội bộ. */
+  readonly buttonClassName?: string;
 }) {
   const state = useChatReminders(adapter);
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -50,6 +53,25 @@ export function ChatReminders({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // Danh sách canh phải theo nút; màn hẹp mà nút không sát mép phải (vd. còn nút ⋯ bên cạnh) thì dịch sang phải cho khỏi tràn mép trái (cách mép 12px).
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) {
+      setShift(0);
+      return undefined;
+    }
+    const fit = () => {
+      const box = anchor.current?.getBoundingClientRect();
+      const width = panel.current?.offsetWidth ?? 0;
+      if (!box || !width) return;
+      const left = box.right - width;
+      setShift(left < 12 ? Math.min(12 - left, Math.max(0, window.innerWidth - 12 - box.right)) : 0);
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [open]);
 
   // Tạo từ một tin: mở thẳng hộp tạo đã điền sẵn.
   useEffect(() => {
@@ -100,14 +122,14 @@ export function ChatReminders({
     <div className={rstyles.anchor} ref={anchor}>
       <button
         type="button"
-        className={open ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
+        className={buttonClassName ?? (open ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton)}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
         onClick={() => onOpenChange(!open)}
       >
-        <AlarmClock aria-hidden="true" />
+        <AlarmClock aria-hidden="true" {...(buttonClassName ? { size: 18 } : {})} />
         {state.dueCount > 0 ? (
           <span className={rstyles.badge} aria-hidden="true">
             {state.dueCount > 9 ? '9+' : state.dueCount}
@@ -116,7 +138,7 @@ export function ChatReminders({
       </button>
 
       {open ? (
-        <div className={rstyles.panel} role="dialog" aria-label="Nhắc hẹn của cuộc trò chuyện">
+        <div ref={panel} className={rstyles.panel} style={shift ? { right: -shift } : undefined} role="dialog" aria-label="Nhắc hẹn của cuộc trò chuyện">
           <div className={rstyles.panelHead}>
             <strong>Nhắc hẹn</strong>
             <button type="button" className={rstyles.create} onClick={() => setDialog({ mode: 'create', draft: null })}>

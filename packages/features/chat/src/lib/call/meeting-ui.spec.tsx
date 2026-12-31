@@ -159,7 +159,7 @@ describe('mở link họp trong chat', () => {
   const message = (body: string) =>
     ({ id: 'msg1', conversationId: 'c', senderId: 'peer', body, mentions: [], reactions: [], attachments: [], isDeleted: false, isEdited: false, createdAt: '2026-12-06T02:00:00.000Z', updatedAt: '2026-12-06T02:00:00.000Z', replyTo: null, systemEvent: null }) as unknown as ChatMessageView;
   const bubble = (body: string) => (
-    <MessageBubble message={message(body)} me="me" mine={false} first last showSender={false} nameOf={nameOf} onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} />
+    <MessageBubble message={message(body)} me="me" mine={false} first last showSender={false} nameOf={nameOf} onReply={jest.fn()} onReact={jest.fn()} />
   );
 
   it('link họp dán trong tin bấm được và mở cuộc họp (không mở thẻ trình duyệt mới); link thường giữ nguyên', () => {

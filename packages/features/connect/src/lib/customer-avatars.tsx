@@ -37,14 +37,20 @@ export function PeerAvatar({ seed, name, src, size = 36, text }: { seed: string;
 /** URL ký có hạn của ảnh, nhớ trong phiên trang (mỗi khoá xin một lần). */
 const cache = new Map<string, Promise<string | null>>();
 
-type AvatarTarget = { readonly kind: 'staff'; readonly conversationId: string; readonly staffId: string } | { readonly kind: 'group'; readonly conversationId: string; readonly version: string };
+type AvatarTarget =
+  | { readonly kind: 'staff'; readonly conversationId: string; readonly staffId: string }
+  | { readonly kind: 'group' | 'staff-group'; readonly conversationId: string; readonly version: string };
 
 function fetchAvatar(target: AvatarTarget): Promise<string | null> {
-  const request = target.kind === 'staff' ? customerApi.staffAvatar(target.conversationId, target.staffId) : createGroupApi('customer').avatarUrl(target.conversationId);
-  return request.then((r) => r.url).catch(() => null);
+  return Promise.resolve()
+    .then(() =>
+      target.kind === 'staff' ? customerApi.staffAvatar(target.conversationId, target.staffId) : createGroupApi(target.kind === 'staff-group' ? 'staff' : 'customer').avatarUrl(target.conversationId),
+    )
+    .then((r) => r.url)
+    .catch(() => null);
 }
 
-function useCachedUrl(kind: 'staff' | 'group' | null, conversationId: string, ref: string): string | null {
+function useCachedUrl(kind: AvatarTarget['kind'] | null, conversationId: string, ref: string): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     setUrl(null);
@@ -65,9 +71,9 @@ export function useStaffAvatar(conversationId: string, staffId: string | null | 
   return useCachedUrl(staffId ? 'staff' : null, conversationId, staffId ?? '');
 }
 
-/** Ảnh nhóm (nếu nhóm có ảnh); đổi phiên bản ảnh thì xin lại. */
-export function useGroupAvatar(conversationId: string, enabled: boolean, version?: number | null): string | null {
-  return useCachedUrl(enabled ? 'group' : null, conversationId, String(version ?? ''));
+/** Ảnh nhóm (nếu nhóm có ảnh); đổi phiên bản ảnh thì xin lại. `side: 'staff'`: qua API nhân viên (khung chat khách bên nhân viên). */
+export function useGroupAvatar(conversationId: string, enabled: boolean, version?: number | null, side: 'customer' | 'staff' = 'customer'): string | null {
+  return useCachedUrl(enabled ? (side === 'staff' ? 'staff-group' : 'group') : null, conversationId, String(version ?? ''));
 }
 
 /** Xoá ảnh đã nhớ (dùng trong test). */

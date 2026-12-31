@@ -1,4 +1,6 @@
 import type { ContextMenuItem } from '@enterprise-platform/shared-ui/context-menu';
+import { Bell, BellOff, Eraser, EyeOff, Info, LogOut, Mail, MailOpen, Pencil, Pin, PinOff, Trash2, UserPlus, UsersRound, type LucideIcon } from 'lucide-react';
+import { createElement } from 'react';
 
 /**
  * Tuỳ chọn riêng của người dùng cho một cuộc trò chuyện (ghim, tắt thông báo có hạn, đánh dấu chưa đọc) và các hàm thuần dùng
@@ -12,11 +14,12 @@ export interface MuteChoice {
   readonly label: string;
 }
 
+/** Thời hạn "Tắt thông báo" (chuẩn thao tác chat, mục 4): 1 giờ · 4 giờ · Đến 8 giờ sáng · Cho đến khi bật lại. */
 export const MUTE_CHOICES: readonly MuteChoice[] = [
-  { id: '1h', label: 'Trong 1 giờ' },
-  { id: '4h', label: 'Trong 4 giờ' },
-  { id: 'tomorrow', label: 'Cho đến 8:00 sáng mai' },
-  { id: 'forever', label: 'Cho đến khi mở lại' },
+  { id: '1h', label: '1 giờ' },
+  { id: '4h', label: '4 giờ' },
+  { id: 'tomorrow', label: 'Đến 8 giờ sáng' },
+  { id: 'forever', label: 'Cho đến khi bật lại' },
 ];
 
 /** Thời điểm hết tắt thông báo (ISO) của một lựa chọn; `null` là vô thời hạn. */
@@ -99,8 +102,10 @@ export interface ConversationMenuInput {
   readonly now?: Date;
   /** Nhãn mục xem chi tiết (mặc định "Xem chi tiết"; công việc: "Xem chi tiết công việc"). */
   readonly detailLabel?: string;
-  /** Có thì thêm mục "Xem chi tiết" ở đầu menu (trao đổi công việc/dự án: mở trang chi tiết ở tab mới). */
+  /** Có thì thêm mục "Xem chi tiết" (trao đổi công việc/dự án: mở trang chi tiết) vào nhóm mục riêng, sau "Ẩn trò chuyện". */
   readonly onOpenDetail?: () => void;
+  /** Mục riêng của nơi dùng (nhân viên với khách: chuyển phụ trách, chia sẻ, thông tin khách…): sau "Ẩn trò chuyện", trước vạch đỏ. */
+  readonly extraItems?: readonly MenuItemSpec[];
   readonly onPin: (pinned: boolean) => void;
   readonly onMarkUnread: (unread: boolean) => void;
   readonly onAddToGroup: () => void;
@@ -121,10 +126,13 @@ export interface ConversationMenuInput {
   readonly onDissolve?: () => void;
 }
 
-/** Các mục menu cuộc trò chuyện (kiểu Zalo, không có Phân loại và Báo xấu); chat nội bộ và công việc dùng chung. */
+/**
+ * Các mục menu MỘT hội thoại trong danh sách (chuẩn thao tác chat, mục 4), dùng chung cho chat nội bộ, trao đổi công việc, hội thoại khách của nhân viên và
+ * danh sách của khách: Ghim · Đánh dấu chưa đọc/đã đọc · Đổi tên gợi nhớ (1-1) · Đổi tên nhóm · Thêm vào nhóm · Tắt/Bật thông báo · Ẩn trò chuyện · mục riêng │
+ * Xoá lịch sử · Rời nhóm · Giải tán nhóm · Xoá hội thoại (đỏ). Hàm nào vắng thì mục đó ẩn, thứ tự và chữ các mục còn lại không đổi.
+ */
 export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpec[] {
   const items: MenuItemSpec[] = [];
-  if (input.onOpenDetail) items.push({ id: 'open-detail', label: input.detailLabel ?? 'Xem chi tiết', onSelect: input.onOpenDetail });
   if (input.canPin !== false) {
     items.push({ id: 'pin', label: input.pinned ? 'Bỏ ghim hội thoại' : 'Ghim hội thoại', onSelect: () => input.onPin(!input.pinned) });
   }
@@ -152,6 +160,8 @@ export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpe
         },
     { id: 'hide', label: 'Ẩn trò chuyện', onSelect: input.onHide },
   );
+  if (input.onOpenDetail) items.push({ id: 'open-detail', label: input.detailLabel ?? 'Xem chi tiết', onSelect: input.onOpenDetail });
+  items.push(...(input.extraItems ?? []));
   // Nhóm mục nguy hiểm cuối menu: một vạch ngăn trước mục đầu tiên của nhóm.
   const danger: MenuItemSpec[] = [];
   if (input.onClearHistory) danger.push({ id: 'clear-history', label: 'Xoá lịch sử trò chuyện', danger: true, onSelect: input.onClearHistory });
@@ -159,7 +169,30 @@ export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpe
   if (input.onDissolve) danger.push({ id: 'dissolve', label: 'Giải tán nhóm', danger: true, onSelect: input.onDissolve });
   if (input.canDelete) danger.push({ id: 'delete', label: 'Xoá hội thoại', danger: true, onSelect: input.onDelete });
   danger.forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
-  return items;
+  // Mỗi mục có biểu tượng bên trái như menu tin nhắn (một kiểu menu cho mọi chỗ trong chat); mục riêng tự đặt biểu tượng thì giữ.
+  return items.map((item) => (item.icon || !ROW_MENU_ICONS[item.id] ? item : { ...item, icon: createElement(rowIcon(item), { 'aria-hidden': true }) }));
+}
+
+const ROW_MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
+  pin: Pin,
+  unread: Mail,
+  'rename-alias': Pencil,
+  'rename-group': Pencil,
+  'add-to-group': UserPlus,
+  mute: BellOff,
+  unmute: Bell,
+  hide: EyeOff,
+  'open-detail': Info,
+  'clear-history': Eraser,
+  leave: LogOut,
+  dissolve: UsersRound,
+  delete: Trash2,
+};
+
+function rowIcon(item: MenuItemSpec): LucideIcon {
+  if (item.id === 'pin' && item.label.startsWith('Bỏ')) return PinOff;
+  if (item.id === 'unread' && item.label === 'Đánh dấu đã đọc') return MailOpen;
+  return ROW_MENU_ICONS[item.id] as LucideIcon;
 }
 
 /* --------------------------- Áp tuỳ chọn tức thì ---------------------------- */

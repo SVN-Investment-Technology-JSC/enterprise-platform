@@ -97,3 +97,17 @@ describe('Bình chọn nhóm', () => {
     expect(screen.queryByRole('button', { name: 'Tạo bình chọn' })).toBeNull();
   });
 });
+
+describe('Bảng tin nhóm với API của nơi khác (nhóm khách ERP Connect)', () => {
+  it('bỏ phiếu đi qua `api` truyền vào, không gọi API chat nội bộ; không có `deletePoll` thì không có nút Xoá', async () => {
+    const votePoll = jest.fn(async () => poll());
+    const board = { createNote: jest.fn(), updateNote: jest.fn(), deleteNote: jest.fn(), createPoll: jest.fn(), votePoll, addPollOption: jest.fn(), closePoll: jest.fn() };
+    render(<PollsDialog conversationId="c9" polls={[poll({ createdBy: ME })]} canCreate isAdmin me={ME} nameOf={nameOf} onChange={jest.fn()} onClose={jest.fn()} api={board} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Bún/ }));
+    });
+    expect(votePoll).toHaveBeenCalledWith('c9', 'p1', ['o2']);
+    expect(api.votePoll).not.toHaveBeenCalledWith('c9', expect.anything(), expect.anything());
+    expect(screen.queryByRole('button', { name: /Xoá/ })).toBeNull();
+  });
+});

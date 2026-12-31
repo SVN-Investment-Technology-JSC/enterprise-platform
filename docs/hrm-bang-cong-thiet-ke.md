@@ -21,7 +21,7 @@ Phạm vi: chỉ HRM (backend, contracts, migration, giao diện). Không sửa 
 
 ## Trạng thái ngày (thứ tự ưu tiên khi nhiều điều kiện cùng đúng)
 
-Lễ, nghỉ OFF, bất thường (còn lỗi chấm công sau khi trừ phần ca đã có đơn nghỉ/công tác bao phủ, lệch dữ liệu), công tác, phép năm,
+Công tác vào ngày lễ / nghỉ OFF (xem dưới), lễ, nghỉ OFF, bất thường (còn lỗi chấm công sau khi trừ phần ca đã có đơn nghỉ/công tác bao phủ, lệch dữ liệu), công tác, phép năm,
 nghỉ có phép (có lương, không phải phép năm), nghỉ không lương, nghỉ không phép (có ca, không chấm công, không đơn nghỉ), đi trễ + về sớm,
 đi trễ, về sớm, đi làm đủ. Ngày chưa tới: "Chưa tới ngày". Ngày làm việc đã qua mà chưa có ca: ô "Chưa có lịch" mang mã `NO_SHIFT`
 (không phải lỗi chấm công nhưng vẫn chặn chốt công, hiển thị ở blocker `UNSCHEDULED_DAYS`).
@@ -36,6 +36,11 @@ Phần quyết định của một ngày nằm ở `domain/timesheet-day.ts` (`r
 - Đi trễ / về sớm chỉ tính trên phần ca chưa được nghỉ hoặc công tác bao phủ (đơn có từ ngày giờ đến ngày giờ; đơn cũ không có giờ: nghỉ cả ngày thì về 0).
 - Chủ nhật chưa phân ca là ngày trống (OFF) ở cả hai đường và ở đơn nghỉ, OT.
 - Công tác có giờ: chỉ phần ca được công tác bao phủ được tính công và công tác phí; không có giờ: cả ca.
+- Công tác vào ngày nghỉ tuần (OFF, kể cả Chủ nhật chưa phân ca) hoặc ngày lễ, đơn đã duyệt: ngày hiện **CT** ở mọi màn (dòng lưu
+  `BUSINESS_TRIP`, `calculation_snapshot.dayKind` và `HrmBoardDay.kind` giữ OFF / HOLIDAY, tên lễ vẫn hiện ở chi tiết ngày). Số công giữ
+  theo loại ngày: ngày nghỉ 0 công, lễ có lương giữ công lễ; làm thêm giờ chỉ theo đơn tăng ca đã duyệt (hệ số ngày nghỉ / lễ theo `kind`).
+  Ngày đó VẪN là ngày công tác: tính công tác phí (lễ còn ca: theo phần ca đơn bao phủ; không có ca: trọn một ngày, nhiều đơn cùng ngày
+  chia đều), cộng vào `TRIP_DAYS` và cột "Số ngày công tác" của bảng chấm công; ô CT ngày nghỉ không cộng vào "Ngày công làm việc".
 - Mỗi dòng công lưu `sources` (nghỉ, làm thêm giờ, công tác, giải trình công, đổi ca) để truy vết về đơn gốc; `ot_request_id`, `leave_request_id`,
   `business_trip_request_id` là đơn chính của ngày.
 

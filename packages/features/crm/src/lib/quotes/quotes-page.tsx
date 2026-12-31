@@ -330,7 +330,7 @@ export function QuotesPage({
             }}
           />
           <div className={listStyles.filters}>
-            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã báo giá, tên khách…" aria-label="Tìm báo giá" />
+            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã, tên báo giá, tên khách…" aria-label="Tìm báo giá" />
             {scope === 'tracking' && (
               <FilterItem>
                 <SearchableSelect

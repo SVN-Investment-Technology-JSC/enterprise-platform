@@ -2,7 +2,7 @@
 
 import type { ChatConversationView } from '@enterprise-platform/contracts-chat';
 import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
@@ -66,6 +66,7 @@ export function DeleteConversationDialog({
   busyLabel = 'Đang xoá…',
   errorFallback = 'Không xoá được hội thoại.',
   danger = true,
+  extra,
 }: {
   name: string;
   description: string;
@@ -77,6 +78,8 @@ export function DeleteConversationDialog({
   errorFallback?: string;
   /** Nút xác nhận màu đỏ (mặc định, cho việc xoá); đặt false với việc không phá huỷ (vd. đánh dấu đã đọc tất cả). */
   danger?: boolean;
+  /** Thêm dưới mô tả (vd. ô "Rời nhóm trong im lặng"). */
+  extra?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +113,7 @@ export function DeleteConversationDialog({
     >
       <div className={styles.dialogBody}>
         <p className={styles.dialogText}>{description}</p>
+        {extra}
         {error ? (
           <p className={styles.formError} role="alert">
             {error}

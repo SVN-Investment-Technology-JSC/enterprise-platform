@@ -7,6 +7,7 @@ import { replyPreviewOf, replyQuoteLine } from './chat-model';
 import { Composer } from './composer';
 import { flashMessage } from './jump-to-message';
 import { MessageBubble, type BubbleProps } from './message-bubble';
+import { useMessageActionMenu } from './message-action-menu';
 
 jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
 jest.mock('./chat-api', () => ({ chatApi: { people: jest.fn(async () => ({ people: [] })), attachmentUrl: jest.fn(), upload: jest.fn() } }));
@@ -53,25 +54,20 @@ const grid = (m: ChatMessageView) => (
   </div>
 );
 
-function bubble(view: ChatMessageView, extra: Partial<BubbleProps> = {}) {
-  const props = { onReply: jest.fn(), onJump: jest.fn() };
-  render(
-    <MessageBubble
-      message={view}
-      me={ME}
-      mine={view.senderId === ME}
-      first
-      last
-      showSender
-      nameOf={nameOf}
-      onReply={props.onReply}
-      onEdit={jest.fn()}
-      onRecall={jest.fn()}
-      onReact={jest.fn()}
-      onJump={props.onJump}
-      {...extra}
-    />,
+/** Bong bóng + menu tin dùng chung (như khung chat thật); `replyPerAttachment`: nơi gửi được trả lời riêng một ảnh/tệp. */
+function WithMenu({ view, extra, onReply, onJump, replyPerAttachment }: { view: ChatMessageView; extra: Partial<BubbleProps>; onReply: jest.Mock; onJump: jest.Mock; replyPerAttachment?: boolean }) {
+  const menu = useMessageActionMenu({ meId: ME, onReply, ...(replyPerAttachment === false ? { replyPerAttachment: false } : {}) });
+  return (
+    <>
+      <MessageBubble message={view} me={ME} mine={view.senderId === ME} first last showSender nameOf={nameOf} onReply={onReply} onReact={jest.fn()} onJump={onJump} onOpenMenu={menu.open} {...extra} />
+      {menu.element}
+    </>
   );
+}
+
+function bubble(view: ChatMessageView, extra: Partial<BubbleProps> = {}, replyPerAttachment?: boolean) {
+  const props = { onReply: jest.fn(), onJump: jest.fn() };
+  render(<WithMenu view={view} extra={extra} onReply={props.onReply} onJump={props.onJump} replyPerAttachment={replyPerAttachment} />);
   return props;
 }
 
@@ -152,14 +148,14 @@ describe('trả lời một ảnh cụ thể trong album', () => {
   });
 
   it('nơi tự vẽ tệp mà không gửi được ảnh được chọn (trao đổi công việc): không có "Trả lời ảnh này"', () => {
-    bubble(album, { renderAttachments: grid });
+    bubble(album, { renderAttachments: grid }, false);
     fireEvent.contextMenu(screen.getByText('b.jpg'), { clientX: 10, clientY: 10 });
     expect(screen.getByRole('menuitem', { name: 'Trả lời' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: 'Trả lời ảnh này' })).toBeNull();
   });
 
-  it('nơi tự vẽ tệp có bật replyPerAttachment (Connect): có "Trả lời ảnh này"', () => {
-    const { onReply } = bubble(album, { renderAttachments: grid, replyPerAttachment: true });
+  it('nơi tự vẽ tệp gửi được ảnh được chọn (Connect): có "Trả lời ảnh này"', () => {
+    const { onReply } = bubble(album, { renderAttachments: grid });
     fireEvent.contextMenu(screen.getByText('c.jpg'), { clientX: 10, clientY: 10 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Trả lời ảnh này' }));
     expect(onReply).toHaveBeenCalledWith(album, 'c');

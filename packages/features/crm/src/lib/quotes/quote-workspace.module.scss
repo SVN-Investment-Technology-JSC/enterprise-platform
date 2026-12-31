@@ -156,6 +156,12 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   @include scroll-reveal;
 }
 
+.progressCaption {
+  margin: 0 0 8px;
+  font-size: var(--fs-body, 14px);
+  color: var(--ep-text-sub, #475569);
+}
+
 // --- Thanh nút hành động ---------------------------------------------------------
 
 .actionBar {

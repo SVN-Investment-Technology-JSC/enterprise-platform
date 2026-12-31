@@ -6,6 +6,7 @@ import {
   type ConnectCallSettings,
   type ConnectCustomerCallPrefs,
 } from '@enterprise-platform/contracts-connect';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` cần ở đây (pool hoặc client trong giao dịch). */
 export interface CallSettingsDb {
@@ -26,8 +27,7 @@ interface SettingsRow {
 
 /** Bảng của migration core 0078 đã có chưa (api/worker mới chạy trước migration thì dùng mặc định, không báo lỗi). */
 export async function goiHopTablesReady(db: CallSettingsDb): Promise<boolean> {
-  const row = (await db.query<{ ready: boolean }>(`SELECT to_regclass('connect_schema.call_settings') IS NOT NULL AS ready`)).rows[0];
-  return row?.ready === true;
+  return schemaReady(db, `SELECT to_regclass('connect_schema.call_settings') IS NOT NULL AS ready`);
 }
 
 /** Cài đặt gọi nhóm & họp online của công ty; chưa có bảng/dòng thì mặc định (trùng mặc định của migration). */

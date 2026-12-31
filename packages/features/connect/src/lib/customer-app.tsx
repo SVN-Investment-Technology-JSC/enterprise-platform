@@ -1,6 +1,6 @@
 'use client';
 
-import { isPersonalSpaceCode, termsAcceptanceRequired, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_PARTNER_ACCEPT_PATH, isPersonalSpaceCode, partnerAcceptHash, termsAcceptanceRequired, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatConversationItem,
   ChatListNotice,
@@ -12,6 +12,12 @@ import {
   draftPreviewText,
   isMutedNow,
   useDraftTexts,
+  ChatGlobalSearchResults,
+  ChatSearchSectionHead,
+  ChatSearchTabs,
+  isGlobalSearchQuery,
+  type ChatSearchLabels,
+  type ChatSearchTab,
 } from '@enterprise-platform/feature-chat';
 import { Download, LogIn, MessageCircle, MonitorSmartphone, Package, Plus, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -37,7 +43,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
-import { ConnectMessageSearchResults } from './message-search';
+import { connectSearchProvider, ConnectSearchExtras } from './message-search';
+import { messageActionsApi } from './message-actions-api';
 import { SavedMessagesList } from './saved-messages';
 // Vùng Cá nhân (phần W7): trang mời và khung chat riêng cho các đường dẫn `/ca-nhan…` (đích thông báo đẩy, deep link).
 import { PersonalInviteLanding } from './personal/personal-invite';
@@ -64,6 +71,11 @@ interface Props {
    * xong thì tự về đúng doanh nghiệp ở cổng khách. Vắng thì ẩn nút "Đăng nhập".
    */
   readonly erpLoginUrl?: string;
+  /**
+   * Địa chỉ ERP (vd. `https://erp.svndts.com`): trang mời có nút "Vào bằng tài khoản ERP" (nhân viên ERP của công ty khác vào bằng chính tài khoản ERP, mở
+   * `<ERP>/connect/nhan-loi-moi#...`). Vắng thì ẩn nút.
+   */
+  readonly erpOrigin?: string;
   /** Nút gọi trong đầu khung chat của khách (phần gọi thật làm ở nơi khác); thiếu thì dùng hàm đã đăng ký, không có thì ẩn nút. */
   readonly onCall?: ConnectCallHandler;
   /** Nội dung các phần khác cắm vào vỏ cổng (Đơn hàng, Cá nhân, Đồng nghiệp, Bạn bè, mục menu ＋, Tạo tài khoản): `customer-portal-context.tsx`. */
@@ -113,7 +125,7 @@ export function openAppHref(device: 'android' | 'ios' | 'desktop', href: string,
   return null;
 }
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, orderId, navigate, replace, erpLoginUrl, onCall, slots }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, orderId, navigate, replace, erpLoginUrl, erpOrigin, onCall, slots }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
@@ -126,7 +138,7 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, conversati
     if (view === 'invite' && invitationCode) return <PersonalInviteLanding invitationCode={invitationCode} navigate={navigate} />;
     return <PersonalPortalPage conversationId={conversationId} navigate={navigate} />;
   }
-  if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
+  if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} erpOrigin={erpOrigin} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
   if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} initialOrderId={orderId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
   return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
@@ -245,16 +257,29 @@ function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erp
  * Trình duyệt ĐÃ đăng nhập tài khoản: áp lời mời và vào thẳng chat, không hỏi gì. Chưa đăng nhập: xác nhận số → nhập/đặt mật khẩu (`InviteAccountFlow`) → vào chat.
  * Không còn đường vào chat không mật khẩu.
  */
-function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void }) {
+/**
+ * Link "Vào bằng tài khoản ERP" của trang mời: trang ERP nhận lời mời với `#<mã-dn>/<moi|chung|nhom>/<mã>[/qr]` (phần `#` không gửi lên máy chủ nào). Loại link và lối vào
+ * (`?v=qr`) lấy từ đường dẫn đang mở; vắng ERP thì null.
+ */
+export function erpAcceptHref(erpOrigin: string | undefined, tenantCode: string, invitationCode: string, location: { pathname: string; search: string }): string | null {
+  if (!erpOrigin) return null;
+  const kind = /^\/[^/]+\/(moi|chung|nhom)\//.exec(location.pathname)?.[1] as 'moi' | 'chung' | 'nhom' | undefined;
+  const via = new URLSearchParams(location.search).get('v') === 'qr' ? 'qr' : 'link';
+  return `${erpOrigin.replace(/\/+$/, '')}${CONNECT_PARTNER_ACCEPT_PATH}${partnerAcceptHash(tenantCode, kind ?? 'moi', invitationCode, via)}`;
+}
+
+function Invite({ tenantCode, invitationCode, navigate, erpOrigin }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void; erpOrigin?: string }) {
   const [info, setInfo] = useState<Awaited<ReturnType<typeof customerApi.portal>>>();
   const [error, setError] = useState<string>();
   const [browser, setBrowser] = useState(false);
   const [href, setHref] = useState('');
   const [device, setDevice] = useState<'android' | 'ios' | 'desktop'>('desktop');
+  const [erpHref, setErpHref] = useState<string | null>(null);
   useEffect(() => {
     setHref(window.location.href);
     setDevice(deviceKind(navigator.userAgent));
-  }, []);
+    setErpHref(erpAcceptHref(erpOrigin, tenantCode, invitationCode, window.location));
+  }, [erpOrigin, tenantCode, invitationCode]);
   useEffect(() => {
     customerApi
       .portal(tenantCode, invitationCode)
@@ -325,6 +350,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
               {qr ? <img className={ui.deskQr} src={qr} alt="QR mở lời mời trên điện thoại" width={210} height={210} /> : <span className={ui.deskQr} aria-hidden="true" />}
               <span className={ui.brandSub}>Quét để mở trên điện thoại</span>
               <button type="button" className={`${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Chat trên trình duyệt</button>
+              {erpHref ? <a className={`${ui.btn} ${ui.lg}`} href={erpHref} data-erp-accept="">Vào bằng tài khoản ERP</a> : null}
               {app.iosUrl || app.androidUrl ? (
                 <span className={`${ui.small} ${ui.muted}`} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   Tải app:
@@ -340,6 +366,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
                 {store ? <a className={`${ui.btn} ${ui.primary} ${ui.lg}`} href={store} rel="noopener noreferrer"><Download size={17} /> Tải app {app.name}</a> : null}
                 {openApp ? <a className={`${ui.btn} ${ui.lg}`} href={openApp}><Smartphone size={17} /> Đã có app? Mở app</a> : null}
                 <button type="button" className={store || openApp ? ui.link : `${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Tiếp tục trên trình duyệt</button>
+                {erpHref ? <a className={ui.link} href={erpHref} data-erp-accept="">Vào bằng tài khoản ERP</a> : null}
               </div>
             </>
           )}
@@ -351,6 +378,11 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
 }
 
 /** So khớp tìm kiếm không phân biệt hoa thường và dấu ("hung" khớp "Hùng"). */
+/** Tab "Tất cả" của ô tìm: số hội thoại khớp tên hiện trước khi bấm "Xem tất cả liên hệ" (như chat nội bộ). */
+const SEARCH_ALL_CONTACTS = 5;
+/** Tìm tin / tệp trên mọi hội thoại của khách (API phía khách). */
+const customerSearch = connectSearchProvider(messageActionsApi('customer'));
+
 const fold = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
 /** Dòng xem trước của một hội thoại trong danh sách: "Bạn: …", "<Tên>: …", ảnh/tệp, tin thu hồi. */
@@ -477,7 +509,7 @@ function PortalShell(props: ShellProps) {
 }
 
 function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots, portalInfo }: ShellProps & { portalInfo?: ConnectPortalInfo }) {
-  const backend = useMemo(() => createBackend('customer'), []);
+  const backend = useMemo(() => createBackend('customer', undefined, tenantCode ? `connect:${tenantCode}` : undefined), [tenantCode]);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
   const accountLoad = useRef<Promise<ConnectAccountMeResponse | null> | null>(null);
@@ -491,6 +523,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
   const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
   const [query, setQuery] = useState('');
+  // Ô tìm như chat nội bộ (như Zalo): gõ từ 2 ký tự thì có tab Tất cả · Liên hệ · Tin nhắn · File.
+  const [searchTab, setSearchTab] = useState<ChatSearchTab>('all');
   const [tab, setTab] = useState<ConnectCustomerTab>(initialOrderId ? 'orders' : 'chat');
   /** Đơn đang mở ở tab "Đơn hàng" (W4). */
   const [orderId, setOrderId] = useState<string | null>(initialOrderId ?? null);
@@ -507,7 +541,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
   const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
   /** Tăng khi lịch sử cuộc đang mở vừa bị xoá: dựng lại khung chat để tải lại từ đầu. */
   const [threadEpoch, setThreadEpoch] = useState(0);
-  const drafts = useDraftTexts(me?.id ?? '', 'chat');
+  const drafts = useDraftTexts(me?.id ?? '', 'connect-customer');
   const t = useCallback((key: CxKey, vars?: Readonly<Record<string, string | number>>) => cxT(lang, key, vars), [lang]);
 
   useEffect(() => {
@@ -775,6 +809,16 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
     />
   );
   const tools = <CxChatTools query={query} onQuery={setQuery} space={space} onSpace={setSpace} />;
+  // Tìm như chat nội bộ: Tất cả = vài hội thoại khớp tên + đơn hàng + tin + tệp; Liên hệ = hội thoại khớp tên; Tin nhắn / File = chỉ phần đó.
+  const searching = inCompany && isGlobalSearchQuery(query);
+  const searchLabels: ChatSearchLabels = {
+    tabs: { all: t('search.all'), contacts: t('search.contacts'), messages: t('search.messages'), files: t('search.files') },
+    tabsLabel: t('search.tabs'), messages: t('search.messages'), files: t('search.files'), loading: t('search.loading'), retry: t('shell.retry'), failed: t('search.failed'),
+    noMessages: t('search.noMessages'), noFiles: t('search.noFiles'), seeAllMessages: t('search.allMessages'), seeAllFiles: t('search.allFiles'),
+    more: t('search.more'), loadingMore: t('shell.loading'), you: t('search.you'), conversation: t('search.conversation'),
+  };
+  const contactsLimited = searching && searchTab === 'all';
+  const listed = searching && (searchTab === 'messages' || searchTab === 'files') ? [] : contactsLimited ? shown.slice(0, SEARCH_ALL_CONTACTS) : shown;
   const listNotice = notice ? (
     <p className={cxs.notice} role={notice.alert ? 'alert' : 'status'}>
       {notice.text}{' '}
@@ -886,7 +930,9 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
               <>
                 {topBar}
                 {tools}
-                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
+                {searching ? <ChatSearchTabs value={searchTab} onChange={setSearchTab} labels={searchLabels} /> : null}
+                {/* `ui.root`: biến màu của Connect (nút "Bật" có nền, nút "Để sau" rõ) — khung chat của khách không nằm trong `.root`. */}
+                <div className={`${ui.root} ${cx.prompt}`} style={{ height: 'auto', background: 'none' }}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
               </>
             }
           >
@@ -900,7 +946,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
             ) : null}
             {list && list.length === 0 ? <ChatListNotice>{t('shell.noConversations')}</ChatListNotice> : null}
             {list && list.length > 0 && shown.length === 0 && query.trim().length < 2 ? <ChatListNotice>{t('shell.noMatch', { q: query.trim() })}</ChatListNotice> : null}
-            {shown.map((c) => {
+            {contactsLimited && shown.length > 0 ? <ChatSearchSectionHead>{`${t('search.contacts')} (${shown.length})`}</ChatSearchSectionHead> : null}
+            {listed.map((c) => {
               const real = channelName(c, tenantName);
               const title = shownTitle(c, real);
               const open = c.id === active;
@@ -926,8 +973,15 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
                 />
               );
             })}
-            {/* Ô tìm (mẫu màn 3): ngoài tên hội thoại còn tìm nội dung tin trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
-            <ConnectMessageSearchResults query={query} meId={meId} onOpen={openMessage} />
+            {contactsLimited && shown.length > SEARCH_ALL_CONTACTS ? <ChatSearchSectionHead onMore={() => setSearchTab('contacts')} moreLabel={t('search.allContacts')}>{null}</ChatSearchSectionHead> : null}
+            {/* Ô tìm (mẫu màn 3) y như chat nội bộ: ngoài tên hội thoại còn tìm tin và tệp trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
+            {searching && searchTab === 'all' ? <ConnectSearchExtras query={query} /> : null}
+            {searching && (searchTab === 'all' || searchTab === 'messages') ? (
+              <ChatGlobalSearchResults kind="messages" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('messages')} onOpen={openMessage} source={{ conversations: [], titleOf: () => '', nameOf: () => '', me: meId }} provider={customerSearch} labels={searchLabels} />
+            ) : null}
+            {searching && (searchTab === 'all' || searchTab === 'files') ? (
+              <ChatGlobalSearchResults kind="files" query={query} preview={searchTab === 'all'} onMore={() => setSearchTab('files')} onOpen={openMessage} source={{ conversations: [], titleOf: () => '', nameOf: () => '', me: meId }} provider={customerSearch} labels={searchLabels} />
+            ) : null}
           </ChatSidebar>
           {current ? (
             <ConnectThread

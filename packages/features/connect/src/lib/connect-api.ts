@@ -1,6 +1,8 @@
 import {
   CONNECT_ACCOUNT_ERRORS,
+  CONNECT_PARTNER_API_ROOT,
   CUSTOMER_CSRF_COOKIE,
+  partnerRouteAllowed,
   CUSTOMER_CSRF_HEADER,
   type ConnectConversationView,
   type ConnectMessagePage,
@@ -24,7 +26,8 @@ import {
   type QuickInviteResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
-import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ChatReminder, ChatReminderList, CreateChatReminderRequest, UpdateChatReminderRequest } from '@enterprise-platform/contracts-chat';
+import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatLocationTrailResponse, ChatPinList, ChatReaction, SendChatMessageRequest, UpdateChatLocationRequest } from '@enterprise-platform/contracts-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 export class ConnectApiError extends Error {
@@ -67,8 +70,51 @@ export function setCustomerChatBearer(source: (() => string | null) | null): voi
   customerChatBearer = source;
 }
 
-/** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
+const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
+
+/**
+ * CẦU NỐI tài khoản ERP (docs/connect-tai-khoan-erp.md): nhân viên ERP đang mở hội thoại mình là KHÁCH của doanh nghiệp khác. Khi có cầu nối đang mở, mọi lời gọi API
+ * KHÁCH (`/api/connect/v1/<đường>`, trong danh sách `CONNECT_PARTNER_ROUTES`) của các thành phần phía khách (khung chat, nhóm, mời đồng nghiệp, tạo nhóm...) đi sang
+ * `/api/platform/v1/connect/partner/<mã-dn>/<đường>` bằng phiên ERP (`authFetch`: cookie + `x-csrf-token`). Chỉ `PartnerScope` mở/đóng; mở sau cùng thắng.
+ */
+const customerBridges: Array<{ readonly token: symbol; readonly tenantCode: string; readonly portalOrigin: string | null }> = [];
+
+/** Mở cầu nối cho doanh nghiệp `tenantCode`; `portalOrigin` (địa chỉ cổng khách) để link mời dựng trong ERP trỏ đúng cổng khách. Trả hàm đóng. */
+export function pushCustomerApiBridge(tenantCode: string, portalOrigin: string | null = null): () => void {
+  const token = Symbol(tenantCode);
+  customerBridges.push({ token, tenantCode, portalOrigin });
+  return () => {
+    const index = customerBridges.findIndex((entry) => entry.token === token);
+    if (index >= 0) customerBridges.splice(index, 1);
+  };
+}
+
+/** Mã doanh nghiệp của cầu nối đang mở (null: đang là cổng khách thường hoặc không mở hội thoại nào ở doanh nghiệp khác). */
+export function currentCustomerApiBridge(): string | null {
+  return customerBridges.at(-1)?.tenantCode ?? null;
+}
+
+/** Địa chỉ cổng khách của cầu nối đang mở (link mời đồng nghiệp/nhóm tạo trong ERP phải trỏ về cổng khách, không về ERP). */
+export function currentCustomerPortalOrigin(): string | null {
+  return customerBridges.at(-1)?.portalOrigin ?? null;
+}
+
+/** Đường cầu nối tương ứng một đường API khách; đường không dùng được qua cầu nối thì giữ nguyên (máy chủ ERP trả 404). */
+export function partnerUrl(tenantCode: string, url: string): string {
+  if (!url.startsWith(`${CUSTOMER_API_ROOT}/`)) return url;
+  const rest = url.slice(CUSTOMER_API_ROOT.length + 1);
+  return partnerRouteAllowed(rest) ? `${CONNECT_PARTNER_API_ROOT}/${encodeURIComponent(tenantCode)}/${rest}` : url;
+}
+
+/** Bộ gọi API khách của MỘT doanh nghiệp qua cầu nối (cho `createBackend('customer', partnerFetcher(mã))`). */
+export function partnerFetcher(tenantCode: string): Fetcher {
+  return (url, init) => staffFetch(partnerUrl(tenantCode, url), init);
+}
+
+/** Gọi API KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
 export const customerFetch: Fetcher = (url, init) => {
+  const bridge = currentCustomerApiBridge();
+  if (bridge) return staffFetch(partnerUrl(bridge, url), init);
   const bearer = customerChatBearer && url.startsWith(`${CUSTOMER_API_ROOT}/chat/`) ? customerChatBearer() : null;
   return fetch(url, {
     credentials: 'same-origin', cache: 'no-store', ...init,
@@ -76,7 +122,6 @@ export const customerFetch: Fetcher = (url, init) => {
   });
 };
 
-const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
@@ -110,9 +155,31 @@ export interface ConnectBackend {
   attachmentUrl(attachmentId: string): Promise<ChatAttachmentUrl>;
   /** "Thông tin hội thoại": ảnh/video, tệp, liên kết đã chia sẻ. */
   shared(conversationId: string, kind: 'media' | 'file' | 'link', before?: string): Promise<ChatSharedPage>;
+  /**
+   * Vị trí trực tiếp (đường như chat nội bộ: `conversations/:id/messages/:messageId/location[/stop|/trail]`); `key` phân biệt kênh (bộ theo dõi vị trí + khoá lưu
+   * trình duyệt). Vắng (bản giả trong test) = khung chat không cho chia sẻ trực tiếp.
+   */
+  readonly location?: ConnectLocationApi;
+  /** Nhắc hẹn (`chat/reminders/...`, như chat nội bộ). Vắng (bản giả trong test) = khung chat không có nút nhắc hẹn. */
+  readonly reminders?: ConnectReminderApi;
 }
 
-export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): ConnectBackend {
+export interface ConnectReminderApi {
+  list(conversationId: string): Promise<ChatReminderList>;
+  create(conversationId: string, input: CreateChatReminderRequest): Promise<ChatReminder>;
+  update(reminderId: string, patch: UpdateChatReminderRequest): Promise<ChatReminder>;
+  remove(reminderId: string): Promise<void>;
+}
+
+export interface ConnectLocationApi {
+  readonly key: string;
+  update(conversationId: string, messageId: string, body: UpdateChatLocationRequest): Promise<{ live: boolean }>;
+  stop(conversationId: string, messageId: string): Promise<unknown>;
+  trail(conversationId: string, messageId: string): Promise<ChatLocationTrailResponse>;
+}
+
+/** `channel`: tên kênh của khung chat (khách: `connect:<mã-dn>`, cầu nối: `partner:<mã-dn>`; nhân viên mặc định `connect-staff`). */
+export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher, channel?: string): ConnectBackend {
   const root = kind === 'customer' ? `${CUSTOMER_API_ROOT}/chat` : `${STAFF_API_ROOT}/chat`;
   const call = fetcher ?? (kind === 'customer' ? customerFetch : staffFetch);
   const json = <T,>(path: string, method: string, body?: unknown) => call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
@@ -138,6 +205,18 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
     },
     attachmentUrl: (id) => json(`/attachments/${id}/url`, 'GET'),
     shared: (id, kind, before) => json(`/conversations/${id}/shared?kind=${kind}${before ? `&before=${encodeURIComponent(before)}` : ''}`, 'GET'),
+    location: {
+      key: channel ?? (kind === 'staff' ? 'connect-staff' : 'connect-customer'),
+      update: (id, messageId, body) => json(`/conversations/${id}/messages/${messageId}/location`, 'POST', body),
+      stop: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/stop`, 'POST'),
+      trail: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/trail`, 'GET'),
+    },
+    reminders: {
+      list: (id) => json(`/reminders/conversations/${encodeURIComponent(id)}`, 'GET'),
+      create: (id, input) => json(`/reminders/conversations/${encodeURIComponent(id)}`, 'POST', input),
+      update: (reminderId, patch) => json(`/reminders/${encodeURIComponent(reminderId)}`, 'PATCH', patch),
+      remove: (reminderId) => json(`/reminders/${encodeURIComponent(reminderId)}`, 'DELETE'),
+    },
   };
 }
 
@@ -208,6 +287,8 @@ const staffJson = <T,>(path: string, method = 'GET', body?: unknown) => staffFet
 export const staffApi = {
   capabilities: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectStaffCapabilities>('/capabilities'),
   conversation: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}`),
+  /** "Nhận" yêu cầu "Thêm người" của khách (Hộp thư chung): vào nhóm. */
+  takeAddRequest: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}/add-request/take`, 'POST'),
   /** Hội thoại khách hiện trong danh sách chat nội bộ (khách mình mời/phụ trách, hội thoại mình là thành viên). */
   chatList: () => staffJson<{ items: StaffConversation[]; unreadTotal: number }>('/chat-list'),
   /** "Mời khách nhanh": SĐT (và/hoặc tên) → khách do mình phụ trách + link 1 lần; Zalo OA tự gửi khi đã cấu hình. */

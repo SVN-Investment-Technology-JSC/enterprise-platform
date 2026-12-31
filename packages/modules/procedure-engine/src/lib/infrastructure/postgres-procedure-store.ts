@@ -20,6 +20,20 @@ import type {
 import { procedureCommentSignals } from './procedure-comment-signals.js';
 import { procedureInstanceSignals } from './procedure-instance-signals.js';
 import { procedureNotificationEvents } from './procedure-notification-events.js';
+import {
+  ProcedureStateCache,
+  STATE_TOKEN_SQL,
+  STATE_VERSION_COLUMN_SQL,
+  emptyProcedureState,
+  loadProcedureStateSnapshot,
+  parseStateJson,
+  readStateToken,
+  snapshotJson,
+  stateCacheOptionsFromEnv,
+  type ProcedureStateCacheOptions,
+  type ProcedureStateSnapshot,
+  type ProcedureWrittenRows,
+} from './procedure-state-cache.js';
 import { workspaceLinkEvents } from '../domain/procedure-workspace-link.js';
 import { financeStepEvents } from '../domain/procedure-finance-step.js';
 
@@ -55,11 +69,74 @@ const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\$
 
 interface SnapshotRow<T> { snapshot: T }
 
+type InsertColumn = readonly [name: string, type: string];
+const DEFINITION_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['code', 'text'], ['name', 'text'],
+  ['description', 'text'], ['kind', 'text'], ['category', 'text'], ['status', 'text'], ['created_at', 'timestamptz'],
+  ['updated_at', 'timestamptz']];
+const VERSION_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['definition_id', 'uuid'], ['version_number', 'int'],
+  ['status', 'text'], ['snapshot', 'jsonb'], ['published_at', 'timestamptz'], ['created_at', 'timestamptz']];
+const STEP_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['version_id', 'uuid'], ['step_key', 'text'],
+  ['step_order', 'int'], ['name', 'text'], ['description', 'text'], ['linked_definition_id', 'uuid'], ['config', 'jsonb']];
+const RACI_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['version_id', 'uuid'], ['step_id', 'uuid'],
+  ['role_letter', 'text'], ['subject_type', 'text'], ['subject_id', 'uuid'], ['subject_label', 'text'],
+  ['fixed_rollback_step_id', 'uuid'], ['e_task_source', 'text'], ['e_task_config', 'jsonb']];
+const INSTANCE_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['definition_id', 'uuid'], ['version_id', 'uuid'],
+  ['code', 'text'], ['title', 'text'], ['status', 'text'], ['current_step_id', 'uuid'], ['initiated_by', 'uuid'],
+  ['source_type', 'text'], ['source_id', 'uuid'], ['idempotency_key', 'text'], ['snapshot', 'jsonb'],
+  ['started_at', 'timestamptz'], ['completed_at', 'timestamptz'], ['source_summary', 'jsonb']];
+const STEP_INSTANCE_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['instance_id', 'uuid'], ['step_id', 'uuid'],
+  ['step_order', 'int'], ['status', 'text'], ['current_role_stage', 'text'], ['snapshot', 'jsonb'],
+  ['started_at', 'timestamptz'], ['completed_at', 'timestamptz']];
+const SUBTASK_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['instance_id', 'uuid'], ['step_instance_id', 'uuid'],
+  ['title', 'text'], ['assignee_id', 'uuid'], ['assignee_name', 'text'], ['weight', 'numeric'], ['status', 'text'],
+  ['due_at', 'timestamptz'], ['created_at', 'timestamptz'], ['completed_at', 'timestamptz'], ['materials', 'jsonb']];
+const ACTIVITY_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['instance_id', 'uuid'], ['step_instance_id', 'uuid'],
+  ['actor_id', 'uuid'], ['action', 'text'], ['summary', 'text'], ['metadata', 'jsonb'], ['created_at', 'timestamptz']];
+const ACTION_COLUMNS: readonly InsertColumn[] = [['id', 'uuid'], ['instance_id', 'uuid'], ['step_instance_id', 'uuid'],
+  ['actor_id', 'uuid'], ['action', 'text'], ['comment', 'text'], ['metadata', 'jsonb'], ['idempotency_key', 'text'],
+  ['created_at', 'timestamptz']];
+
+/**
+ * Một câu `INSERT ... SELECT * FROM unnest(...)` cho nhiều dòng: mỗi cột một mảng, thứ tự dòng giữ nguyên. Kiểu và độ
+ * dài cột vẫn được kiểm như INSERT từng dòng (ép kiểu lúc gán vào cột).
+ */
+async function insertRows(
+  client: PoolClient,
+  table: string,
+  columns: readonly InsertColumn[],
+  rows: readonly unknown[][],
+  suffix = '',
+): Promise<void> {
+  if (rows.length === 0) return;
+  const arrays = columns.map((_, index) => rows.map((row) => row[index] ?? null));
+  await client.query(
+    `INSERT INTO procedure_schema.${table} (${columns.map(([name]) => name).join(',')})
+     SELECT * FROM unnest(${columns.map(([, type], index) => `$${index + 1}::${type}[]`).join(',')})${suffix ? ` ${suffix}` : ''}`,
+    arrays,
+  );
+}
+
+/** Thiếu cột `runtime_state.version` (chưa chạy migration procedure 0017) thì hỏi lại sau chừng này. */
+const VERSION_COLUMN_RECHECK_MS = 60_000;
+/** Kho tự tăng `version`; trigger của migration 0017 bỏ qua câu ghi của transaction có cờ này. */
+const MARK_STATE_WRITER_SQL = `SELECT set_config('procedure.state_writer', 'on', true)`;
+
+export interface PostgresProcedureStoreOptions {
+  /** Cấu hình cache state trong bộ nhớ; mặc định đọc từ env (`PROCEDURE_STATE_CACHE`, ...). */
+  readonly stateCache?: Partial<ProcedureStateCacheOptions>;
+}
+
 export class PostgresProcedureStore implements ProcedureStore {
+  private readonly stateCache: ProcedureStateCache<Pool>;
+  private readonly versionColumn = new WeakMap<Pool, { readonly present: boolean; readonly checkedAt: number }>();
+
   constructor(
     private readonly references: TenantDatabaseRegistry,
     private readonly pools: PostgresPoolRegistry,
-  ) {}
+    options: PostgresProcedureStoreOptions = {},
+  ) {
+    this.stateCache = new ProcedureStateCache<Pool>({ ...stateCacheOptionsFromEnv(), ...options.stateCache });
+  }
 
   async listSettings(tenantId: string): Promise<ProcedureSettingsEntry<unknown>[]> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
@@ -97,9 +174,57 @@ export class PostgresProcedureStore implements ProcedureStore {
     return result.rows[0] ? mapSettingsEntry(result.rows[0]) : undefined;
   }
 
+  /**
+   * State của máy chạy quy trình (bản sao riêng của bên gọi).
+   *
+   * Có migration procedure 0017: hỏi dấu `version`/`xmin` của dòng runtime_state (một dòng, vài byte); khớp bản giữ
+   * trong bộ nhớ thì trả bản đó, lệch thì tải lại phần đã đổi trong một ảnh chụp REPEATABLE READ. Chưa có migration
+   * (hoặc tắt bằng `PROCEDURE_STATE_CACHE=off`) thì đọc thẳng như trước.
+   */
   async read(tenantId: string): Promise<ProcedureTenantState> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
-    return this.readState(pool);
+    if (!this.stateCache.enabled || !(await this.hasVersionColumn(pool))) return this.readState(pool);
+    const token = readStateToken((await pool.query(STATE_TOKEN_SQL)).rows[0]);
+    if (!token) return this.readState(pool);
+    const cached = this.stateCache.hit(pool, token);
+    if (cached) return parseStateJson(snapshotJson(cached));
+    const loaded = await this.stateCache.load(pool, token, () => this.loadConsistentSnapshot(pool));
+    return loaded ? parseStateJson(snapshotJson(loaded)) : this.readState(pool);
+  }
+
+  /** Dấu và dữ liệu đọc trong cùng một ảnh chụp, nên bản chụp đúng với dấu nó mang. */
+  private async loadConsistentSnapshot(pool: Pool): Promise<ProcedureStateSnapshot | undefined> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const token = readStateToken((await client.query(STATE_TOKEN_SQL)).rows[0]);
+      const snapshot = token
+        ? await loadProcedureStateSnapshot(client, token, this.stateCache.peek(pool), undefined, this.stateCache.now())
+        : undefined;
+      await client.query('COMMIT');
+      if (snapshot) this.stateCache.remember(pool, snapshot);
+      return snapshot;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Cột `runtime_state.version` (migration procedure 0017) đã có chưa; có rồi thì không hỏi lại. */
+  private async hasVersionColumn(pool: Pool): Promise<boolean> {
+    const known = this.versionColumn.get(pool);
+    const now = Date.now();
+    if (known && (known.present || now - known.checkedAt < VERSION_COLUMN_RECHECK_MS)) return known.present;
+    let present = false;
+    try {
+      present = (await pool.query<{ versioned?: boolean }>(STATE_VERSION_COLUMN_SQL)).rows[0]?.versioned === true;
+    } catch {
+      present = false;
+    }
+    this.versionColumn.set(pool, { present, checkedAt: now });
+    return present;
   }
 
   async transaction<TValue>(
@@ -107,13 +232,41 @@ export class PostgresProcedureStore implements ProcedureStore {
     operation: (state: ProcedureTenantState, context: ProcedureTransactionContext) => Promise<TValue> | TValue,
   ): Promise<TValue> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
-    return inTransaction(pool, async (client) => {
-      const compatibility = await client.query<StateRow>(
-        `SELECT state FROM procedure_schema.runtime_state WHERE singleton=true FOR UPDATE`,
-      );
-      const legacy = structuredClone(compatibility.rows[0]?.state ?? emptyState());
-      const state = await this.readNormalized(client, legacy);
-      const before = structuredClone(state);
+    const versioned = await this.hasVersionColumn(pool);
+    const caching = versioned && this.stateCache.enabled;
+    const outcome = await inTransaction(pool, async (client) => {
+      // Câu ghi của chính kho không cần trigger tăng version (kho tự tăng một lần ở cuối).
+      await client.query(MARK_STATE_WRITER_SQL);
+      let base: ProcedureStateSnapshot | undefined;
+      if (caching) {
+        // Khoá dòng runtime_state trước mọi thứ: mọi lần ghi khác (kho ở tiến trình khác, trigger của câu ghi ngoài kho)
+        // đều phải chờ khoá này, nên từ đây tới lúc commit không ai đổi được state dưới tay transaction này.
+        const locked = readStateToken(
+          (await client.query(`${STATE_TOKEN_SQL} FOR UPDATE`)).rows[0],
+        );
+        if (locked) {
+          base = this.stateCache.hit(pool, locked);
+          if (!base) {
+            base = await loadProcedureStateSnapshot(client, locked, this.stateCache.peek(pool), undefined, this.stateCache.now());
+            // Đúng với state đã commit ở dấu này (chưa đổi gì), nên giữ được ngay cả khi thao tác dưới đây thất bại.
+            this.stateCache.remember(pool, base);
+          }
+        }
+      }
+      let state: ProcedureTenantState;
+      let before: ProcedureTenantState;
+      if (base) {
+        const json = snapshotJson(base);
+        state = parseStateJson(json);
+        before = parseStateJson(json);
+      } else {
+        const compatibility = await client.query<StateRow>(
+          `SELECT state FROM procedure_schema.runtime_state WHERE singleton=true FOR UPDATE`,
+        );
+        const legacy = structuredClone(compatibility.rows[0]?.state ?? emptyState());
+        state = await this.readNormalized(client, legacy);
+        before = structuredClone(state);
+      }
       const value = await operation(state, {
         db: {
           query: async (text, values) => {
@@ -122,13 +275,29 @@ export class PostgresProcedureStore implements ProcedureStore {
           },
         },
       });
-      await this.synchronizeNormalized(client, state, before);
-      await client.query(`INSERT INTO procedure_schema.runtime_state (singleton,state,updated_at)
-        VALUES (true,$1::jsonb,now()) ON CONFLICT (singleton)
-        DO UPDATE SET state=EXCLUDED.state,updated_at=now()`, [JSON.stringify(state)]);
+      const written: ProcedureWrittenRows = { instances: new Map(), versions: new Map() };
+      await this.synchronizeNormalized(client, state, before, written);
+      const saved = await client.query(
+        versioned
+          ? `INSERT INTO procedure_schema.runtime_state (singleton,state,updated_at,version)
+              VALUES (true,$1::jsonb,now(),1) ON CONFLICT (singleton)
+              DO UPDATE SET state=EXCLUDED.state,updated_at=now(),version=procedure_schema.runtime_state.version+1
+              RETURNING version::text AS version, xmin::text AS xmin`
+          : `INSERT INTO procedure_schema.runtime_state (singleton,state,updated_at)
+              VALUES (true,$1::jsonb,now()) ON CONFLICT (singleton)
+              DO UPDATE SET state=EXCLUDED.state,updated_at=now()`,
+        [JSON.stringify(persistedRuntimeState(state))],
+      );
       await this.appendEvents(client, tenantId, before, state);
-      return structuredClone(value);
+      // Bản chụp sau khi ghi, dựng ngay trong transaction (thấy đúng phần vừa ghi), chỉ giữ sau khi commit xong.
+      const savedToken = caching ? readStateToken(saved.rows[0]) : undefined;
+      const next = savedToken
+        ? await loadProcedureStateSnapshot(client, savedToken, base, written, this.stateCache.now())
+        : undefined;
+      return { value: structuredClone(value), next };
     });
+    if (outcome.next) this.stateCache.remember(pool, outcome.next);
+    return outcome.value;
   }
 
   private async readState(pool: Pool): Promise<ProcedureTenantState> {
@@ -177,6 +346,7 @@ export class PostgresProcedureStore implements ProcedureStore {
     client: PoolClient,
     state: ProcedureTenantState,
     before: ProcedureTenantState,
+    written?: ProcedureWrittenRows,
   ): Promise<boolean> {
     if (JSON.stringify(before.definitions) !== JSON.stringify(state.definitions)) return false;
     const [versions, stored] = await Promise.all([
@@ -206,10 +376,7 @@ export class PostgresProcedureStore implements ProcedureStore {
       await client.query('DELETE FROM procedure_schema.instances WHERE id = ANY($1::uuid[])', [rewrite]);
     }
     const liveStepIds = new Set(state.definitions.flatMap((definition) => definition.steps.map((step) => step.id)));
-    for (const instance of changed) {
-      const versionId = versionByDefinition.get(instance.definitionId);
-      if (versionId) await this.writeInstance(client, state, instance, versionId, liveStepIds);
-    }
+    await this.writeInstances(client, state, changed, versionByDefinition, liveStepIds, written);
     return true;
   }
 
@@ -217,8 +384,9 @@ export class PostgresProcedureStore implements ProcedureStore {
     client: PoolClient,
     state: ProcedureTenantState,
     before?: ProcedureTenantState,
+    written?: ProcedureWrittenRows,
   ): Promise<void> {
-    if (before && (await this.synchronizeChanged(client, state, before))) return;
+    if (before && (await this.synchronizeChanged(client, state, before, written))) return;
     // Chỉ xoá phần của máy chạy quy trình: lịch sử 1Office (cùng quy trình giữ nó) không có trong `state` nên phải
     // giữ nguyên dòng của nó ở đây.
     await client.query(
@@ -248,133 +416,147 @@ export class PostgresProcedureStore implements ProcedureStore {
 
     const versionByDefinition = new Map<string, string>();
     for (const definition of state.definitions) assertEngineDefinition(definition);
-    for (const definition of state.definitions) {
-      // `category` ở đây chỉ là hình chiếu để lọc bằng SQL; giá trị thật đi theo
-      // `versions.snapshot` bên dưới cùng toàn bộ object định nghĩa.
-      await client.query(`INSERT INTO procedure_schema.definitions
-        (id,code,name,description,kind,category,status,created_at,updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [definition.id,definition.code,definition.name,
-        definition.description ?? null,definition.kind,definition.category ?? null,definition.status,
-        definition.createdAt,definition.updatedAt]);
-    }
+    // Mỗi bảng một câu INSERT nhiều dòng (unnest), theo đúng thứ tự khoá ngoại: quy trình → phiên bản → bước → RACI. Trước
+    // đây mỗi dòng một câu: công bố một quy trình ghi lại hàng nghìn câu tuần tự trong lúc giữ khoá state.
+    // `category` ở đây chỉ là hình chiếu để lọc bằng SQL; giá trị thật đi theo `versions.snapshot` cùng toàn bộ object.
+    await insertRows(client, 'definitions', DEFINITION_COLUMNS, state.definitions.map((definition) => [
+      definition.id, definition.code, definition.name, definition.description ?? null, definition.kind,
+      definition.category ?? null, definition.status, definition.createdAt, definition.updatedAt,
+    ]));
+    const versionRows: unknown[][] = [];
+    const stepRows: unknown[][] = [];
+    const raciRows: unknown[][] = [];
     for (const definition of state.definitions) {
       const versionId = randomUUID();
       versionByDefinition.set(definition.id, versionId);
-      await client.query(`INSERT INTO procedure_schema.versions
-        (id,definition_id,version_number,status,snapshot,published_at,created_at)
-        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)`, [versionId,definition.id,Math.max(1,definition.versionNumber),
-        definition.status === 'published' ? 'published' : definition.status === 'archived' ? 'retired' : 'draft',JSON.stringify(definition),definition.publishedAt ?? null,definition.createdAt]);
+      const snapshot = JSON.stringify(definition);
+      written?.versions.set(versionId, snapshot);
+      versionRows.push([versionId, definition.id, Math.max(1, definition.versionNumber),
+        definition.status === 'published' ? 'published' : definition.status === 'archived' ? 'retired' : 'draft',
+        snapshot, definition.publishedAt ?? null, definition.createdAt]);
       for (const step of definition.steps) {
-        await client.query(`INSERT INTO procedure_schema.steps
-          (id,version_id,step_key,step_order,name,description,linked_definition_id,config)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`, [step.id,versionId,step.key,step.order,step.name,
+        stepRows.push([step.id, versionId, step.key, step.order, step.name,
           // Bản chiếu cấu hình tích hợp và hồ sơ nối tiếp để lọc bằng SQL; giá trị thật nằm trong versions.snapshot.
-          step.description ?? null,step.linkedDefinitionId ?? null,
+          step.description ?? null, step.linkedDefinitionId ?? null,
           JSON.stringify({
             ...(step.integration ? { integration: step.integration } : {}),
             ...(step.linkedOptions ? { linkedOptions: step.linkedOptions } : {}),
           })]);
       }
       for (const step of definition.steps) for (const assignment of step.assignments) {
-        await client.query(`INSERT INTO procedure_schema.raci_assignments
-          (id,version_id,step_id,role_letter,subject_type,subject_id,subject_label,fixed_rollback_step_id,e_task_source,e_task_config)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`, [assignment.id,versionId,step.id,assignment.role,
+        raciRows.push([assignment.id, versionId, step.id, assignment.role, assignment.subjectType,
           // Chủ thể động (initiator_manager) chưa có id — cột uuid không nhận chuỗi rỗng.
-          assignment.subjectType,assignment.subjectType === 'initiator_manager' || assignment.subjectType === 'everyone' ? null : assignment.subjectId,assignment.subjectLabel ?? null,assignment.fixedRollbackStepId ?? null,
-          assignment.eTaskSource ?? null,JSON.stringify(assignment.eTaskConfig ?? {})]);
+          assignment.subjectType === 'initiator_manager' || assignment.subjectType === 'everyone' ? null : assignment.subjectId,
+          assignment.subjectLabel ?? null, assignment.fixedRollbackStepId ?? null,
+          assignment.eTaskSource ?? null, JSON.stringify(assignment.eTaskConfig ?? {})]);
       }
-      await client.query('UPDATE procedure_schema.definitions SET current_version_id=$2 WHERE id=$1', [definition.id,versionId]);
+    }
+    await insertRows(client, 'versions', VERSION_COLUMNS, versionRows);
+    await insertRows(client, 'steps', STEP_COLUMNS, stepRows);
+    await insertRows(client, 'raci_assignments', RACI_COLUMNS, raciRows);
+    if (versionByDefinition.size > 0) {
+      await client.query(
+        `UPDATE procedure_schema.definitions d SET current_version_id = u.version_id
+           FROM unnest($2::uuid[], $3::uuid[]) AS u(id, version_id)
+          WHERE d.id = u.id AND d.category IS DISTINCT FROM $1`,
+        [HISTORY_CATEGORY, [...versionByDefinition.keys()], [...versionByDefinition.values()]],
+      );
     }
 
     // Bước còn tồn tại trong định nghĩa hiện tại. Hồ sơ cũ có thể trỏ vào bước đã
     // bị bỏ khi sửa quy trình; bản chiếu ghi NULL cho những bước đó thay vì vỡ
     // khoá ngoại (migration 0012). Bước đầy đủ vẫn nằm trong snapshot của hồ sơ.
     const liveStepIds = new Set(state.definitions.flatMap((definition) => definition.steps.map((step) => step.id)));
-
-    for (const instance of state.instances) {
-      const versionId = versionByDefinition.get(instance.definitionId);
-      if (!versionId) continue;
-      await this.writeInstance(client, state, instance, versionId, liveStepIds);
-    }
+    await this.writeInstances(client, state, state.instances, versionByDefinition, liveStepIds, written);
   }
 
-  /** Ghi một hồ sơ cùng các bảng chiếu của nó (bước, đầu việc, uỷ quyền, nhật ký, hành động). */
-  private async writeInstance(
+  /**
+   * Ghi các hồ sơ cùng bảng chiếu của chúng (bước, đầu việc, uỷ quyền, nhật ký, hành động), mỗi bảng một câu INSERT
+   * nhiều dòng thay vì mỗi dòng một câu (một hồ sơ 25 dòng nhật ký từng tốn hơn 50 câu). Hồ sơ trỏ vào quy trình không
+   * còn phiên bản thì bỏ qua như trước.
+   */
+  private async writeInstances(
     client: PoolClient,
     state: ProcedureTenantState,
-    instance: ProcedureInstance,
-    versionId: string,
+    instances: readonly ProcedureInstance[],
+    versionByDefinition: ReadonlyMap<string, string>,
     liveStepIds: ReadonlySet<string>,
+    written?: ProcedureWrittenRows,
   ): Promise<void> {
-    assertEngineInstance(instance);
     const liveStep = (id: string | undefined) => (id && liveStepIds.has(id) ? id : null);
-    const currentDefinitionStep = liveStep(
-      instance.steps.find((step) => step.id === instance.currentStepId)?.definitionStepId,
-    );
-    const idempotencyKey = Object.entries(state.idempotency).find(([key,value]) => key.startsWith('start:') && value === instance.id)?.[0]?.slice(6);
-    // `source_summary` (migration 0015) là bản chiếu thông tin nguồn; giá trị thật nằm trong snapshot.
-    await client.query(`INSERT INTO procedure_schema.instances
-      (id,definition_id,version_id,code,title,status,current_step_id,initiated_by,source_type,source_id,idempotency_key,snapshot,started_at,completed_at,source_summary)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15::jsonb)`, [instance.id,instance.definitionId,versionId,
-      instance.code,instance.title,instance.status,currentDefinitionStep ?? null,instance.initiatedBy,
-      instance.sourceType ?? null,instance.sourceId ?? null,idempotencyKey ?? null,
-      JSON.stringify(instance),instance.startedAt,instance.completedAt ?? null,
-      instance.sourceSummary ? JSON.stringify(instance.sourceSummary) : null]);
-    for (const step of instance.steps) {
-      await client.query(`INSERT INTO procedure_schema.step_instances
-        (id,instance_id,step_id,step_order,status,current_role_stage,snapshot,started_at,completed_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`, [step.id,instance.id,liveStep(step.definitionStepId),step.order,step.status,
-        step.currentRoleStage,JSON.stringify(step),step.startedAt ?? null,step.completedAt ?? null]);
+    // Khoá chống lặp lúc khởi tạo: khoá `start:<key>` ĐẦU TIÊN trỏ vào hồ sơ (như `find` trên từng hồ sơ trước đây).
+    const startKeys = new Map<unknown, string>();
+    for (const [key, value] of Object.entries(state.idempotency ?? {})) {
+      if (key.startsWith('start:') && !startKeys.has(value)) startKeys.set(value, key.slice(6));
     }
-    for (const subtask of instance.subtasks ?? []) {
-      await client.query(`INSERT INTO procedure_schema.subtasks
-        (id,instance_id,step_instance_id,title,assignee_id,assignee_name,weight,status,due_at,created_at,completed_at,materials)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`, [subtask.id,instance.id,subtask.stepInstanceId ?? null,
-        subtask.title,subtask.assigneeId ?? null,subtask.assigneeName ?? null,subtask.weight,subtask.status,
-        subtask.dueAt ?? null,subtask.createdAt,subtask.completedAt ?? null,
-        JSON.stringify(subtask.materials ?? [])]);
+    const instanceRows: unknown[][] = [];
+    const stepRows: unknown[][] = [];
+    const subtaskRows: unknown[][] = [];
+    const activityRows: unknown[][] = [];
+    const actionRows: unknown[][] = [];
+    const delegations: { instanceId: string; delegation: NonNullable<ProcedureInstance['delegations']>[number] }[] = [];
+    for (const instance of instances) {
+      const versionId = versionByDefinition.get(instance.definitionId);
+      if (!versionId) continue;
+      assertEngineInstance(instance);
+      const currentDefinitionStep = liveStep(
+        instance.steps.find((step) => step.id === instance.currentStepId)?.definitionStepId,
+      );
+      const snapshot = JSON.stringify(instance);
+      written?.instances.set(instance.id, snapshot);
+      // `source_summary` (migration 0015) là bản chiếu thông tin nguồn; giá trị thật nằm trong snapshot.
+      instanceRows.push([instance.id, instance.definitionId, versionId, instance.code, instance.title, instance.status,
+        currentDefinitionStep ?? null, instance.initiatedBy, instance.sourceType ?? null, instance.sourceId ?? null,
+        startKeys.get(instance.id) ?? null, snapshot, instance.startedAt, instance.completedAt ?? null,
+        instance.sourceSummary ? JSON.stringify(instance.sourceSummary) : null]);
+      for (const step of instance.steps) {
+        stepRows.push([step.id, instance.id, liveStep(step.definitionStepId), step.order, step.status,
+          step.currentRoleStage, JSON.stringify(step), step.startedAt ?? null, step.completedAt ?? null]);
+      }
+      for (const subtask of instance.subtasks ?? []) {
+        subtaskRows.push([subtask.id, instance.id, subtask.stepInstanceId ?? null, subtask.title, subtask.assigneeId ?? null,
+          subtask.assigneeName ?? null, subtask.weight, subtask.status, subtask.dueAt ?? null, subtask.createdAt,
+          subtask.completedAt ?? null, JSON.stringify(subtask.materials ?? [])]);
+      }
+      for (const delegation of instance.delegations ?? []) delegations.push({ instanceId: instance.id, delegation });
+      const stepInstanceIds = new Set(instance.steps.map((step) => step.id));
+      for (const activity of instance.activity) {
+        // Ghi cả `step_instance_id`: cột đã có sẵn từ migration 0002 nhưng trước
+        // đây bị bỏ trống, nên không lọc được nhật ký theo từng bước.
+        activityRows.push([activity.id, instance.id, activity.stepInstanceId ?? null, activity.actorId, activity.action,
+          activity.summary, JSON.stringify({ actorName: activity.actorName, comment: activity.comment }), activity.createdAt]);
+        // actions is the authoritative audit row: who did what, with which
+        // comment, under which idempotency key. It used to be deleted here and
+        // never written back, so every approval history was wiped on each save.
+        actionRows.push([
+          activity.id,
+          instance.id,
+          // Older rows predate stepInstanceId; drop the link rather than break the FK.
+          activity.stepInstanceId && stepInstanceIds.has(activity.stepInstanceId) ? activity.stepInstanceId : null,
+          activity.actorId,
+          activity.action,
+          activity.comment ?? null,
+          JSON.stringify({ actorName: activity.actorName }),
+          // Entries recorded before the key was carried fall back to their own id,
+          // which is unique and keeps the NOT NULL column satisfiable.
+          activity.idempotencyKey ?? activity.id,
+          activity.createdAt,
+        ]);
+      }
     }
-    for (const delegation of instance.delegations ?? []) {
+    await insertRows(client, 'instances', INSTANCE_COLUMNS, instanceRows);
+    await insertRows(client, 'step_instances', STEP_INSTANCE_COLUMNS, stepRows);
+    await insertRows(client, 'subtasks', SUBTASK_COLUMNS, subtaskRows);
+    // Uỷ quyền hiếm và có cột mảng (`roles text[]`) mà unnest không tách được theo dòng: giữ mỗi dòng một câu.
+    for (const { instanceId, delegation } of delegations) {
       await client.query(`INSERT INTO procedure_schema.delegations
         (id,instance_id,step_instance_id,delegated_by,delegated_by_name,delegated_to,roles,reason,created_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [delegation.id,instance.id,delegation.stepInstanceId ?? null,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [delegation.id,instanceId,delegation.stepInstanceId ?? null,
         delegation.delegatedBy,delegation.delegatedByName,delegation.delegatedTo,delegation.roles,
         delegation.reason ?? null,delegation.createdAt]);
     }
-
-    const stepInstanceIds = new Set(instance.steps.map((step) => step.id));
-    for (const activity of instance.activity) {
-      // Ghi cả `step_instance_id`: cột đã có sẵn từ migration 0002 nhưng trước
-      // đây bị bỏ trống, nên không lọc được nhật ký theo từng bước.
-      await client.query(`INSERT INTO procedure_schema.activity_logs
-        (id,instance_id,step_instance_id,actor_id,action,summary,metadata,created_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`, [activity.id,instance.id,activity.stepInstanceId ?? null,
-        activity.actorId,activity.action,
-        activity.summary,JSON.stringify({ actorName: activity.actorName, comment: activity.comment }),activity.createdAt]);
-
-      // actions is the authoritative audit row: who did what, with which
-      // comment, under which idempotency key. It used to be deleted here and
-      // never written back, so every approval history was wiped on each save.
-      await client.query(`INSERT INTO procedure_schema.actions
-        (id,instance_id,step_instance_id,actor_id,action,comment,metadata,idempotency_key,created_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-        ON CONFLICT (idempotency_key) DO NOTHING`, [
-        activity.id,
-        instance.id,
-        // Older rows predate stepInstanceId; drop the link rather than break the FK.
-        activity.stepInstanceId && stepInstanceIds.has(activity.stepInstanceId)
-          ? activity.stepInstanceId
-          : null,
-        activity.actorId,
-        activity.action,
-        activity.comment ?? null,
-        JSON.stringify({ actorName: activity.actorName }),
-        // Entries recorded before the key was carried fall back to their own id,
-        // which is unique and keeps the NOT NULL column satisfiable.
-        activity.idempotencyKey ?? activity.id,
-        activity.createdAt,
-      ]);
-    }
+    await insertRows(client, 'activity_logs', ACTIVITY_COLUMNS, activityRows);
+    await insertRows(client, 'actions', ACTION_COLUMNS, actionRows, 'ON CONFLICT (idempotency_key) DO NOTHING');
   }
 
   async listHistory(tenantId: string, filter: ProcedureHistoryFilter): Promise<ProcedureHistoryRows> {
@@ -550,7 +732,18 @@ export class PostgresProcedureStore implements ProcedureStore {
   }
 }
 
-function emptyState(): ProcedureTenantState { return { definitions: [], instances: [], idempotency: {} }; }
+function emptyState(): ProcedureTenantState { return emptyProcedureState(); }
+
+/**
+ * JSON ghi vào `runtime_state.state`. Khi đã có quy trình, bảng chiếu không bao giờ trống nên kho (và đếm hạn mức ở
+ * Platform) không bao giờ đọc `definitions`/`instances` của dòng này nữa: chỉ giữ `idempotency` (nơi duy nhất lưu nó)
+ * với hai mảng rỗng, thay vì chép lại toàn bộ quy trình và hồ sơ (~4 MB ở tenant lớn) ở MỖI lần ghi. Chưa có quy trình
+ * nào thì bảng chiếu trống và kho đọc lại chính dòng này, nên ghi đủ như trước. Bản app cũ đọc được cả hai dạng.
+ */
+function persistedRuntimeState(state: ProcedureTenantState): ProcedureTenantState {
+  if ((state.definitions?.length ?? 0) === 0) return state;
+  return { definitions: [], instances: [], idempotency: state.idempotency };
+}
 
 /**
  * Máy chạy quy trình không được sinh ra dòng mang dấu lịch sử: dòng đó sẽ biến khỏi mọi lần đọc sau và không bao giờ

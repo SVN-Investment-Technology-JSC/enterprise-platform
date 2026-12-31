@@ -1,7 +1,7 @@
 'use client';
 
-import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_AUTO_DELETED_TEXT, CONNECT_MODERATED_TEXT, CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
+import { connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -13,24 +13,38 @@ import {
   ChatPostLocked,
   ChatSystemLine,
   ChatThreadArea,
+  ConversationAvatar,
   ChatThreadEmpty,
   ChatThreadFrame,
   ChatThreadHeader,
   ChatThreadNotice,
   ChatThreadStatus,
+  ChatReminders,
   Composer,
   flashMessage,
   ImageLightbox,
+  LocationBackendProvider,
   MessageBubble,
+  MessagePressZone,
   PinnedBar,
   ThreadSearch,
+  showOriginalPreviewAction,
+  useChatFilePreview,
+  reminderTitleFromMessage,
+  useVoiceRecorder,
+  VoiceRecordButton,
+  VoiceRecordingStatus,
   type ComposerHandle,
   type ComposerSubmit,
+  type DeliveryStatus,
   type ImageGallery,
   type MenuItemSpec,
+  type ReminderDraft,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, MoreHorizontal, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
+import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, MoreHorizontal, PanelRight, Phone, Presentation, Search, Video } from 'lucide-react';
+import { sentPreview } from './list-bump';
+import { useStickToBottom } from '@enterprise-platform/feature-chat/stick-to-bottom';
 import { ConnectIcon } from './connect-icon';
 import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -55,9 +69,11 @@ import { brandInitials, Dialog } from './ui-parts';
 import { GroupCalendarSheet, GroupEventCard, groupEventIdOf } from './group-events';
 import ui from './ui.module.css';
 import { ComposerTriggerZone } from './composer-trigger';
-import mx from './message-actions.module.css';
-import { useConnectMessageMenu, useLongPress } from './message-menu';
-import { connectBubbleReceipt } from './message-receipt';
+import { useConnectMessageMenu } from './message-menu';
+import { connectReminderAdapter } from './connect-reminders';
+import { connectDeliveryStatus } from './message-receipt';
+import { useConnectLocation } from './connect-location';
+import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhịp báo "đang xem hội thoại" (máy chủ coi là đang xem trong 30 giây). */
@@ -72,12 +88,7 @@ const MAX_JUMP_PAGES = 10;
 /** Cột thông tin thành ngăn kéo phủ lên khi cửa sổ hẹp hơn mức này. */
 const INFO_DRAWER_WINDOW_PX = 1060;
 const noop = () => undefined;
-/** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
-const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
-/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
-const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
-/** Tin bị quản trị gỡ (kiểm duyệt). */
-const MODERATED = { mine: CONNECT_MODERATED_TEXT, theirs: CONNECT_MODERATED_TEXT } as const;
+/** Tin quá hạn tự xoá: vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin nhắn đã tự xoá". */
 const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 /** 1-1 không có nhắc tên (@): ô soạn không gợi ý ai. */
 const NO_MENTIONS: readonly ChatPerson[] = [];
@@ -110,6 +121,8 @@ export function typingText(names: readonly string[], unnamed = 0): string {
   return `${shown.join(', ')}${others > 0 ? ` và ${others} người khác` : ''} đang nhập…`;
 }
 
+const NO_PRESENCE_IDS: readonly string[] = [];
+
 /** Nhân viên đang chat với khách: người gửi tin nhân viên gần nhất (khách chỉ thấy nhân viên đã nhắn). */
 export interface ThreadAgent {
   readonly id: string | null;
@@ -133,6 +146,8 @@ interface Props {
   readonly onOpenMeeting?: (meetingId: string) => void;
   /** Danh sách cần tải lại (đã đọc, đổi tuỳ chọn, gửi tin...). */
   readonly onChanged?: () => void;
+  /** Mình vừa gửi một tin (dòng phụ tạm "Bạn: …"): nơi nhúng đẩy cuộc này lên đầu danh sách ngay (khung phía khách trong ERP). */
+  readonly onSent?: (preview: string) => void;
   /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
   /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới và làm nổi tin đó. */
@@ -148,6 +163,8 @@ interface Props {
    * thẻ cá nhân), và không có "Họp online". Hiện nút gọi cho cả nhóm cá nhân.
    */
   readonly personalCalls?: boolean;
+  /** Mục thêm ở menu "⋯" của đầu khung (vd. khung phía khách mở trong ERP: "Tạo nhóm", "Mời đồng nghiệp"); vắng thì như cũ. */
+  readonly extraMenuItems?: readonly MenuItemSpec[];
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -183,46 +200,12 @@ export function ConversationPicture({ conversation, agent, tenantName, size }: {
   const group = conversation.kind === 'group';
   const groupSrc = useGroupAvatar(conversation.id, group && conversation.avatarVersion !== null, conversation.avatarVersion);
   const staffSrc = useStaffAvatar(conversation.id, group ? null : agent?.id);
-  if (group) return <PeerAvatar seed={conversation.id} name={conversation.title ?? 'Nhóm'} src={groupSrc} size={size} />;
+  // Nhóm chưa có ảnh: biểu tượng nhóm như dòng ở danh sách (và chat nội bộ), không phải chữ viết tắt của tên nhóm.
+  if (group) return groupSrc ? <PeerAvatar seed={conversation.id} name={conversation.title ?? 'Nhóm'} src={groupSrc} size={size} /> : <ConversationAvatar conversation={{ id: conversation.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={size} />;
   if (agent) return <PeerAvatar seed={agent.id ?? conversation.id} name={agent.name} src={staffSrc} size={size} />;
   return <PeerAvatar seed={conversation.id} name={tenantName} text={brandInitials(tenantName)} size={size} />;
 }
 
-/** Ghi âm: bấm để bắt đầu, bấm lại để dừng và gửi (tệp âm thanh gửi như tệp đính kèm). */
-function useVoiceRecorder(onDone: (file: File) => Promise<void>, onError: (message: string) => void) {
-  const [recorder, setRecorder] = useState<MediaRecorder>();
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    if (!recorder) return undefined;
-    setSeconds(0);
-    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, [recorder]);
-  const toggle = async () => {
-    if (recorder) {
-      recorder.stop();
-      return;
-    }
-    try {
-      if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices) throw new Error('Trình duyệt này không hỗ trợ ghi âm.');
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const next = new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-      next.ondataavailable = (event) => chunks.push(event.data);
-      next.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-        setRecorder(undefined);
-        const type = (next.mimeType || 'audio/webm').split(';')[0];
-        void onDone(new File(chunks, `ghi-am-${Date.now()}.${type.includes('mp4') ? 'm4a' : 'webm'}`, { type })).catch((cause: unknown) => onError(cause instanceof Error ? cause.message : 'Không gửi được ghi âm.'));
-      };
-      next.start();
-      setRecorder(next);
-    } catch (cause) {
-      onError(cause instanceof Error && cause.message ? (cause.name === 'NotAllowedError' ? 'Chưa có quyền dùng micro.' : cause.message) : 'Không bật được micro.');
-    }
-  };
-  return { recording: Boolean(recorder), seconds, toggle };
-}
 
 /** Hộp chuyển tiếp: chọn các hội thoại khác của chính khách. */
 function ForwardDialog({ targets, tenantName, onClose, onSend }: { targets: readonly ConnectConversationView[]; tenantName: string; onClose: () => void; onSend: (ids: string[]) => Promise<void> }) {
@@ -286,8 +269,9 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onSent, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls, extraMenuItems }: Props) {
   const conversationId = conversation.id;
+  const sharing = useConnectLocation(backend);
   const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
   // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
   const wantsMeetingConfig = backend.kind === 'customer' && !personalCalls && Boolean(onCall || onMeetings);
@@ -310,6 +294,9 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [replyAttachment, setReplyAttachment] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectMessageView | null>(null);
   const [searching, setSearching] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const reminderAdapter = useMemo(() => connectReminderAdapter(backend, conversation.id), [backend, conversation.id]);
   const [infoOpen, setInfoOpen] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
   /** 📅 Lịch nhóm (phần W3). */
@@ -323,6 +310,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const composer = useRef<ComposerHandle>(null);
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
+  // Ảnh tải xong, khung soạn cao lên, khung nhúng đổi cỡ: đang ở cuối thì giữ tin mới nhất trong tầm nhìn.
+  const stick = useStickToBottom(scroller, atBottom);
+  /** Mình vừa bấm gửi: xuống cuối ngay (khung phía khách chưa có bong bóng "đang gửi", tin hiện khi máy chủ nhận), giữ ở cuối khi tin tới. */
+  const toBottom = useCallback(() => {
+    atBottom.current = true;
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+    setUnseenBelow(false);
+  }, []);
   const lastSeenId = useRef('');
   // Tin cuối đã "đánh dấu đã đọc": chỉ gọi lại khi có tin mới hoặc đổi hội thoại (tải lại do sự kiện realtime không được tự gọi lại, tránh vòng lặp).
   const markedRead = useRef('');
@@ -358,7 +354,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     atBottom.current = true;
     void load();
   }, [load]);
-  useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
+  useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS, conversationId);
   // "Đang nhập" của người khác trong hội thoại (khách khác trong nhóm); tự tắt sau vài giây không có tín hiệu.
   // Tín hiệu `ConnectTypingSignal`: khách khác (`actorType: 'customer'`) hoặc nhân viên (`'staff'`, có thể không mã/tên khi khách chưa được biết nhân viên đó).
   useCustomerTyping(backend.kind, conversationId, (actor) => {
@@ -495,6 +491,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       : agent && agent.name !== tenantName
         ? tenantName
         : 'Trò chuyện với doanh nghiệp';
+  // Nhân viên đang trao đổi trực tuyến / hoạt động lúc… (chỉ 1-1, chỉ đúng người đang hiện ở đầu khung).
+  const presenceMap = useConnectPresence('customer', !isGroup && backend.kind === 'customer' ? [conversation.id] : NO_PRESENCE_IDS);
+  const agentPresence = !isGroup && agent?.id ? presenceOf(presenceMap.get(conversation.id.toLowerCase())?.filter((item) => item.participantId.toLowerCase() === agent.id?.toLowerCase())) : null;
+  const presenceLine = presenceText(agentPresence);
+  const headerSubtitle = presenceLine ? (subtitle === 'Trò chuyện với doanh nghiệp' ? presenceLine : `${presenceLine} · ${subtitle}`) : subtitle;
 
   const run = useCallback(
     async (work: () => Promise<unknown>, reload = true) => {
@@ -519,10 +520,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     },
     [backend],
   );
-  const openFile = useCallback((attachment: ChatAttachmentView) => {
-    void backend.attachmentUrl(attachment.id).then((value) => window.open(value.url, '_blank', 'noopener,noreferrer')).catch(() => setError('Không mở được tệp.'));
-  }, [backend]);
   const download = useCallback((attachment: ChatAttachmentView) => downloadConnectFile(backend, attachment.id, attachment.fileName), [backend]);
+  // Bấm tệp: xem ngay trong trang như phía nhân viên (URL xin tươi mỗi lần mở); "Xem tin nhắn gốc" gọi qua ref vì hàm tới tin dựng sau.
+  const fileSource = useMemo(
+    () => ({ resolveUrl: async (file: { id: string }) => (await backend.attachmentUrl(file.id)).url, download: (file: { id: string; fileName: string }) => downloadConnectFile(backend, file.id, file.fileName) }),
+    [backend],
+  );
+  const showOriginalRef = useRef<(messageId: string, attachmentId?: string) => void>(() => undefined);
+  const fileActions = useMemo(() => [showOriginalPreviewAction((messageId, attachmentId) => showOriginalRef.current(messageId, attachmentId))], []);
+  const filePreview = useChatFilePreview(fileActions, fileSource);
   /** Ảnh thu nhỏ trong trích dẫn và khung "Đang trả lời": đúng đường lấy tệp của Connect (kiểm người xem ở trong hội thoại). */
   const thumbUrl = useCallback((attachment: ChatReplyAttachment) => resolveUrl({ ...attachment, sizeBytes: 0 }), [resolveUrl]);
   const startReply = useCallback((message: ConnectMessageView, attachmentId?: string | null) => {
@@ -533,6 +539,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
 
   const jumpTo = useCallback(
     async (messageId: string, attachmentId?: string | null) => {
+      // Đang nhảy tới tin cũ: tạm không tự kéo về cuối (ảnh của trang tin cũ tải xong không giật về đáy).
+      stick.hold();
       if (flashMessage(scroller.current, messageId, attachmentId)) return;
       let more = hasMore;
       for (let page = 0; page < MAX_JUMP_PAGES && more; page += 1) {
@@ -543,8 +551,13 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!flashMessage(scroller.current, messageId, attachmentId)) throw new Error('Không mở được tin nhắn này (tin đã thu hồi hoặc quá cũ).');
     },
-    [hasMore, loadOlder],
+    [hasMore, loadOlder, stick],
   );
+  const showOriginal = useCallback(
+    (messageId: string, attachmentId?: string) => void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')),
+    [jumpTo],
+  );
+  showOriginalRef.current = showOriginal;
 
   const gallery = useMemo<ImageGallery>(
     () => ({
@@ -569,6 +582,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     async (file) => {
       const id = await backend.upload(conversationId, file);
       await backend.send(conversationId, { body: '', attachmentIds: [id], clientId: crypto.randomUUID() });
+      atBottom.current = true;
+      onSent?.(sentPreview({ attachments: [id] }));
       await load();
       onChanged?.();
     },
@@ -576,6 +591,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   );
 
   const submit = async (value: ComposerSubmit) => {
+    toBottom();
     await backend.send(conversationId, {
       body: value.body,
       ...(isGroup && value.mentions.length > 0 ? { mentions: value.mentions } : {}),
@@ -587,6 +603,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     setReplyTo(null);
     setReplyAttachment(null);
     atBottom.current = true;
+    onSent?.(sentPreview(value));
     await load();
     onChanged?.();
   };
@@ -650,11 +667,17 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       onBack?.();
     },
     onError: (text) => setError(text),
+    onDownloadAttachment: download,
+    ...(reminderAdapter ? { onRemind: (message: ConnectMessageView) => setReminderDraft({ title: reminderTitleFromMessage(message.body || 'Tin nhắn'), messageId: message.id }) } : {}),
   });
-  const longPress = useLongPress((id, anchor) => {
+  const openByLongPress = (id: string, anchor: { x: number; y: number; attachmentId?: string }) => {
     const target = messages.find((m) => m.id === id);
     if (target) menu.open(asShown(target), anchor);
-  });
+  };
+  // Trạng thái chỉ dưới tin CUỐI của mình (như chat nội bộ): "Đã gửi" / "Đã nhận" / "Đã xem" + ảnh người đã xem.
+  const lastOwnId = [...messages].reverse().find((m) => m.senderId === meId && m.kind !== 'system' && m.kind !== 'call' && !isErpCardMessage(m))?.id;
+  const statusOf = (m: ConnectMessageView): DeliveryStatus | undefined =>
+    m.id === lastOwnId && !m.isDeleted ? connectDeliveryStatus(m, data?.members ?? [], meId) : undefined;
   // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong trang đầu thì cuộn tới tin (tải lùi nếu cần).
   const focused = useRef('');
   useEffect(() => {
@@ -722,30 +745,19 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         last={!next || !joins(m, next)}
         showSender={!mine && showSenders}
         nameOf={nameOf}
-        receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-        recalledText={m.moderated ? MODERATED : m.autoDeleted ? AUTO_DELETED : RECALLED}
-        canRemove={false}
+        status={statusOf(m)}
+        {...(m.moderated ? { removedKind: 'moderated' as const } : m.autoDeleted ? { removedKind: 'autoDeleted' as const } : {})}
         onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}
-        onReply={(message, attachmentId) => startReply(message as ConnectMessageView, attachmentId)}
-        onEdit={(message) => {
-          setReplyTo(null);
-          setReplyAttachment(null);
-          setEditing(message as ConnectMessageView);
-        }}
-        onRecall={(message) => void run(() => backend.recall(message.id))}
+        readOnly={dissolved}
+        {...(canPost ? { onReply: (message: ChatMessageView, attachmentId?: string) => startReply(message as ConnectMessageView, attachmentId) } : {})}
         onReact={(message, reaction: ChatReaction | null) => void run(() => backend.react(message.id, reaction))}
-        onPin={canPin ? (message, pin) => void run(() => backend.pin(message.id, pin)) : undefined}
-        onCopy={(message) => void navigator.clipboard?.writeText(message.body).catch(() => undefined)}
         onForward={otherTargets.length > 0 ? (message) => setForwarding(message as ConnectMessageView) : undefined}
         onJump={(id, attachmentId) => void jumpTo(id, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
-        onDownloadAttachment={download}
         replyThumbUrl={thumbUrl}
-        replyPerAttachment
-        editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
         renderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={30} />}
         renderReaderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={16} />}
-        renderAttachments={(message) => {
+        renderAttachments={(message, pending) => {
           const images = message.attachments.filter((a) => a.isImage);
           const media = message.attachments.filter((a) => !a.isImage && (a.contentType.startsWith('audio/') || a.contentType.startsWith('video/')));
           const files = message.attachments.filter((a) => !a.isImage && !media.includes(a));
@@ -755,14 +767,14 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
                 attachments={images}
                 resolveUrl={resolveUrl}
                 onOpen={(attachment, url) => setViewer({ attachment, url, messageId: message.id })}
-                onReplyImage={(attachment) => startReply(message as ConnectMessageView, attachment.id)}
+                {...(canPost ? { onReplyImage: (attachment: ChatAttachmentView) => startReply(message as ConnectMessageView, attachment.id) } : {})}
               />
               {media.length > 0 ? (
                 <div className={cx.players}>
                   {media.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={false} contentType={a.contentType} />)}
                 </div>
               ) : null}
-              <ChatFileChips attachments={files} onOpen={openFile} />
+              <ChatFileChips attachments={files} onOpen={(attachment) => filePreview.open(attachment, files, pending ? undefined : () => message.id)} />
             </>
           );
         }}
@@ -785,8 +797,19 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     items.push({ id: 'search', label: searching ? 'Đóng tìm tin nhắn' : 'Tìm tin nhắn', icon: <Search size={16} />, onSelect: () => setSearching((value) => !value) });
     items.push(mute.item);
     items.push({ id: 'info', label: infoOpen ? 'Ẩn thông tin hội thoại' : 'Thông tin hội thoại', icon: <PanelRight size={16} />, separatorBefore: true, onSelect: () => setInfoOpen((value) => !value) });
+    (extraMenuItems ?? []).forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
     return items;
   };
+  const remindersNode = reminderAdapter ? (
+    <ChatReminders
+      adapter={reminderAdapter}
+      open={remindersOpen}
+      onOpenChange={setRemindersOpen}
+      draft={reminderDraft}
+      onDraftHandled={() => setReminderDraft(null)}
+      onJumpToMessage={(messageId) => showOriginal(messageId)}
+    />
+  ) : null;
   const headerActions = tightHeader ? (
     <>
       {showCalls ? (
@@ -794,6 +817,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           <ConnectIcon slot="connect.portal.call" icon={Phone} size={18} />
         </ChatIconButton>
       ) : null}
+      {remindersNode}
       <span ref={moreButton} style={{ display: 'contents' }}>
         <ChatIconButton label={HEADER_MORE_LABEL} title="Thêm" expanded={headerMore.open} onClick={() => headerMore.toggle(moreButton.current?.firstElementChild, tightItems())}>
           <MoreHorizontal aria-hidden="true" />
@@ -826,6 +850,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       <ChatIconButton label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" className={cx.hideNarrow} active={searching} pressed={searching} onClick={() => setSearching((value) => !value)}>
         <Search aria-hidden="true" />
       </ChatIconButton>
+      {remindersNode}
       {/* Vỏ không chiếm chỗ (display: contents) chỉ để lấy vị trí nút mà mở menu thời hạn ngay dưới nút. */}
       <span ref={muteButton} style={{ display: 'contents' }}>
         <ChatIconButton
@@ -841,14 +866,25 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       <ChatIconButton label="Thông tin hội thoại" title={infoOpen ? 'Ẩn thông tin hội thoại' : 'Hiện thông tin hội thoại'} active={infoOpen} pressed={infoOpen} onClick={() => setInfoOpen((value) => !value)}>
         <PanelRight aria-hidden="true" />
       </ChatIconButton>
+      {extraMenuItems && extraMenuItems.length > 0 ? (
+        <>
+          <span ref={moreButton} style={{ display: 'contents' }}>
+            <ChatIconButton label={HEADER_MORE_LABEL} title="Thêm" expanded={headerMore.open} onClick={() => headerMore.toggle(moreButton.current?.firstElementChild, [...extraMenuItems])}>
+              <MoreHorizontal aria-hidden="true" />
+            </ChatIconButton>
+          </span>
+          {headerMore.menu}
+        </>
+      ) : null}
     </>
   );
-  const picture = <ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} />;
+  const picture = <PresenceBadge view={agentPresence}><ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} /></PresenceBadge>;
 
   return (
+    <LocationBackendProvider value={sharing.backend}>
     <ChatThreadArea narrow={infoOpen && narrow}>
       <ChatThreadFrame label={`Hội thoại ${title}`} onDropFiles={(files) => composer.current?.addFiles(files)} dropDisabled={!canPost || Boolean(editing)}>
-        <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={subtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
+        <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={headerSubtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
         {searching ? <ThreadSearch search={search} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
         <PinnedBar
           pins={pins.map((pin) => ({ id: pin.message.id, senderId: pin.message.senderId, body: pin.message.body, hasAttachments: pin.message.attachments.length > 0, pinnedBy: pin.pinnedBy }))}
@@ -878,7 +914,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               Gửi lời chào để bắt đầu trò chuyện với {tenantName || 'doanh nghiệp'}.
             </ChatThreadEmpty>
           ) : null}
-          <div className={mx.pressZone} {...longPress}>{rows}</div>
+          <MessagePressZone onLongPress={openByLongPress}>{rows}</MessagePressZone>
         </ChatMessageList>
         {unseenBelow ? (
           <ChatJumpLatest
@@ -892,9 +928,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         ) : null}
         <ChatThreadStatus error={error} onDismiss={() => setError(null)}>
           {voice.recording ? (
-            <span className={cx.recording} role="status">
-              <span className={cx.recordDot} aria-hidden="true" /> Đang ghi âm {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}. Bấm nút vuông để gửi.
-            </span>
+            <VoiceRecordingStatus seconds={voice.seconds} />
           ) : typingLabels.length > 0 ? (
             <span>{typingText(typingNames, typingUnnamed)}</span>
           ) : null}
@@ -906,6 +940,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             conversationId={conversationId}
             onSent={() => {
               atBottom.current = true;
+              onSent?.(sentPreview({ attachments: [null] }));
               void load();
               onChanged?.();
             }}
@@ -919,7 +954,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             nameOf={nameOf}
             allowMentionAll={false}
             renderMentionAvatar={(person) => <SenderAvatar conversationId={conversationId} id={person.id} name={person.fullName} staff={isStaff(person.id)} size={26} />}
-            draftKind="chat"
+            draftKind="connect-customer"
             onRestoreContext={(context) => {
               if (context.editing) {
                 setReplyTo(null);
@@ -951,6 +986,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               if (typing && backend.kind === 'customer') sendCustomerTyping(conversationId);
             }}
             onSendSticker={async (stickerId, reply, attachmentId) => {
+              toBottom();
               await backend.send(conversationId, {
                 body: '',
                 sticker: stickerId,
@@ -961,32 +997,26 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               setReplyTo(null);
               setReplyAttachment(null);
               atBottom.current = true;
+              onSent?.(sentPreview({ sticker: stickerId }));
               await load();
               onChanged?.();
             }}
-            onSendLocation={async (location) => {
-              await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
+            onSendLocation={async (shared) => {
+              toBottom();
+              const { warning } = await sharing.send(conversationId, shared);
+              if (warning) setError(warning);
               atBottom.current = true;
+              onSent?.(sentPreview({ location: shared }));
               await load();
               onChanged?.();
             }}
-            allowLiveLocation={false}
+            allowLiveLocation={sharing.allowLive}
             uploadFile={upload}
             imageAccept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
             extraTools={<ErpRefButton />}
             /* Ghi âm cạnh nút Gửi (như bản mẫu): ở màn hẹp các công cụ khác gom vào nút "+", ghi âm vẫn bấm/dừng được ngay. */
-            trailingTools={
-                <ChatIconButton
-                  label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
-                  active={voice.recording}
-                  pressed={voice.recording}
-                  disabled={Boolean(editing)}
-                  onClick={() => void voice.toggle()}
-                >
-                  {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
-                </ChatIconButton>
-            }
-            placeholder="Nhắn tin…"
+            trailingTools={<VoiceRecordButton voice={voice} disabled={Boolean(editing)} />}
+            conversationTitle={title}
             ariaLabel="Nhập tin nhắn"
           />
           </ComposerTriggerZone>
@@ -1021,6 +1051,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             }}
             onLeft={onLeft}
             onOpenSaved={onOpenSaved}
+            {...(reminderAdapter ? { onOpenReminders: () => { if (narrow) setInfoOpen(false); setRemindersOpen(true); } } : {})}
+            onJumpToMessage={(messageId, attachmentId) => {
+              if (narrow) setInfoOpen(false);
+              showOriginal(messageId, attachmentId);
+            }}
           />
         </>
       ) : null}
@@ -1032,7 +1067,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);
         if (target) startReply(target, attachment.id);
-      }} onClose={() => setViewer(null)} /> : null}
+      }} onShowMessage={showOriginal} onClose={() => setViewer(null)} /> : null}
+      {filePreview.preview}
       {forwarding ? (
         <ForwardDialog
           targets={otherTargets}
@@ -1045,5 +1081,6 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         />
       ) : null}
     </ChatThreadArea>
+    </LocationBackendProvider>
   );
 }

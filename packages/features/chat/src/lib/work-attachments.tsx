@@ -1,10 +1,10 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { downloadFromUrl, isOfficeConvertible, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { downloadFromUrl, isOfficeConvertible, previewKindOf, useContextMenuSection, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, Eye } from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { fileIcon, ImageLightbox, useFittedImage } from './attachments';
+import { fileIcon, ImageLightbox, showOriginalMenuItem, showOriginalPreviewAction, useFittedImage, type ShowOriginalMessage } from './attachments';
 import { formatBytes, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import type { GalleryImage, ImageGallery } from './image-gallery';
@@ -190,12 +190,16 @@ function useWorkGallery(source: WorkGallerySource): ImageGallery {
   };
 }
 
-function WorkImageViewer({ source, url, attachment, onClose }: { source: WorkGallerySource; url: string; attachment: ChatAttachmentView; onClose: () => void }) {
+function WorkImageViewer({ source, url, attachment, onClose, onShowMessage }: { source: WorkGallerySource; url: string; attachment: ChatAttachmentView; onClose: () => void; onShowMessage?: ShowOriginalMessage }) {
   const gallery = useWorkGallery(source);
-  return <ImageLightbox url={url} attachment={attachment} onClose={onClose} gallery={gallery} />;
+  // "Xem tin nhắn gốc" theo ảnh ĐANG xem (duyệt sang ảnh của tin khác thì tới tin đó), như chat nội bộ.
+  return <ImageLightbox url={url} attachment={attachment} onClose={onClose} gallery={gallery} {...(onShowMessage ? { onShowMessage } : {})} />;
 }
 
-function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen: (url: string) => void; single: boolean }) {
+/** Chuột phải / nhấn giữ trên ảnh hoặc tệp của tin: mở menu (vắng khi không tới được tin). */
+type ItemMenu = ((event: ReactMouseEvent<Element>, attachmentId: string) => void) | undefined;
+
+function ImageThumb({ info, onOpen, single, onItemMenu }: { info: WorkAttachmentInfo; onOpen: (url: string) => void; single: boolean; onItemMenu?: ItemMenu }) {
   const url = useImageUrl(info);
   const fit = useFittedImage(info.id, single);
   return (
@@ -205,6 +209,7 @@ function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen
       style={fit.style}
       data-attachment-id={info.id}
       onClick={() => url && onOpen(url)}
+      onContextMenu={onItemMenu ? (event) => onItemMenu(event, info.id) : undefined}
       aria-label={`Xem ảnh ${info.fileName}`}
     >
       {url ? <img src={url} alt={info.fileName} data-file-name={info.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
@@ -212,7 +217,7 @@ function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen
   );
 }
 
-function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: WorkAttachmentInfo) => void }) {
+function FileCard({ info, onView, onItemMenu }: { info: WorkAttachmentInfo; onView: (info: WorkAttachmentInfo) => void; onItemMenu?: ItemMenu }) {
   const [failed, setFailed] = useState(false);
   const Icon = fileIcon(info.contentType);
   const download = () => {
@@ -239,7 +244,7 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
     action();
   };
   return (
-    <div className={styles.fileChip} data-testid="work-file-card" data-attachment-id={info.id} onClick={primary}>
+    <div className={styles.fileChip} data-testid="work-file-card" data-attachment-id={info.id} onClick={primary} onContextMenu={onItemMenu ? (event) => onItemMenu(event, info.id) : undefined}>
       <button
         type="button"
         className={styles.fileMain}
@@ -278,11 +283,26 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
  * (PDF, ảnh, Word, Excel, văn bản, và Word/Excel/PowerPoint đời cũ qua bản PDF do máy chủ chuyển) hoặc tải thẳng về máy nếu không xem
  * trước được (tệp nén). Tài liệu đã bị xoá hiện nhãn mờ thay vì lỗi.
  */
-export function WorkMessageAttachments({ documentIds }: { documentIds: readonly string[] }) {
+export function WorkMessageAttachments({ documentIds, messageId, onShowMessage }: {
+  documentIds: readonly string[];
+  /** Tin chứa các tệp này (tin đang gửi thì bỏ trống: chưa tới được). */
+  messageId?: string;
+  /** "Xem tin nhắn gốc" như chat nội bộ: chuột phải / nhấn giữ trên ảnh hoặc tệp, màn xem ảnh (theo ảnh đang xem), khung xem tệp. */
+  onShowMessage?: ShowOriginalMessage;
+}) {
   const gallerySource = useContext(WorkGalleryContext);
   const infos = useWorkAttachments(documentIds);
   const [preview, setPreview] = useState<{ url: string; info: WorkAttachmentInfo } | null>(null);
-  const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile, { convertOffice: true });
+  const show = messageId ? onShowMessage : undefined;
+  const actions = useMemo(() => (show ? [showOriginalPreviewAction(show)] : undefined), [show]);
+  const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile, { convertOffice: true, ...(actions ? { actions } : {}) });
+  const menu = useContextMenuSection('Thao tác với tệp');
+  const openMenu = menu.onContextMenu;
+  const onItemMenu = useMemo<ItemMenu>(
+    () => (show && messageId ? (event, attachmentId) => openMenu(event, () => ({ id: 'work-attachment', items: [showOriginalMenuItem(() => show(messageId, attachmentId))] })) : undefined),
+    [messageId, openMenu, show],
+  );
+  const fileOf = (info: WorkAttachmentInfo): PreviewFile => ({ ...previewFileOf(info), ...(messageId ? { messageId } : {}) });
   if (documentIds.length === 0) return null;
   const images = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && info.isImage && !info.unavailable));
   const files = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && !(info.isImage && !info.unavailable)));
@@ -292,14 +312,14 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((info) => (
-            <ImageThumb key={info.id} info={info} single={images.length === 1} onOpen={(url) => setPreview({ url, info })} />
+            <ImageThumb key={info.id} info={info} single={images.length === 1} onOpen={(url) => setPreview({ url, info })} onItemMenu={onItemMenu} />
           ))}
         </div>
       ) : null}
       {files.length > 0 || loading > 0 ? (
         <div className={styles.files}>
           {files.map((info) => (
-            <FileCard key={info.id} info={info} onView={(target) => openPreview(files.filter(canView).map(previewFileOf), target.id)} />
+            <FileCard key={info.id} info={info} onView={(target) => openPreview(files.filter(canView).map(fileOf), target.id)} onItemMenu={onItemMenu} />
           ))}
           {Array.from({ length: loading }, (_, index) => (
             <div key={`loading-${index}`} className={styles.fileChip} aria-busy="true">
@@ -310,12 +330,13 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
       ) : null}
       {preview ? (
         gallerySource ? (
-          <WorkImageViewer source={gallerySource} url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} />
+          <WorkImageViewer source={gallerySource} url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} {...(onShowMessage ? { onShowMessage } : {})} />
         ) : (
-          <ImageLightbox url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} />
+          <ImageLightbox url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} {...(show && messageId ? { onShowMessage: show, messageId } : {})} />
         )
       ) : null}
       {filePreview}
+      {menu.element}
     </div>
   );
 }

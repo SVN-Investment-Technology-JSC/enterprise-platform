@@ -252,7 +252,7 @@ export class ConnectGroupEvents {
       if (!access.admin && !(current.created_by_type === viewer.type && current.created_by === viewer.id)) throw new ForbiddenException('Chỉ người tạo hoặc trưởng/phó nhóm được sửa sự kiện.');
       const input = this.input(body, current);
       await this.store.update(tx, id, input, this.now());
-      if (current.message_id) await tx.query(`UPDATE connect_schema.messages SET body = $3, updated_at = now() WHERE id = $1 AND conversation_id = $2`, [current.message_id, access.conversation.id, eventCardText(input)]);
+      if (current.message_id) await tx.query(`UPDATE connect_schema.messages SET body = $3, updated_at = now() WHERE id = $1 AND conversation_id = $2`, [current.message_id, access.conversation.id, store.sealMessageBody(await store.messageCipher(tx), eventCardText(input), 'system').body]);
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: 'group.event-update', targetType: 'conversation', targetId: access.conversation.id, detail: { eventId: id } });
       await this.signal(tx, tenantId, access.conversation.id, viewer);
     });

@@ -1,5 +1,6 @@
 import type {
   ConnectMarkUnreadResponse,
+  ConnectFileSearchPage,
   ConnectMessageSearchPage,
   ConnectMessageSettings,
   ConnectQuickReply,
@@ -30,6 +31,7 @@ export function messageActionsApi(kind: 'customer' | 'staff') {
     hide: (messageId: string) => call<void>(`/messages/${encodeURIComponent(messageId)}/hide`, 'POST'),
     markUnread: (messageId: string) => call<ConnectMarkUnreadResponse>(`/messages/${encodeURIComponent(messageId)}/unread`, 'POST'),
     search: (query: string, before?: string | null, limit?: number) => call<ConnectMessageSearchPage>(`/search${q({ q: query, before, limit })}`),
+    searchFiles: (query: string, limit?: number) => call<ConnectFileSearchPage>(`/search/files${q({ q: query, limit })}`),
     settings: () => call<CustomerMessageSettingsView | StaffMessageSettingsView>('/message-settings'),
   };
 }

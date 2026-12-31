@@ -51,6 +51,9 @@ import { LottieSticker } from './stickers/lottie-sticker';
 import { UserAvatar } from './user-avatar';
 import { fetchWorkDocumentFile } from './work-forward';
 
+/** Nút "Gửi ảnh" của chat nội bộ: chọn được cả ảnh lẫn video (máy chủ nhận mp4, mov, webm). Chat công việc truyền `imageAccept` riêng. */
+const CHAT_MEDIA_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,video/3gpp,.mov,.m4v,.heic';
+
 /** Mục đầu danh sách gợi ý khi gõ `@`: nhắc tất cả mọi người trong nhóm. */
 const ALL_OPTION = { all: true } as const;
 type MentionOption = ChatPerson | typeof ALL_OPTION;
@@ -135,8 +138,16 @@ export interface ComposerProps {
   readonly maxFiles?: number;
   /** Có lý do thì chưa đính kèm được (nút tắt, dán/kéo thả báo lý do này). */
   readonly attachDisabledReason?: string | null;
+  /**
+   * Có lý do thì không TẢI TỆP MỚI lên được (nút ảnh/tệp/chụp màn hình tắt, dán/kéo thả tệp báo lý do này) nhưng vẫn đính kèm được tài liệu
+   * đã có theo tham chiếu (`addDocument`), ví dụ dự án đã lưu trữ chặn ghi tài liệu nhưng vẫn cho nhắn tin.
+   */
+  readonly uploadDisabledReason?: string | null;
   /** Loại tệp nút "Gửi ảnh" cho chọn (mặc định PNG, JPEG, WebP, GIF). */
   readonly imageAccept?: string;
+  /** Tên hội thoại cho gợi ý ô nhập "Nhập tin nhắn tới {tên hội thoại}" (chuẩn thao tác chat, mục 5); đang sửa thì "Sửa tin nhắn…". */
+  readonly conversationTitle?: string;
+  /** Thay gợi ý ô nhập (chỉ dùng khi không có tên hội thoại). */
   readonly placeholder?: string;
   readonly ariaLabel?: string;
   /**
@@ -175,6 +186,14 @@ export interface ComposerProps {
 }
 
 let keySeed = 0;
+
+/** Gợi ý ô nhập ở mọi khung chat: "Nhập tin nhắn tới {tên hội thoại}"; đang sửa tin: "Sửa tin nhắn…". */
+export function composerPlaceholder(conversationTitle: string | undefined, editing: boolean, fallback?: string): string {
+  if (editing) return 'Sửa tin nhắn…';
+  const title = conversationTitle?.trim();
+  if (title) return `Nhập tin nhắn tới ${title}`;
+  return fallback ?? 'Nhập tin nhắn…';
+}
 
 /**
  * Tệp chờ gửi (File) không lưu bền được, nhưng giữ trong bộ nhớ theo từng cuộc trò chuyện để đổi khung chat trong CÙNG phiên
@@ -242,6 +261,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const validate = props.validateFile ?? problemOf;
   const maxFiles = props.maxFiles ?? CHAT_MAX_ATTACHMENTS_PER_MESSAGE;
   const attachBlocked = Boolean(editing) || Boolean(attachDisabledReason);
+  /** Lý do không tải tệp mới lên được (chặn đính kèm nói chung, hoặc chỉ chặn tải lên). */
+  const uploadReason = attachDisabledReason || props.uploadDisabledReason || null;
+  const uploadBlocked = Boolean(editing) || Boolean(uploadReason);
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
   const [mention, setMention] = useState<MentionQuery | null>(null);
@@ -546,8 +568,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const upload = useCallback(
     (incoming: readonly File[], original = false) => {
       if (editing) return;
-      if (attachDisabledReason) {
-        setError(attachDisabledReason);
+      if (uploadReason) {
+        setError(uploadReason);
         return;
       }
       const problems: string[] = [];
@@ -590,7 +612,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `uploadFile`/`validateFile` do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-    [conversationId, editing, files.length, attachDisabledReason, maxFiles],
+    [conversationId, editing, files.length, uploadReason, maxFiles],
   );
 
   /**
@@ -1078,8 +1100,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
-          title={attachDisabledReason ?? 'Gửi ảnh'}
-          disabled={attachBlocked}
+          title={uploadReason ?? (props.imageAccept ? 'Gửi ảnh' : 'Gửi ảnh, video')}
+          disabled={uploadBlocked}
           onClick={() => imageInput.current?.click()}
         >
           <ImagePlus aria-hidden="true" />
@@ -1088,8 +1110,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Đính kèm tệp"
-          title={attachDisabledReason ?? 'Đính kèm tệp'}
-          disabled={attachBlocked}
+          title={uploadReason ?? 'Đính kèm tệp'}
+          disabled={uploadBlocked}
           onClick={() => fileInput.current?.click()}
         >
           <Paperclip aria-hidden="true" />
@@ -1097,13 +1119,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         {props.onSendLocation ? (
           <LocationButton className={styles.iconButton} disabled={Boolean(editing)} allowLive={props.allowLiveLocation ?? false} onSend={props.onSendLocation} />
         ) : null}
-        <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
+        <ScreenshotButton className={styles.iconButton} disabled={uploadBlocked} title={uploadReason ?? undefined} onPick={(file) => upload([file])} />
         {props.extraTools ?? null}
         </div>
         <input
           ref={imageInput}
           type="file"
-          accept={props.imageAccept ?? 'image/png,image/jpeg,image/webp,image/gif'}
+          accept={props.imageAccept ?? CHAT_MEDIA_ACCEPT}
           multiple
           hidden
           aria-label="Chọn ảnh"
@@ -1148,7 +1170,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             rows={2}
             value={text}
             maxLength={CHAT_MAX_BODY_LENGTH}
-            placeholder={props.placeholder ?? 'Nhập tin nhắn hoặc dán ảnh... (Shift+Enter xuống dòng)'}
+            placeholder={composerPlaceholder(props.conversationTitle, Boolean(editing), props.placeholder)}
             aria-label={props.ariaLabel ?? 'Nội dung tin nhắn'}
             onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
             onKeyDown={onKeyDown}

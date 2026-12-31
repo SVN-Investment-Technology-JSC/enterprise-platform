@@ -178,9 +178,9 @@ export function buildPolicyPaySegments(input: {
         weightedOtMinutes: sum((d) => d.weightedOtMinutes),
         baseSalary: Number(segment.value.profile?.baseSalary ?? 0),
         otMinutes: sum((d) => d.otMinutes),
-        otWeekdayMinutes: sum((d) => (otDayKind(d.status) === 'WEEKDAY' ? d.otMinutes : 0)),
-        otRestdayMinutes: sum((d) => (otDayKind(d.status) === 'REST' ? d.otMinutes : 0)),
-        otHolidayMinutes: sum((d) => (otDayKind(d.status) === 'HOLIDAY' ? d.otMinutes : 0)),
+        otWeekdayMinutes: sum((d) => (otDayKind(d.status, d.kind) === 'WEEKDAY' ? d.otMinutes : 0)),
+        otRestdayMinutes: sum((d) => (otDayKind(d.status, d.kind) === 'REST' ? d.otMinutes : 0)),
+        otHolidayMinutes: sum((d) => (otDayKind(d.status, d.kind) === 'HOLIDAY' ? d.otMinutes : 0)),
         mealDays: sum((d) => mealDayFraction(d)),
       },
     };

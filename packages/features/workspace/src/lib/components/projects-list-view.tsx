@@ -1706,6 +1706,13 @@ export function ProjectsListView({
           tabConfig.save(next);
           setTabsOpen(false);
         }}
+        onAdd={(next, addedId) => {
+          // Thêm tab là lưu và ghim luôn: tab mới hiện trên thanh, được chọn ngay (như 1Office).
+          tabConfig.save(next);
+          selectTab(addedId);
+          setTabsOpen(false);
+        }}
+        onCommit={(next) => tabConfig.save(next)}
         onClose={() => setTabsOpen(false)}
       />
 

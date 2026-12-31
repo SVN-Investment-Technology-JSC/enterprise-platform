@@ -61,7 +61,7 @@ self.addEventListener('push', (event) => {
  * thì không rút lại được.
  */
 async function replaceRecalled(message) {
-  if (typeof message.tag !== 'string' || !(message.tag.startsWith('ep-chat:') || message.tag.startsWith('ep-chat-c:'))) return;
+  if (typeof message.tag !== 'string' || !(message.tag.startsWith('ep-chat:') || message.tag.startsWith('ep-chat-c:') || message.tag.startsWith('ep-chat-w:'))) return;
   const tag = message.tag;
   const existing = await self.registration.getNotifications({ tag });
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

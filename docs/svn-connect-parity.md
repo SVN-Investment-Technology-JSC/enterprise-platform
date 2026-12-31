@@ -30,7 +30,9 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Đánh dấu đã đọc tất cả | Làm | Khách `POST /api/connect/v1/chat/conversations/read-all`; nhân viên `POST /api/platform/v1/connect/chat/conversations/read-all` (23/12): hội thoại khách trong danh sách chat của chính mình + nhóm khách mình là thành viên, `{ count }` |
 | Tìm hội thoại / tìm tin trong hội thoại | Làm | Tìm tin trong một hội thoại; lọc hộp thư theo tên/số điện thoại (nhân viên) |
 | Thông tin hội thoại: ảnh/video, tệp, liên kết đã chia sẻ | Làm sau | API `shared` cùng dạng; giao diện dùng lại `conversation-info` |
-| Nhắc hẹn (reminders) | Làm sau | Chưa có bảng; cần bảng riêng và job quét ở worker |
+| Nhắc hẹn (reminders) | Làm (29/12) | Bảng `connect_schema.reminders` (migration core 0087), route `chat/reminders/...` hai phía (mirror chat nội bộ, cùng DTO `ChatReminder`), worker quét 30 giây. "Nhắc tôi" cho mọi người; chỉ nhân viên chọn "Cả cuộc" (khách nhận qua `connect.notice` kind `reminder`, nhân viên qua `connect.staff.notice` kind `reminder`). Giao diện: nút đầu khung + danh sách, "Nhắc về tin này", mục ở cột thông tin, hai phía + khung phía khách trong ERP + trợ lý. Xem `svn-connect.md` 4.3.16 |
+| Trợ lý tóm tắt tin chưa đọc | Làm (29/12, phía nhân viên) | Như chat nội bộ (từ 15 tin chưa đọc, khoá `chat.unread.summary`): giao diện gửi phần chữ nhân viên đã đọc được qua API Connect; bỏ tin tự xoá của khách. Không đổi API |
+| "Xem tin nhắn gốc" từ màn xem ảnh/tệp và Kho lưu trữ | Làm (29/12) | Chuột phải hoặc nút trên thanh công cụ; tin đã thu hồi/tự xoá thì không có. Dùng `messageId` sẵn có của `shared`, không đổi API |
 
 ## 2. Tin nhắn
 
@@ -47,11 +49,11 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Video, ghi âm giọng nói | Làm sau | Cần mở thêm loại `audio/*`, `video/*` và trình phát; chưa có hạ tầng quét virus |
 | Xem trước tệp Office | Làm sau | Dùng lại dịch vụ `office-preview` khi cắm |
 | Nhãn dán (sticker) | Làm sau | Id nhãn dán là dữ liệu tĩnh của `contracts-chat`; chỉ cần nhận `sticker` ở API |
-| Vị trí / chia sẻ vị trí trực tiếp | Làm sau | Cần chính sách riêng tư (khách chia sẻ vị trí) và bản đồ |
+| Vị trí / chia sẻ vị trí trực tiếp | Làm (29/12) | Như chat nội bộ: bấm chia sẻ mới bắt đầu, 15 / 60 / 480 phút, người gửi dừng bất cứ lúc nào, tự hết hạn (tính khi đọc), chỉ người vào được hội thoại thấy; hành trình ở `connect_schema.location_points` (migration core 0088). Hai phía + cầu nối tài khoản ERP, xem `svn-connect.md` 4.3.6. Bản đồ của Connect vẽ bằng OpenStreetMap (ảnh Google qua máy chủ chỉ có ở chat nội bộ) |
 | Thẻ cuộc gọi trong hội thoại | Làm sau | Đi cùng cụm gọi |
 | Đã gửi / đã xem | Làm | `reads`; `members[].lastReadAt` trong trang tin. "Đã nhận" riêng và ẩn đã xem theo cài đặt chat: làm sau |
 | Đang gõ | Làm (hai chiều, 23/12) | Cả khách lẫn nhân viên `emit('connect.typing', { conversationId })`; nhận bao thư `connect.typing` với `data: ConnectTypingSignal` (`actorType`, `actorId`). Khách gõ: api kiểm thành viên (đường nội bộ). Nhân viên gõ: api kiểm bằng cookie của chính nhân viên (`GET platform/v1/connect/chat/conversations/:id/typing-recipients`, phạm vi như mọi đường đọc); khách chưa được biết nhân viên đó (chưa nhắn, không phải người phụ trách) thì tín hiệu không có mã/tên. Không tới phòng công ty |
-| Trạng thái trực tuyến (presence) | Không áp dụng | Presence toàn tenant. Người trong cùng hội thoại chỉ thấy "đang gõ" và "đã xem" |
+| Trạng thái trực tuyến (presence) | Làm (29/12, chỉ 1-1) | Không dùng presence toàn tenant: khách ở không gian riêng `connect:<tenant>` (Valkey, realtime-api ghi; api đọc). Nhân viên thấy khách (đầu khung + chấm ở dòng) CHỈ khi khách bật "Hiện trạng thái trực tuyến" và hội thoại trong phạm vi xem; khách thấy nhân viên đã hiện với mình (người phụ trách / đã nhắn). `GET chat/presence?conversationIds=` hai phía; tín hiệu `connect.presence.changed` chỉ tới nhân viên của khách. Nhóm: chưa hiện |
 
 ## 3. Nhóm
 

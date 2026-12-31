@@ -52,7 +52,7 @@ integration('Đóng thông báo cần xử lý khi việc đã xong (PostgreSQL)
   afterAll(async () => {
     await pool?.end();
     if (!/^notification_test_[a-f0-9]{32}$/.test(databaseName)) throw new Error('Unsafe test database name');
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     await admin?.end();
   });
 

@@ -34,6 +34,22 @@ export type DecisionType =
   | (typeof DECISION_TYPES)[number]
   | (typeof LEGACY_DECISION_TYPES)[number];
 
+/** Tên tiếng Việt của loại quyết định; thêm loại mới mà thiếu tên thì không biên dịch được. */
+export const DECISION_TYPE_LABELS: Readonly<Record<DecisionType, string>> = {
+  APPOINT: 'Bổ nhiệm',
+  PROMOTE: 'Thăng chức',
+  TRANSFER: 'Điều chuyển',
+  CONCURRENT: 'Kiêm nhiệm',
+  DISMISS: 'Miễn nhiệm',
+  REVOKE: 'Bãi nhiệm',
+  CHANGE_MANAGER: 'Đổi quản lý trực tiếp',
+  SALARY_ADJUST: 'Điều chỉnh lương',
+  REWARD: 'Khen thưởng',
+  DISCIPLINE: 'Kỷ luật',
+  RECEPTION: 'Tiếp nhận',
+  TERMINATION: 'Chấm dứt HĐLĐ',
+};
+
 /** Các loại giao một chức danh mới ở Core. */
 const ASSIGNING_TYPES: readonly DecisionType[] = [
   'APPOINT',

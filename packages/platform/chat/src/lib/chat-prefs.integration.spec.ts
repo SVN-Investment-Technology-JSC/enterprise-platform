@@ -156,9 +156,10 @@ integration('Tuỳ chọn cuộc trò chuyện kiểu Zalo của chat core (Post
     const muted = await chat.updateConversation(chi, direct.id, { muted: true, mutedUntil: until });
     expect(muted).toMatchObject({ muted: true, mutedUntil: until });
     expect((await chat.unread(chi)).unreadTotal).toBe(before - 1);
-    // Tin mới khi đang tắt: không có thông báo đẩy cho Chi.
+    // Tin mới khi đang tắt: không có thông báo đẩy cho Chi, chỉ gói đổi số trên biểu tượng app.
     await chat.send(dung, direct.id, { body: 'Tin 2' });
-    expect(await outbox('core.chat.message')).toEqual([]);
+    expect(await outbox('core.chat.message')).toEqual([expect.objectContaining({ recipientUserIds: [], silentUserIds: [ids.chi] })]);
+    await clearOutbox();
 
     // Hết hạn (đẩy hạn về quá khứ): tự bật lại không cần tác vụ nền.
     await pool.query(`UPDATE chat_schema.members SET muted_until = now() - interval '1 minute' WHERE conversation_id = $1 AND user_id = $2`, [direct.id, ids.chi]);

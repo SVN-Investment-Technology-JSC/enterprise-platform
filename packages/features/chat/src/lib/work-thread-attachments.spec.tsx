@@ -286,7 +286,8 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     const view = render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     await screen.findByText('Tin của tôi');
     expect((screen.getByRole('button', { name: 'Đính kèm tệp' }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Sửa tin' }));
+    fireEvent.contextMenu(screen.getByText('Tin của tôi'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Sửa tin/ }));
     expect((screen.getByRole('button', { name: 'Đính kèm tệp' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Gửi ảnh' }) as HTMLButtonElement).disabled).toBe(true);
     view.unmount();

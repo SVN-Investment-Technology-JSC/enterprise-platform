@@ -24,6 +24,8 @@ import {
   type CreateCustomerGroupBody,
   type CreateGroupInviteLinkBody,
   type CreateGroupInviteLinkResponse,
+  type ConnectDirectoryOptions,
+  type ConnectDirectoryPerson,
   type CustomerGroupOptions,
   type GroupInviteLinkView,
   type MyColleagueRequestStatus,
@@ -57,6 +59,7 @@ import {
   type TraceMember,
 } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
+import { customerDirectoryUserIds, directoryOptions, directoryPeople } from './connect-customer-directory.js';
 import { currentInviteShortCodeIssuer } from './connect-invite-codes.js';
 import type { RateStore } from './connect-rate-limiter.js';
 import { sendWelcome } from './connect-welcome.js';
@@ -475,17 +478,41 @@ export class ConnectInviteGroups {
     return rows.map((r) => ({ id: r.id, displayName: names.get(r.id) ?? 'Nhân viên' })).sort((a, b) => a.displayName.localeCompare(b.displayName, 'vi'));
   }
 
+  /**
+   * Nhân viên khách thấy được khi tạo nhóm (đợt 3): người đang trao đổi cùng (như cũ), NGƯỜI PHỤ TRÁCH của khách (công ty bật `customerSeesOwner`, mặc định bật) và
+   * DANH BẠ HIỂN THỊ CHO KHÁCH (phòng ban/người công ty chọn). Nhân viên ngoài ba nhóm này vẫn ẩn. Trả kèm tập mã được phép để máy chủ kiểm khi tạo nhóm.
+   */
+  private async staffChoices(db: store.Db, settings: ConnectInviteGroupSettings, accountId: string): Promise<{ staff: Array<{ id: string; displayName: string }>; owner: ConnectDirectoryPerson | null; directory: ConnectDirectoryPerson[]; allowed: Set<string> }> {
+    const staff = await this.knownStaff(db, accountId);
+    const ownerId = settings.customerSeesOwner ? ((await directOf(db, accountId))?.assigned_user_id ?? null) : null;
+    const directoryIds = await customerDirectoryUserIds(db, settings.customerDirectory);
+    const people = await directoryPeople(db, [ownerId, ...directoryIds]);
+    const owner = ownerId ? (people.find((p) => p.id === ownerId) ?? null) : null;
+    const known = new Set(staff.map((s) => s.id));
+    const listed = new Set(directoryIds);
+    const directory = people.filter((p) => listed.has(p.id) && p.id !== owner?.id && !known.has(p.id));
+    return { staff, owner, directory, allowed: new Set([...known, ...(owner ? [owner.id] : []), ...directory.map((p) => p.id)]) };
+  }
+
   async customerGroupOptions(tenantId: string, accountId: string): Promise<CustomerGroupOptions> {
     const db = await this.databases.pool(tenantId);
     const settings = await this.settings(tenantId, db);
     const account = await accountExtras(db, accountId);
     const pending = (await schemaReady(db, 'colleague_requests')) && Boolean((await db.query(`SELECT 1 FROM connect_schema.colleague_requests WHERE account_id = $1 AND status = 'pending'`, [accountId])).rowCount);
     const reason = !settings.customerCreateGroups ? 'Doanh nghiệp chưa bật cho khách tạo nhóm.' : !account || account.status !== 'active' ? 'Tài khoản không còn hoạt động.' : pending ? 'Bạn đang chờ duyệt vào kênh.' : null;
+    const choices = reason === null ? await this.staffChoices(db, settings, accountId) : null;
     return {
       allowed: reason === null, reason, tenantName: await this.chat.tenantDisplayName(tenantId), companyName: account ? await this.companyName(db, account.crmCustomerId) : null,
-      staff: reason === null ? await this.knownStaff(db, accountId) : [], colleagues: reason === null && account ? await this.colleagueList(db, accountId, account.crmCustomerId) : [],
+      staff: choices?.staff ?? [], colleagues: reason === null && account ? await this.colleagueList(db, accountId, account.crmCustomerId) : [],
       maxMembers: settings.customerGroupMaxMembers, canInvite: settings.customerColleagueInvite,
+      // "Thêm người" luôn có khi được tạo nhóm: có người phụ trách (khách thấy) thì nhờ người đó, không thì nhờ Hộp thư chung.
+      owner: choices?.owner ?? null, directory: choices?.directory ?? [], canAskOwner: reason === null, askVia: choices?.owner ? 'owner' : 'inbox',
     };
+  }
+
+  /** Phòng ban và nhân viên cho ô chọn "Danh bạ hiển thị cho khách" (chỉ quản trị, kiểm ở controller). */
+  async directoryOptions(tenantId: string): Promise<ConnectDirectoryOptions> {
+    return directoryOptions(await this.databases.pool(tenantId));
   }
 
   /** Đơn hàng CRM của chính công ty khách (để gắn nhóm). Không đúng công ty / CRM chưa bật → null. */
@@ -510,10 +537,17 @@ export class ConnectInviteGroups {
     if (1 + staffIds.length + colleagueIds.length > settings.customerGroupMaxMembers) throw new BadRequestException(`Nhóm tối đa ${settings.customerGroupMaxMembers} thành viên.`);
     const orderId = body?.crmOrderId ? requireUuid(body.crmOrderId, 'Mã đơn hàng') : null;
     await this.limit('group-create', tenantId, viewer);
+    // Người được chọn phải nằm trong "Phía <DN>" của khách (đang trao đổi, người phụ trách, danh bạ hiển thị cho khách); tính trước giao dịch.
+    const choices = await this.staffChoices(await this.databases.pool(tenantId), settings, viewer.id);
+    // "Thêm người": có người phụ trách (khách thấy) thì người đó vào nhóm và nhận yêu cầu; không có (hoặc công ty ẩn người phụ trách) thì Hộp thư chung nhận,
+    // người đầu tiên bấm "Nhận" vào nhóm (giữ sẵn một chỗ cho người đó).
+    const askOwner = body?.askOwner === true;
+    if (askOwner && choices.owner && !staffIds.includes(choices.owner.id)) staffIds.push(choices.owner.id);
+    const askInbox = askOwner && !choices.owner;
+    if (1 + staffIds.length + colleagueIds.length + (askInbox ? 1 : 0) > settings.customerGroupMaxMembers) throw new BadRequestException(`Nhóm tối đa ${settings.customerGroupMaxMembers} thành viên.`);
     const id = await this.databases.transaction(tenantId, async (db) => {
       const account = await this.activeCustomer(db, viewer.id);
-      const known = new Set((await this.knownStaff(db, viewer.id)).map((s) => s.id));
-      if (staffIds.some((sid) => !known.has(sid))) throw new BadRequestException('Chỉ thêm được nhân viên bạn đang trao đổi cùng.');
+      if (staffIds.some((sid) => !choices.allowed.has(sid))) throw new BadRequestException('Chỉ thêm được nhân viên trong danh sách của doanh nghiệp.');
       const colleagues = new Set((await this.colleagueList(db, viewer.id, account.crmCustomerId)).map((c) => c.id));
       if (colleagueIds.some((cid) => !colleagues.has(cid))) throw new BadRequestException('Chỉ thêm được đồng nghiệp trong công ty của bạn.');
       let order: { id: string; code: string } | null = null;
@@ -522,7 +556,10 @@ export class ConnectInviteGroups {
         order = await this.customerOrder(db, orderId, account.crmCustomerId);
         if (!order) throw new BadRequestException('Đơn hàng không thuộc công ty của bạn.');
       }
-      const groupSettings = { hideHistoryForNew: body?.hideHistoryForNew === true, archiveOnOrderClose: Boolean(order) && body?.archiveOnOrderClose === true };
+      const groupSettings = {
+        hideHistoryForNew: body?.hideHistoryForNew === true, archiveOnOrderClose: Boolean(order) && body?.archiveOnOrderClose === true,
+        ...(askInbox ? { addPeopleRequest: { customerId: viewer.id, at: new Date().toISOString() } } : {}),
+      };
       const created = await db.query<{ id: string }>(
         `INSERT INTO connect_schema.conversations (kind, title, created_by_type, created_by, group_settings${order ? ', crm_order_id' : ''})
          VALUES ('group', $1, 'customer', $2, $3::jsonb${order ? ', $4' : ''}) RETURNING id`,
@@ -539,10 +576,26 @@ export class ConnectInviteGroups {
       await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.create', targetType: 'conversation', targetId: groupId, detail: { staff: staffIds.length, customers: colleagueIds.length, order: order?.id ?? null } });
       await writeChanged(db, tenantId, { conversationId: groupId, change: 'members', actorType: 'customer', actorId: viewer.id, customerRecipientIds: [viewer.id, ...colleagueIds] });
       if (colleagueIds.length > 0) await writeNotice(db, tenantId, { conversationId: groupId, kind: 'added', actorName: viewer.name, groupTitle: title, text: `${viewer.name} đã thêm bạn vào nhóm "${title}"`.slice(0, 200), customerRecipientIds: colleagueIds });
+      const ownerAsked = askOwner && choices.owner ? choices.owner.id : null;
       await writeStaffNotice(db, tenantId, {
         conversationId: groupId, kind: 'group_created', title: 'Khách tạo nhóm có bạn', body: `${viewer.name} đã tạo nhóm "${title}"${order ? ` (đơn ${order.code})` : ''} và thêm bạn.`.slice(0, 200),
-        actorName: viewer.name, actorUserId: null, recipientUserIds: staffIds, recipientPermissions: [], deepLink: `/connect/${groupId}`, sourceKey: `group:${groupId}`,
+        actorName: viewer.name, actorUserId: null, recipientUserIds: staffIds.filter((sid) => sid !== ownerAsked), recipientPermissions: [], deepLink: `/connect/${groupId}`, sourceKey: `group:${groupId}`,
       });
+      if (ownerAsked) {
+        await writeStaffNotice(db, tenantId, {
+          conversationId: groupId, kind: 'add_people_request', title: 'Khách nhờ thêm người', body: `${viewer.name} nhờ bạn thêm người vào nhóm "${title}".`.slice(0, 200),
+          actorName: viewer.name, actorUserId: null, recipientUserIds: [ownerAsked], recipientPermissions: [], deepLink: `/connect/${groupId}`, sourceKey: `group-ask:${groupId}`,
+        });
+        await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.ask-owner', targetType: 'conversation', targetId: groupId, detail: { ownerUserId: ownerAsked } });
+      }
+      if (askInbox) {
+        // Như thông báo "khách mới vào" khi chưa có người phụ trách: mọi người giữ quyền Hộp thư chung.
+        await writeStaffNotice(db, tenantId, {
+          conversationId: groupId, kind: 'add_people_request', title: 'Khách nhờ thêm người', body: `${viewer.name} nhờ thêm người vào nhóm "${title}".`.slice(0, 200),
+          actorName: viewer.name, actorUserId: null, recipientUserIds: [], recipientPermissions: [CONNECT_PERMISSIONS.inboxShared], deepLink: `/connect/${groupId}`, sourceKey: `group-ask:${groupId}`,
+        });
+        await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.ask-inbox', targetType: 'conversation', targetId: groupId, detail: {} });
+      }
       return groupId;
     });
     return (await this.chat.conversationViews(tenantId, viewer, [id]))[0];
@@ -776,7 +829,7 @@ export class ConnectInviteGroups {
       const chainText = chain.length > 0 ? ` Người mời: ${chain.map((c) => c.name).join(' ← ')}.` : '';
       await writeStaffNotice(tx, tenantId, {
         conversationId: access.conversation.id, kind: 'member_report', title: 'Báo cáo spam trong nhóm khách', body: `${viewer.name} báo cáo ${target.displayName} trong nhóm "${access.conversation.title ?? 'nhóm'}".${chainText}`.slice(0, 300),
-        actorName: viewer.name, actorUserId: viewer.type === 'staff' ? viewer.id : null, recipientUserIds: staffAdmins, recipientPermissions: staffAdmins.length > 0 ? [] : [CONNECT_PERMISSIONS.groupManage],
+        actorName: viewer.name, actorUserId: viewer.type === 'staff' ? viewer.id : null, recipientUserIds: staffAdmins.length > 0 ? staffAdmins : members.filter((m) => m.type === 'staff' && m.id !== viewer.id).map((m) => m.id), recipientPermissions: [],
         deepLink: `/connect/${access.conversation.id}`, sourceKey: `report:${inserted.rows[0].id}`,
       });
       return inserted.rows[0].id;

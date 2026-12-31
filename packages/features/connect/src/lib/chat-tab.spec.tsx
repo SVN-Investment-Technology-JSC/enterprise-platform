@@ -5,6 +5,8 @@ import { ConnectChatTabRegistrar } from './chat-tab';
 const mockRegister = jest.fn((_tab: unknown) => () => undefined);
 const mockRegisterSource = jest.fn((_source: unknown) => () => undefined);
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  // Ghi âm dùng chung thật (nút + dòng trạng thái).
+  ...(jest.requireActual('../../../chat/src/lib/voice-record') as Record<string, unknown>),
   registerChatExtraTab: (tab: unknown) => mockRegister(tab as never),
   registerChatListSource: (source: unknown) => mockRegisterSource(source as never),
 }));

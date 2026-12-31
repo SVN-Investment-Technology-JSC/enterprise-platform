@@ -8,35 +8,37 @@ import { approvalProgressSteps, approvalWaitingText, withCurrentAssignee } from 
 import local from './approval-flows.module.scss';
 
 /**
- * Thanh tiến trình duyệt theo luồng (Quy trình duyệt trong Kinh doanh) ở chi tiết báo giá: Gửi duyệt → từng bước duyệt (đã
- * duyệt, đang chờ ai, chưa tới) → kết quả. Chỉ hiện khi báo giá duyệt theo một luồng bật "Hiển thị sơ đồ duyệt trong chi tiết
- * đối tượng"; lỗi tải thì ẩn (không chặn màn báo giá). Tải lại khi trạng thái phiên bản đổi.
+ * Tiến trình duyệt theo luồng (Quy trình duyệt trong Kinh doanh) của phiên bản báo giá đang xem, để ghép vào thanh tiến
+ * trình của báo giá. `null` khi không duyệt theo luồng, luồng tắt "Hiển thị sơ đồ duyệt trong chi tiết đối tượng" hoặc lỗi
+ * tải (không chặn màn báo giá). Tải lại mỗi lần báo giá được tải lại, kể cả khi quy trình sang bước khác mà trạng thái vẫn
+ * là chờ duyệt; không dùng sơ đồ của phiên bản khác.
  */
-export function QuoteApprovalFlowProgress({ detail, assignee }: { detail: QuoteDetail; /** Tên người đang phải duyệt; thiếu thì theo nhãn của luồng. */ assignee?: string }) {
-  const [progress, setProgress] = useState<ApprovalProgress | null>(null);
+export function useQuoteApprovalProgress(detail: QuoteDetail): ApprovalProgress | null {
+  const [loaded, setLoaded] = useState<{ readonly key: string; readonly progress: ApprovalProgress | null } | null>(null);
   const hasLink = Boolean(detail.procedure?.instanceId);
   const { id } = detail;
-  const { versionNo, status } = detail.version;
+  const { versionNo } = detail.version;
+  const key = `${id}:${versionNo}`;
 
   useEffect(() => {
     if (!hasLink) {
-      setProgress(null);
+      setLoaded(null);
       return undefined;
     }
     let cancelled = false;
     loadQuoteApprovalProgress(id, versionNo)
-      .then((next) => {
-        if (!cancelled) setProgress(next);
+      .then((progress) => {
+        if (!cancelled) setLoaded({ key, progress });
       })
       .catch(() => {
-        if (!cancelled) setProgress(null);
+        if (!cancelled) setLoaded(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [hasLink, id, versionNo, status]);
+  }, [detail, hasLink, id, versionNo, key]);
 
-  return <ApprovalProgressStrip progress={progress && withCurrentAssignee(progress, assignee)} />;
+  return hasLink && loaded?.key === key ? loaded.progress : null;
 }
 
 /**

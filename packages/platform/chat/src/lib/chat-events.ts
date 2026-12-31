@@ -6,6 +6,8 @@ import {
   CORE_CHAT_MENTION_EVENT,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
+  CORE_PRESENCE_PRIVACY_CHANGED_EVENT,
+  type CorePresencePrivacyChangedPayload,
   type CoreChatConversationReadPayload,
   type CoreChatMessagePayload,
   type CoreChatMessageRecalledPayload,
@@ -15,6 +17,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { ChatDb } from './chat.store.js';
+import { sealOutboxEnvelopeFor } from '../message-crypto.js';
 
 const SOURCE = 'platform-chat';
 
@@ -41,20 +44,30 @@ async function insertOutbox(
   payload: unknown,
   newId: () => string,
 ): Promise<void> {
-  const event = createIntegrationEvent({
-    id: newId(),
-    type,
-    tenantId,
-    source: SOURCE,
-    correlationId: newId(),
-    payload,
-  });
+  // Đoạn trích tin trong bao thư được mã hoá khi lưu (relay giải mã lại trước khi phát), xem `OUTBOX_SEALED_PAYLOAD_KEYS`.
+  const event = await sealOutboxEnvelopeFor(
+    db,
+    createIntegrationEvent({
+      id: newId(),
+      type,
+      tenantId,
+      source: SOURCE,
+      correlationId: newId(),
+      payload,
+    }),
+  );
   await db.query(
     `INSERT INTO integration_schema.outbox_events
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
      VALUES ($1, 'core-chat-conversation', $2, $3, 1, $4::jsonb, $5)`,
     [event.id, aggregateId, event.type, JSON.stringify(event), event.occurredAt],
   );
+}
+
+/** Một người vừa bật/tắt "Ẩn trạng thái hoạt động": realtime-api làm mới danh sách ẩn của công ty và báo đồng nghiệp (ẩn = như vừa rời mạng). */
+export async function writePresencePrivacyChanged(db: ChatDb, tenantId: string, userId: string, hidden: boolean, newId: () => string = randomUUID): Promise<void> {
+  const payload: CorePresencePrivacyChangedPayload = { userId: userId.toLowerCase(), hidden };
+  await insertOutbox(db, tenantId, CORE_PRESENCE_PRIVACY_CHANGED_EVENT, userId, payload, newId);
 }
 
 /**
@@ -155,7 +168,7 @@ export async function writeChatSignals(
 
 /**
  * Có tin nhắn mới: worker gửi thông báo đẩy (Web Push) cho người nhận, để báo cả khi họ đã đóng hết tab ERP.
- * Không có ai nhận thì không ghi gì.
+ * Không có ai nhận (kể cả người chỉ nhận gói đổi số `silentUserIds`) thì không ghi gì.
  */
 export async function writeMessageEvent(
   db: ChatDb,
@@ -163,7 +176,7 @@ export async function writeMessageEvent(
   payload: CoreChatMessagePayload,
   newId: () => string = randomUUID,
 ): Promise<void> {
-  if (payload.recipientUserIds.length === 0) return;
+  if (payload.recipientUserIds.length === 0 && (payload.silentUserIds?.length ?? 0) === 0) return;
   await insertOutbox(db, tenantId, CORE_CHAT_MESSAGE_EVENT, payload.conversationId, payload, newId);
 }
 

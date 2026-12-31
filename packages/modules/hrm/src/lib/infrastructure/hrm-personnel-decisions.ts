@@ -18,6 +18,7 @@ import {
 import type { Pool, PoolClient } from 'pg';
 import {
   DECISION_TYPES,
+  DECISION_TYPE_LABELS,
   type DecisionType,
   blocksOtherDecisions,
   carriesAllowances,
@@ -52,6 +53,7 @@ import {
 import { isoDate, lockEmployee } from './hrm-time.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { requireDate, requireText, requireUuid } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 export { loadCurrentAllowances };
 
@@ -60,20 +62,6 @@ type Row = Record<string, any>;
 
 const TODAY_SQL = `(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
 const OPEN_STATUSES = ['DRAFT', 'APPROVED', 'APPLY_PENDING'];
-const DECISION_TITLES: Record<string, string> = {
-  APPOINT: 'Bổ nhiệm',
-  PROMOTE: 'Thăng chức',
-  TRANSFER: 'Điều chuyển',
-  CONCURRENT: 'Kiêm nhiệm',
-  DISMISS: 'Miễn nhiệm',
-  REVOKE: 'Bãi nhiệm',
-  CHANGE_MANAGER: 'Đổi quản lý trực tiếp',
-  SALARY_ADJUST: 'Điều chỉnh lương',
-  REWARD: 'Khen thưởng',
-  DISCIPLINE: 'Kỷ luật',
-  RECEPTION: 'Tiếp nhận',
-  TERMINATION: 'Chấm dứt HĐLĐ',
-};
 
 const INACTIVE_EMPLOYMENT = ['RESIGNED', 'TERMINATED'];
 
@@ -364,7 +352,7 @@ export async function listCareerEvents(
         id: r.id,
         source: 'DECISION',
         kind: r.decision_type,
-        title: DECISION_TITLES[r.decision_type as string] ?? 'Quyết định nhân sự',
+        title: DECISION_TYPE_LABELS[r.decision_type as DecisionType] ?? 'Quyết định nhân sự',
         effectiveDate: isoDate(r.effective_date),
         endDate: null,
         positionName: r.to_position_name ?? r.from_position_name ?? null,
@@ -640,11 +628,12 @@ async function managerFromCorePositions(
   tenantId: string,
   employeeId: string,
 ): Promise<HrmDirectManagerRef | null> {
-  const column = await db.query(
+  const column = await schemaReady(
+    db,
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'core_schema' AND table_name = 'organization_nodes' AND column_name = 'reports_to_position_id'`,
   );
-  if (!column.rows.length) return null;
+  if (!column) return null;
   const active = `a.deleted_at IS NULL AND a.status = 'active'
       AND (a.start_date IS NULL OR a.start_date <= ${TODAY_SQL})
       AND (a.end_date IS NULL OR a.end_date >= ${TODAY_SQL})`;
@@ -1727,10 +1716,7 @@ export async function applyDueDecisions(
   deps: { org: HrmOrgAppointmentPort },
 ): Promise<{ applied: number; pending: number }> {
   // Tenant chưa chạy migration 0032 thì không có gì để áp dụng.
-  const ready = await pool.query(
-    `SELECT to_regclass('hrm_schema.personnel_decisions') IS NOT NULL AS ready`,
-  );
-  if (ready.rows[0]?.ready !== true) return { applied: 0, pending: 0 };
+  if (!(await schemaReady(pool, `SELECT to_regclass('hrm_schema.personnel_decisions') IS NOT NULL AS ready`))) return { applied: 0, pending: 0 };
   const due = await pool.query(
     `SELECT id FROM hrm_schema.personnel_decisions
       WHERE tenant_id = $1 AND status IN ('APPROVED','APPLY_PENDING') AND effective_date <= ${TODAY_SQL}

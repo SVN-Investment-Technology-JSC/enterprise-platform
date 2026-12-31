@@ -182,6 +182,19 @@ export function dayCapacity(scheduledMinutes: number): number {
 }
 
 /**
+ * Sức chứa công dùng để trừ ô của một ngày trong "Ngày công làm việc". Ô CT / CT/2 rơi vào ngày nghỉ tuần hoặc ngày lễ chỉ được
+ * giữ số công thực của ngày đó (lễ có lương giữ công lễ, ngày nghỉ và lễ không lương là 0) dù lịch còn ca: công tác ngày nghỉ
+ * không có công (làm thêm giờ tính theo đơn tăng ca), vẫn đếm vào cột "Số ngày công tác". Ngày khác theo sức chứa của ca.
+ */
+export function payrollDayCapacity(day: HrmBoardDay | undefined, cell: string | number): number {
+  const capacity = dayCapacity(day?.scheduledMinutes ?? 0);
+  const restDay = day?.kind === 'OFF' || day?.kind === 'HOLIDAY';
+  if (restDay && (cell === PAYROLL_CODES.trip || cell === PAYROLL_CODES.tripHalf))
+    return Math.min(capacity, Math.max(0, Number(day.workdayUnits) || 0));
+  return capacity;
+}
+
+/**
  * Số công phải trừ khỏi "Ngày công làm việc" vì ô P, P/2, CT, CT/2 rơi vào ngày nghỉ hoặc thứ Bảy: mỗi ô tính 1 trong công thức,
  * nhưng ngày đó chỉ có sức chứa 0 (Chủ nhật, lễ) hoặc 0,5 (thứ Bảy). Theo bảng công tháng 10 của công ty: CT chủ nhật không tính
  * công (giờ làm đã vào giờ làm thêm), CT thứ Bảy tính 0,5.
@@ -210,7 +223,7 @@ const LEGEND: readonly { code: string | number; label: string }[] = [
   { code: PAYROLL_CODES.paid, label: 'Nghỉ phép' },
   { code: PAYROLL_CODES.paidHalf, label: 'Nghỉ nửa phép' },
   { code: PAYROLL_CODES.off, label: 'Ngày nghỉ tuần' },
-  { code: PAYROLL_CODES.trip, label: 'Công tác' },
+  { code: PAYROLL_CODES.trip, label: 'Công tác (CT vào ngày nghỉ / lễ không cộng ngày công)' },
   { code: PAYROLL_CODES.noPunch, label: 'Không chấm công' },
   { code: PAYROLL_CODES.tripHalf, label: 'Nửa công tác' },
   { code: PAYROLL_CODES.unpaid, label: 'Nghỉ không lương' },
@@ -252,7 +265,7 @@ export const PAYROLL_COLUMNS: readonly { key: PayrollColumnKey; label: string; s
   { key: 'paidLeave', label: 'Phép', summary: true },
   { key: 'unpaid', label: 'Không lương/ không chấm công', summary: true },
   { key: 'online', label: 'Làm Online', summary: true },
-  { key: 'trip', label: 'Công tác', summary: true },
+  { key: 'trip', label: 'Số ngày công tác', summary: true },
 ];
 
 /** Cột đang hiển thị (xem trước và xuất cùng một lựa chọn). */
@@ -314,7 +327,7 @@ export function payrollEmployeeFigures(
   const totals = payrollRowTotals(cells);
   const tripOff = payrollOffDayDeduction(
     cells,
-    calendar.map((d) => dayCapacity(emp.days[d.date]?.scheduledMinutes ?? 0)),
+    calendar.map((d, i) => payrollDayCapacity(emp.days[d.date], cells[i]!)),
   );
   const nightRest = round2(overtime?.find((o) => o.employeeId === emp.employeeId)?.nightRestDays ?? 0);
   const workdays = round2(Math.max(0, totals.workdays - tripOff - nightRest));

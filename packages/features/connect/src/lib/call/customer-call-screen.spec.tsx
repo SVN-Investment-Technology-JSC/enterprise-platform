@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CustomerCallApi } from './customer-call-api';
 
 const mockHandlers = new Map<string, (raw: unknown) => void>();
+/** Người trong phòng giả (đổi được giữa các bài thử). */
+let mockPeople: unknown[] = [];
 jest.mock('socket.io-client', () => ({
   io: () => ({
     on: (event: string, fn: (raw: unknown) => void) => mockHandlers.set(event, fn),
@@ -22,7 +24,7 @@ jest.mock('@enterprise-platform/feature-chat/call-room', () => ({
     sendChat: async () => undefined,
     sendFile: async () => undefined,
     audioTracks: () => [],
-    participants: () => [],
+    participants: () => mockPeople,
     activeSpeakers: () => [],
     micEnabled: true,
     cameraEnabled: false,
@@ -70,7 +72,52 @@ function api(): CustomerCallApi {
   };
 }
 
+const STAFF_VIEW = { identity: 'aaaaaaaa-0000-4000-8000-000000000001', name: 'Chị Lan', isLocal: false, speaking: false, micOn: true, cameraOn: false, screenOn: false };
+
 describe('Màn cuộc gọi của khách theo mẫu màn 13', () => {
+  beforeEach(() => {
+    mockHandlers.clear();
+    mockPeople = [{ ...STAFF_VIEW, audioPublished: true, audioReceived: true, audioHeard: true }];
+  });
+
+  it('cuộc 1-1: người bên kia đã vào phòng mà chưa có tiếng thật thì "Đang chờ tiếng…" (không đếm giờ); 10 giây chưa có micro thì "Chưa nghe được tiếng của Chị Lan" kèm đồng hồ', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    try {
+      mockPeople = [{ ...STAFF_VIEW, micOn: false, audioPublished: false, audioReceived: false, audioHeard: false }];
+      render(<CustomerCallProvider me={ME} api={api()} />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10);
+      });
+      act(() => mockHandlers.get('call.incoming')?.({ data: { call: call(), ringTimeoutMs: 45_000, ringOn: 'all' } }));
+      fireEvent.click(screen.getByRole('button', { name: /Nghe/ }));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10);
+      });
+      expect(screen.getByText('Đang chờ tiếng')).toBeTruthy();
+      expect(screen.queryByText(/^Đang gọi…/)).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_100);
+      });
+      expect(screen.getByText(/^Đang gọi… \d\d:\d\d$/)).toBeTruthy();
+      expect(screen.getByText('Chưa nghe được tiếng của Chị Lan')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('chia sẻ màn hình: máy tính có nút "Màn hình"; người bên kia chia sẻ thì màn hình của họ lên khung chính', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: () => Promise.resolve() } });
+    const screenTrack = { attach: jest.fn(), detach: jest.fn() };
+    mockPeople = [{ ...STAFF_VIEW, audioPublished: true, audioReceived: true, audioHeard: true, screenOn: true, screenTrack }];
+    render(<CustomerCallProvider me={ME} api={api()} />);
+    await waitFor(() => expect(mockHandlers.has('call.incoming')).toBe(true));
+    act(() => mockHandlers.get('call.incoming')?.({ data: { call: call(), ringTimeoutMs: 45_000, ringOn: 'all' } }));
+    fireEvent.click(await screen.findByRole('button', { name: /Nghe/ }));
+    expect(await screen.findByRole('button', { name: /Màn hình/ })).toBeTruthy();
+    await waitFor(() => expect(screenTrack.attach).toHaveBeenCalled());
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined });
+  });
+
   it('cuộc gọi đến → Nghe → "Chị Lan – ABC Logistics", "Đang gọi… 00:00", dòng mã hoá, 4 nút, nút kết thúc, chân trang; Thêm người mời nhân viên', async () => {
     const a = api();
     render(<CustomerCallProvider me={ME} api={a} />);
@@ -94,5 +141,11 @@ describe('Màn cuộc gọi của khách theo mẫu màn 13', () => {
     await waitFor(() => expect(sheet.isConnected).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: /Tắt tiếng/ }));
     expect(await screen.findByRole('button', { name: /Bật tiếng/ })).toBeTruthy();
+    // Menu Thiết bị dùng chung với cuộc gọi nội bộ: mở được, bấm ra ngoài thì đóng.
+    fireEvent.click(screen.getByRole('button', { name: 'Thiết bị' }));
+    expect(await screen.findByRole('dialog', { name: 'Thiết bị' })).toBeTruthy();
+    expect(screen.getByText('Micro')).toBeTruthy();
+    fireEvent.pointerDown(screen.getByText('Chị Lan – ABC Logistics'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Thiết bị' })).toBeNull());
   });
 });

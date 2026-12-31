@@ -1,3 +1,4 @@
+import { MESSAGE_FIELDS, messageCipher, type MessageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
 import type { Pool, QueryResultRow } from 'pg';
 import { WorkspaceSchemaNotReadyError } from '../domain/workspace.error.js';
 import type {
@@ -16,14 +17,17 @@ const COLUMNS = `id, entity_type, entity_id, project_id, message_id, title, anch
 const date = (value: unknown): Date => (value instanceof Date ? value : new Date(String(value)));
 const dateOrNull = (value: unknown): Date | null => (value == null ? null : date(value));
 
-function map(row: Row): StoredChatReminder {
+/** Cột (AAD) nội dung nhắc hẹn; mã hoá khi lưu (docs/ma-hoa-tin-nhan.md). */
+const TITLE = MESSAGE_FIELDS.workspaceReminderTitle;
+
+function map(row: Row, cipher: MessageCipher): StoredChatReminder {
   return {
     id: String(row['id']),
     entityType: String(row['entity_type']) as ReminderEntityType,
     entityId: String(row['entity_id']),
     projectId: String(row['project_id']),
     messageId: row['message_id'] == null ? null : String(row['message_id']),
-    title: String(row['title']),
+    title: cipher.open(TITLE, String(row['title'])),
     anchorAt: date(row['anchor_at']),
     remindAt: date(row['remind_at']),
     repeat: String(row['repeat']) as StoredChatReminder['repeat'],
@@ -64,7 +68,8 @@ export class PostgresWorkspaceChatReminderStore implements WorkspaceChatReminder
           LIMIT 300`,
         [entityType, entityId, viewerId],
       );
-      return result.rows.map(map);
+      const cipher = await messageCipher(pool);
+      return result.rows.map((row) => map(row, cipher));
     });
   }
 
@@ -72,18 +77,19 @@ export class PostgresWorkspaceChatReminderStore implements WorkspaceChatReminder
     const pool = await this.poolFor(tenantId);
     return guard(async () => {
       const result = await pool.query<Row>(`SELECT ${COLUMNS} FROM workspace_schema.chat_reminders WHERE id = $1`, [id]);
-      return result.rows[0] ? map(result.rows[0]) : undefined;
+      return result.rows[0] ? map(result.rows[0], await messageCipher(pool)) : undefined;
     });
   }
 
   async insert(tenantId: string, input: NewChatReminder, maxOpen: number): Promise<boolean> {
     const pool = await this.poolFor(tenantId);
+    const cipher = await messageCipher(pool);
     return guard(async () => {
       // Một câu lệnh: đếm và thêm cùng lúc nên hai người tạo song song không cùng vượt giới hạn.
       const result = await pool.query(
         `INSERT INTO workspace_schema.chat_reminders
            (id, entity_type, entity_id, project_id, message_id, title, anchor_at, remind_at, repeat, audience, created_by, created_by_name)
-         SELECT $1::uuid, $2::varchar, $3::uuid, $4::uuid, $5::uuid, $6::varchar, $7::timestamptz, $8::timestamptz, $9::varchar,
+         SELECT $1::uuid, $2::varchar, $3::uuid, $4::uuid, $5::uuid, $6::text, $7::timestamptz, $8::timestamptz, $9::varchar,
                 $10::varchar, $11::uuid, $12::text
           WHERE (SELECT count(*) FROM workspace_schema.chat_reminders
                   WHERE entity_type = $2::varchar AND entity_id = $3::uuid AND done_at IS NULL) < $13::int`,
@@ -93,7 +99,7 @@ export class PostgresWorkspaceChatReminderStore implements WorkspaceChatReminder
           input.entityId,
           input.projectId,
           input.messageId,
-          input.title,
+          cipher.seal(TITLE, input.title),
           input.anchorAt,
           input.remindAt,
           input.repeat,
@@ -115,7 +121,7 @@ export class PostgresWorkspaceChatReminderStore implements WorkspaceChatReminder
       params.push(value);
       sets.push(`${column} = $${params.length}`);
     };
-    if (patch.title !== undefined) add('title', patch.title);
+    if (patch.title !== undefined) add('title', (await messageCipher(pool)).seal(TITLE, patch.title));
     if (patch.audience !== undefined) add('audience', patch.audience);
     if (patch.timing) {
       add('anchor_at', patch.timing.anchorAt);

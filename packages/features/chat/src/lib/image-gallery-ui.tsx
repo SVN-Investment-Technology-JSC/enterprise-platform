@@ -111,7 +111,7 @@ export function GalleryInfo({ gallery, index }: { gallery: ImageGallery; index: 
         {when}
         {when && many ? ' · ' : ''}
         {many ? (
-          <span role="status" aria-live="polite" data-testid="gallery-position">
+          <span role="status" aria-live="polite" data-testid="gallery-position" style={{ whiteSpace: 'nowrap' }}>
             {galleryPosition(index, gallery.items.length, gallery.hasOlder || gallery.hasNewer)}
           </span>
         ) : null}

@@ -1,5 +1,6 @@
 'use client';
 
+import { AuditSettingsForm } from '../../audit/audit-settings-form';
 import { assistantIdentityAdminEndpoint } from '@enterprise-platform/contracts-identity';
 import type { TenantEntitlementOverview } from '@enterprise-platform/contracts-tenancy';
 import { useCallback, useMemo, useState } from 'react';
@@ -8,12 +9,13 @@ import { AssistantIdentityEditor } from '../../../_components/assistant-identity
 import { TenantLimitsPanel } from '../../limits/tenant-limits-panel';
 import { TenantEntitlements } from './tenant-entitlements';
 
-export type TenantDetailTab = 'modules' | 'limits' | 'assistant';
+export type TenantDetailTab = 'modules' | 'limits' | 'assistant' | 'audit';
 
 const TABS: readonly { readonly key: TenantDetailTab; readonly label: string }[] = [
   { key: 'modules', label: 'Modules' },
   { key: 'limits', label: 'Hạn mức & tính năng' },
   { key: 'assistant', label: 'Trợ lý AI' },
+  { key: 'audit', label: 'Nhật ký' },
 ];
 
 /** Trang tenant: quản lý module, hạn mức (tính năng, gói mua thêm, ước tính phí) và tên + ảnh Trợ lý AI của công ty. */
@@ -91,6 +93,11 @@ export function TenantDetailTabs({
           role="tabpanel"
         >
           <TenantLimitsPanel modules={modules} tenantId={overview.tenant.id} />
+        </div>
+      ) : null}
+      {tab === 'audit' ? (
+        <div aria-labelledby="tenant-tab-button-audit" id="tenant-tab-audit" role="tabpanel" className="rounded-xl border border-slate-200 bg-white p-5">
+          <AuditSettingsForm tenantId={overview.tenant.id} />
         </div>
       ) : null}
       {tab === 'assistant' ? (

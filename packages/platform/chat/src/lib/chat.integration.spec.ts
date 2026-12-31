@@ -341,7 +341,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
   it('tệp đính kèm: chặn loại lạ, quá dung lượng, chưa tải xong, của người khác', async () => {
     const direct = await chat.openDirect(binh, ids.chi);
     await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.exe', contentType: 'application/x-msdownload', sizeBytes: 5 }), 400);
-    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 101 * 1024 * 1024 }), 400);
+    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 201 * 1024 * 1024 }), 400);
     await rejects(chat.initiateAttachment(an, { conversationId: direct.id, fileName: 'a.png', contentType: 'image/png', sizeBytes: 5 }), 404);
     const upload = await chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'anh.png', contentType: 'image/png', sizeBytes: 5 });
     await rejects(chat.completeAttachment(binh, upload.attachment.id), 409);
@@ -954,12 +954,15 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
         expect(await recipientsOfLast()).toEqual([ids.binh, ids.dung].sort());
       });
 
-      it('nhóm mà mọi người khác đều tắt thông báo: không ghi sự kiện đẩy nào', async () => {
+      it('nhóm mà mọi người khác đều tắt thông báo: không ai được báo, người tắt chỉ nhận gói đổi số trên biểu tượng app (silentUserIds)', async () => {
         const group = await chat.createGroup(an, { title: 'Cả nhóm tắt', memberIds: [ids.binh] });
         await chat.updateConversation(binh, group.id, { muted: true });
         await clearOutbox();
         await chat.send(an, group.id, { body: 'Không ai nhận đẩy' });
-        expect(await outbox('core.chat.message')).toEqual([]);
+        const events = (await outbox('core.chat.message')) as Array<{ recipientUserIds: string[]; silentUserIds?: string[] }>;
+        expect(events).toHaveLength(1);
+        expect(events[0].recipientUserIds).toEqual([]);
+        expect(events[0].silentUserIds).toEqual([ids.binh]);
       });
 
       it('cuộc chung toàn công ty: mọi người dùng đang hoạt động (kể cả người chưa từng mở), trừ người gửi, tài khoản đã nghỉ và người tắt thông báo', async () => {

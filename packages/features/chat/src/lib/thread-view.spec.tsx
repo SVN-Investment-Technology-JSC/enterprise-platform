@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
 import type { ChatUnreadProps } from './chat-context';
 import { ThreadView } from './thread-view';
+import { requestMessageJump } from './message-jump';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
 const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
@@ -49,6 +50,10 @@ jest.mock('./chat-api', () => ({
     groupInfo: jest.fn(async () => ({ settings: { membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false }, members: [], inviteToken: null, joinRequests: [] })),
     notes: jest.fn(async () => ({ notes: [] })),
     polls: jest.fn(async () => ({ polls: [] })),
+    saveMessage: jest.fn(),
+    hideMessage: jest.fn(),
+    markUnreadFrom: jest.fn(),
+    recall: jest.fn(),
   },
 }));
 
@@ -179,6 +184,14 @@ describe('ThreadView: bấm tên hội thoại mở "Thông tin hội thoại"',
     expect(mockSetPrefs).toHaveBeenCalledWith('c1', { hidden: true });
     fireEvent.click(within(panel() as HTMLElement).getByRole('button', { name: 'Tìm tin nhắn' }));
     expect(screen.getByRole('button', { name: 'Tìm tin nhắn', pressed: true })).toBeTruthy();
+  });
+
+  it('ô soạn chat nội bộ có nút Ghi âm cạnh nút Gửi, gợi ý "Nhập tin nhắn tới {tên}" (chuẩn chung với chat khách)', async () => {
+    api.messages.mockResolvedValue(messagePage([imageMessage], conversation()));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    expect(screen.getByRole('button', { name: 'Ghi âm' })).toBeTruthy();
+    expect(screen.getByRole('textbox').getAttribute('placeholder')).toMatch(/^Nhập tin nhắn tới /);
   });
 
   it('nhóm khoá gửi tin: thành viên thường thấy thông báo thay ô soạn, trưởng nhóm vẫn soạn được', async () => {
@@ -663,3 +676,130 @@ describe('ThreadView: trả lời một ảnh trong album (như Zalo)', () => {
 function pendingQuoteView(album: ChatMessageView): ChatMessageView['replyTo'] {
   return { id: album.id, senderId: album.senderId, excerpt: '[Ảnh 2/3]', text: '', isDeleted: false, hasAttachments: true, attachment: { id: 'img-b', isImage: true, fileName: 'img-b.jpg', contentType: 'image/jpeg' }, attachmentIndex: 1, attachmentCount: 3 };
 }
+
+describe('ThreadView: tin mới nhất luôn hiện (bám đáy như chat với khách)', () => {
+  const sized = (element: HTMLElement, size: { scrollHeight: number; clientHeight: number }) => {
+    let top = 0;
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    return { top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+  };
+
+  it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối (không bị ô soạn che); đang đọc tin cũ thì đứng yên', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    const img = document.createElement('img');
+    list.appendChild(img);
+    size.scrollHeight = 1300;
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    // Đã cuộn lên đọc tin cũ: ảnh tải xong không kéo giật xuống.
+    box.scrollTo(100);
+    size.scrollHeight = 1600;
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+
+  it('đang ở cuối: khung tin thấp đi (thanh "Trả lời", ô soạn nhiều dòng) thì vẫn kéo lại xuống cuối khi cửa sổ đổi cỡ', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    // Ô soạn cao lên: khung tin còn 340px, tin cuối khuất 60px nếu không kéo lại.
+    size.clientHeight = 340;
+    fireEvent(window, new Event('resize'));
+    expect(box.top()).toBe(1000);
+  });
+});
+
+describe('ThreadView: menu tin dùng chung (chuẩn thao tác chat)', () => {
+  const mine = (over: Partial<ChatMessageView> = {}): ChatMessageView => ({ ...imageMessage, id: 'm2', senderId: ME, body: 'Tin của tôi', attachments: [], ...over });
+  const menuLabels = () =>
+    within(screen.getByRole('menu', { name: 'Thao tác với tin nhắn' }))
+      .getAllByRole('menuitem')
+      .map((item) => item.children[1]?.textContent);
+
+  it('tin chữ của mình: cùng mục, cùng thứ tự với chat khách (thêm Nhắc hẹn của chat nội bộ)', async () => {
+    api.messages.mockResolvedValue(messagePage([mine()]));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    fireEvent.contextMenu(await screen.findByText('Tin của tôi'), { clientX: 10, clientY: 10 });
+    expect(menuLabels()).toEqual(['Trả lời', 'Chuyển tiếp', 'Sao chép', 'Ghim tin nhắn', 'Lưu tin nhắn', 'Nhắc hẹn', 'Đánh dấu chưa đọc', 'Sửa tin', 'Thu hồi', 'Xoá chỉ ở phía tôi']);
+  });
+
+  it('Lưu tin nhắn đổi dấu ngay ("Bỏ lưu tin nhắn"); Xoá chỉ ở phía tôi bỏ tin khỏi dải tin', async () => {
+    api.messages.mockResolvedValue(messagePage([mine()]));
+    api.saveMessage.mockResolvedValue({ messageId: 'm2', saved: true, savedAt: new Date().toISOString() });
+    api.hideMessage.mockResolvedValue(undefined);
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    fireEvent.contextMenu(await screen.findByText('Tin của tôi'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Lưu tin nhắn/ }));
+    await waitFor(() => expect(api.saveMessage).toHaveBeenCalledWith('m2', true));
+    await waitFor(() => {
+      fireEvent.contextMenu(screen.getByText('Tin của tôi'), { clientX: 10, clientY: 10 });
+      expect(menuLabels()).toContain('Bỏ lưu tin nhắn');
+    });
+    api.messages.mockResolvedValue(messagePage([]));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Xoá chỉ ở phía tôi/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xoá tin nhắn ở phía bạn?' })).getByRole('button', { name: 'Xoá' }));
+    await waitFor(() => expect(api.hideMessage).toHaveBeenCalledWith('m2'));
+    await waitFor(() => expect(screen.queryByText('Tin của tôi')).toBeNull());
+  });
+
+  it('Đánh dấu chưa đọc: gọi API, danh sách có dấu chưa đọc, đóng khung để dấu còn đó', async () => {
+    api.messages.mockResolvedValue(messagePage([imageMessage]));
+    api.markUnreadFrom.mockResolvedValue({ conversationId: 'c1', unreadCount: 1 });
+    const onBack = jest.fn();
+    render(<ThreadView conversation={conversation()} onBack={onBack} />);
+    fireEvent.contextMenu(await screen.findByText('Ảnh hội thảo'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Đánh dấu chưa đọc/ }));
+    await waitFor(() => expect(api.markUnreadFrom).toHaveBeenCalledWith('m1'));
+    await waitFor(() => expect(onBack).toHaveBeenCalled());
+    expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1', markedUnread: true, unreadCount: 1 }));
+  });
+
+  it('Thu hồi qua hộp xác nhận chung; tin hiện "Bạn đã thu hồi một tin nhắn"', async () => {
+    api.messages.mockResolvedValue(messagePage([mine()]));
+    api.recall.mockResolvedValue(mine({ isDeleted: true, body: '' }));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    fireEvent.contextMenu(await screen.findByText('Tin của tôi'), { clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Thu hồi/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Thu hồi tin nhắn?' })).getByRole('button', { name: 'Thu hồi' }));
+    expect(await screen.findByText('Bạn đã thu hồi một tin nhắn')).toBeTruthy();
+  });
+
+  it('dòng trạng thái chỉ dưới tin CUỐI của mình; không có dấu ✔ trong bong bóng', async () => {
+    const earlier = new Date(Date.now() - 120_000).toISOString();
+    api.messages.mockResolvedValue({
+      ...messagePage([mine({ id: 'a', body: 'Tin một', createdAt: earlier }), mine({ id: 'b', body: 'Tin hai' })]),
+      members: [{ userId: AN, role: 'member', lastReadAt: earlier, lastDeliveredAt: new Date().toISOString() } as never],
+    });
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Tin hai');
+    expect(screen.getAllByText('Đã nhận')).toHaveLength(1);
+    expect(screen.getByText('Tin hai').closest('[data-message-id]')?.textContent).toContain('Đã nhận');
+    expect(screen.queryByText(/Đã xem/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/✔/);
+  });
+
+  it('ô soạn: "Nhập tin nhắn tới {tên hội thoại}"', async () => {
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    expect(screen.getByLabelText('Nội dung tin nhắn').getAttribute('placeholder')).toBe('Nhập tin nhắn tới Phòng Kế toán');
+  });
+
+  it('mở từ "Tin nhắn đã lưu": tải xong thì cuộn tới đúng tin', async () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    requestMessageJump('c1', 'm1');
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+  });
+});

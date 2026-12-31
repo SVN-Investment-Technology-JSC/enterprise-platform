@@ -1,4 +1,7 @@
 import {
+  CONNECT_FILE_SEARCH_PAGE,
+  CONNECT_FILE_SEARCH_PAGE_MAX,
+  CONNECT_FILE_SEARCH_SCAN,
   CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_SEARCH_MIN_LENGTH,
   QUICK_REPLY_BODY_MAX,
@@ -7,6 +10,8 @@ import {
   cleanMessageText,
   foldQuickReplyText,
   normalizeQuickReplyShortcut,
+  type ConnectFileSearchHit,
+  type ConnectFileSearchPage,
   type ConnectMarkUnreadResponse,
   type ConnectMessageConversationRef,
   type ConnectMessageSearchPage,
@@ -29,6 +34,8 @@ import { isUuid, requireUuid } from './connect-messaging.js';
 import type { RateStore } from './connect-rate-limiter.js';
 import { staffCan, type StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
+import { foldSql } from './connect-fold-sql.js';
+import { blindSearchCondition, collectSearchMatches, containsFoldedWords } from '@enterprise-platform/platform-chat/message-crypto';
 import {
   countQuickReplies,
   isUniqueViolation,
@@ -57,20 +64,19 @@ const SEARCH_PAGE_MAX = 50;
 const SEARCH_MAX_LENGTH = 100;
 const NOT_READY = 'Tính năng này chưa sẵn sàng cho doanh nghiệp của bạn, vui lòng thử lại sau khi hệ thống được cập nhật.';
 
-/** Bỏ dấu tiếng Việt trong SQL (tìm "bao gia" ra "báo giá") mà không cần tiện ích `unaccent`: `translate` từng ký tự có dấu sang ký tự không dấu. */
-const VN_LETTERS: ReadonlyArray<readonly [string, string]> = [
-  ['àáạảãâầấậẩẫăằắặẳẵ', 'a'], ['èéẹẻẽêềếệểễ', 'e'], ['ìíịỉĩ', 'i'], ['òóọỏõôồốộổỗơờớợởỡ', 'o'], ['ùúụủũưừứựửữ', 'u'], ['ỳýỵỷỹ', 'y'], ['đ', 'd'],
-];
-/** Chữ có dấu (thường và HOA: `lower()` của DB dùng LC_CTYPE "C" không hạ chữ HOA có dấu) và chữ không dấu tương ứng, cùng độ dài. */
-export const VN_ACCENTED = VN_LETTERS.map(([chars]) => chars + chars.toUpperCase()).join('');
-export const VN_PLAIN = VN_LETTERS.map(([chars, plain]) => plain.repeat(chars.length * 2)).join('');
-const foldSql = (expr: string) => `translate(lower(${expr}), '${VN_ACCENTED}', '${VN_PLAIN}')`;
+export { VN_ACCENTED, VN_PLAIN } from './connect-fold-sql.js';
+
+/** Câu tìm đã gọn khoảng trắng (chưa bỏ dấu); null khi rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH`. */
+function searchText(q: unknown): string | null {
+  if (typeof q !== 'string') return null;
+  const text = q.replace(/\s+/g, ' ').trim().slice(0, SEARCH_MAX_LENGTH);
+  return text.length < CONNECT_SEARCH_MIN_LENGTH ? null : text;
+}
 
 /** Chữ cần tìm: gọn khoảng trắng, bỏ dấu, thoát ký tự đặc biệt của LIKE. Rỗng hoặc ngắn hơn `CONNECT_SEARCH_MIN_LENGTH` = không tìm. */
 export function searchPattern(q: unknown): string | null {
-  if (typeof q !== 'string') return null;
-  const text = q.replace(/\s+/g, ' ').trim().slice(0, SEARCH_MAX_LENGTH);
-  if (text.length < CONNECT_SEARCH_MIN_LENGTH) return null;
+  const text = searchText(q);
+  if (text === null) return null;
   return `%${foldQuickReplyText(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
@@ -158,7 +164,7 @@ export class ConnectMessageActions {
    */
   private async visibleMessage(tenantId: string, viewer: Viewer, messageId: unknown, db: store.Db): Promise<store.MessageRow & { cleared: number }> {
     const id = requireUuid(messageId, 'Mã tin');
-    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
+    const row = await store.openMessageRow(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0]);
     if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
     await this.chat.access(tenantId, viewer, row.conversation_id, db);
     const cleared = Number((await db.query<{ cleared_seq: string }>(`SELECT cleared_seq::text FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.conversation_id, viewer.type, viewer.id])).rows[0]?.cleared_seq ?? 0);
@@ -347,17 +353,30 @@ export class ConnectMessageActions {
     // Quyền riêng tư (W1): tin quá hạn tự xoá không tìm ra ở cả hai phía; khách bỏ tin cũ hơn mốc "Lưu lịch sử chat" của mình.
     const columns = await this.chat.privacy.columns(tenantId, db);
     const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
-    const rows = (await db.query<store.MessageRow>(
-      `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
-         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
-        WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND m.seq > coalesce(p.cleared_seq, 0)
-          AND ${foldSql('m.body')} LIKE $4 AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(ready, 'm', '$1', '$2')}
-          AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
-        ORDER BY m.seq DESC LIMIT $6`,
-      [viewer.type, viewer.id, conversationIds, pattern, beforeSeq, limit + 1, cutoff],
-    )).rows;
-    const hasMore = rows.length > limit;
-    const page = rows.slice(0, limit);
+    // Tin đã mã hoá: ứng viên theo chỉ mục tìm kiếm mù (biến thể bỏ dấu), giải mã rồi lọc lại như cách cũ (bỏ dấu, chứa chuỗi con).
+    const text = searchText(query.q) as string;
+    const needle = foldQuickReplyText(text);
+    const cipher = await store.messageCipher(db);
+    const condition = blindSearchCondition({
+      cipher, field: store.CONNECT_FIELDS.body, query: text, accentSensitive: false,
+      tokensColumn: 'm.search_tokens', bodyColumn: 'm.body', plainPredicate: `${foldSql('m.body')} LIKE $4`, nextParam: 8,
+    });
+    const found = await collectSearchMatches<store.MessageRow>(
+      async (after, size) =>
+        store.openMessageRows(db, (await db.query<store.MessageRow>(
+          `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
+             LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+            WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND m.seq > coalesce(p.cleared_seq, 0)
+              AND ${condition.sql} AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(ready, 'm', '$1', '$2')}
+              AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
+            ORDER BY m.seq DESC LIMIT $6`,
+          [viewer.type, viewer.id, conversationIds, pattern, after ? Number(after.seq) : beforeSeq, size, cutoff, ...condition.params],
+        )).rows),
+      (row) => foldQuickReplyText(row.body).includes(needle),
+      limit,
+    );
+    const hasMore = found.hasMore;
+    const page = found.rows;
     const views = await this.chat.messageViews(tenantId, viewer, page);
     const refs = await this.conversationRefs(tenantId, viewer, page.map((row) => row.conversation_id));
     return {
@@ -365,6 +384,55 @@ export class ConnectMessageActions {
       hasMore,
       nextBefore: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     };
+  }
+
+  /**
+   * Tìm TỆP theo tên trên các hội thoại `conversationIds` (cùng phạm vi với {@link search}), như tab "File" của chat nội bộ: xét {@link CONNECT_FILE_SEARCH_SCAN}
+   * tệp mới nhất, giải mã tên rồi so KHÔNG phân biệt dấu theo từ ("thong bao" ra "Thong_Bao_Ford.docx"). Bỏ tin đã thu hồi, đã "Xoá với tôi", trước mốc xoá
+   * lịch sử phía mình, quá hạn tự xoá và (khách) ngoài mốc "Lưu lịch sử chat".
+   */
+  async searchFiles(tenantId: string, viewer: Viewer, conversationIds: readonly string[], query: { q?: unknown; limit?: unknown }): Promise<ConnectFileSearchPage> {
+    const text = searchText(query.q);
+    if (!text || conversationIds.length === 0) return { hits: [], hasMore: false };
+    await this.throttle('search', tenantId, viewer);
+    const db = await this.databases.pool(tenantId);
+    const limit = Math.min(Math.max(Number(query.limit) || CONNECT_FILE_SEARCH_PAGE, 1), CONNECT_FILE_SEARCH_PAGE_MAX);
+    const ready = await this.chat.actionsSchema.ready(tenantId, db);
+    const columns = await this.chat.privacy.columns(tenantId, db);
+    const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
+    const rows = await store.openAttachmentRows(db, (await db.query<{
+      id: string; message_id: string; conversation_id: string; file_name: string; content_type: string; size_bytes: string; is_image: boolean;
+      sender_type: 'staff' | 'customer' | 'system'; sender_id: string | null; sender_name: string; created_at: Date;
+    }>(
+      `SELECT a.id, a.message_id, m.conversation_id, a.file_name, a.content_type, a.size_bytes::text, a.is_image, m.sender_type, m.sender_id, m.sender_name, m.created_at
+         FROM connect_schema.attachments a
+         JOIN connect_schema.messages m ON m.id = a.message_id
+         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+        WHERE m.conversation_id = ANY($3::uuid[]) AND a.completed AND m.deleted_at IS NULL AND m.seq > coalesce(p.cleared_seq, 0)
+          AND ${liveMessageSql('m', columns)} AND ($4::timestamptz IS NULL OR m.created_at >= $4)${notHiddenSql(ready, 'm', '$1', '$2')}
+        ORDER BY m.created_at DESC, a.id
+        LIMIT $5`,
+      [viewer.type, viewer.id, conversationIds, cutoff, CONNECT_FILE_SEARCH_SCAN],
+    )).rows);
+    const matched: typeof rows = [];
+    for (const row of rows) {
+      if (!containsFoldedWords(row.file_name, text)) continue;
+      matched.push(row);
+      if (matched.length > limit) break;
+    }
+    const page = matched.slice(0, limit);
+    const refs = await this.conversationRefs(tenantId, viewer, page.map((row) => row.conversation_id));
+    // Tên người gửi lưu sẵn trên tin (như `senderName` của tin nhắn), không mã hoá.
+    const hits: ConnectFileSearchHit[] = page.map((row) => ({
+      conversation: refs.get(row.conversation_id) ?? { id: row.conversation_id, kind: 'direct', title: 'Cuộc trò chuyện' },
+      messageId: row.message_id,
+      senderId: row.sender_id ?? '',
+      senderType: row.sender_type,
+      senderName: row.sender_name,
+      createdAt: store.iso(row.created_at) as string,
+      attachment: store.attachmentDto(row),
+    }));
+    return { hits, hasMore: matched.length > limit };
   }
 
   /** Hội thoại khách của nhân viên để tìm: danh sách chat của mình (tầng gọi đưa vào) + nhóm khách mình là thành viên. */

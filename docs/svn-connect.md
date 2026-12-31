@@ -40,10 +40,12 @@ Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /custom
 ```
 
 - Module: `packages/platform/connect` (gắn vào `apps/api`), hợp đồng `packages/contracts/connect`, giao diện `packages/features/connect`.
-- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên nhận tín hiệu `connect.staff.changed`
-  (chỉ id) qua phòng tenant. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
+- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên THẤY ĐƯỢC hội thoại nhận tín hiệu
+  `connect.staff.changed` (kèm `conversationId`, `preview` của tin mới, `preview.mentionsMe` tính cả `@all`) qua phòng riêng từng người; không tính được người thấy thì bản không
+  mã qua phòng tenant. Người ĐƯỢC BÁO tin (cùng luật thông báo đẩy) có thêm `alert: 'message' | 'call'`: web báo cả tin ở "Chờ nhận" (Hộp thư chung) và cuộc gọi nhỡ. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
 - Thông báo nhân viên: `connect.message.sent`, `connect.conversation.assigned`, `connect.customer.registered` trong catalog (module `chat`, nhóm "Khách hàng"), deep link `/connect/<id>` → `/customers?conversation=<id>`.
-  Tin nhân viên gửi cho khách không tạo chuông.
+  Tin nhân viên gửi cho khách không tạo chuông. Thông báo đẩy/trợ lý/toast (29/12): tin và cuộc gọi nhỡ của khách; trong NHÓM khách cả tin của đồng nghiệp (như nhóm nội bộ),
+  chỉ thành viên đang trong nhóm; tắt thông báo thì chỉ gói đổi số (trừ khi được @nhắc, kể cả `@all`); đọc ở máy này thì gói `chat.read` (`ep-chat-x:connect:<id>`) gỡ ở điện thoại.
 
 ## 3. Luồng
 
@@ -137,7 +139,14 @@ QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, lin
 
 #### 4.3.6. Loại tin và thông tin hội thoại (hai phía, cùng đường dẫn `chat/conversations/:id/...`)
 
-`POST messages` nhận thêm `sticker` (id trong `CHAT_STICKERS`, `body` có thể trống) và `location {lat, lng, accuracy?, label?}` (vị trí tĩnh; chia sẻ trực tiếp bị từ chối 400); tin vẫn `kind: 'text'`, `body` là chữ dự phòng, DTO có `sticker` / `location` (như chat nội bộ). Ghi âm/quay video gửi như tệp đính kèm (audio/webm|ogg|mp4|mpeg|aac, video/mp4|webm|quicktime).
+`POST messages` nhận thêm `sticker` (id trong `CHAT_STICKERS`, `body` có thể trống) và `location {lat, lng, accuracy?, label?, liveMinutes?}` (như chat nội bộ: `liveMinutes` ∈ 15 / 60 / 480 = chia sẻ TRỰC TIẾP, khác 400; DB chưa chạy core 0088 thì trực tiếp trả 503); tin vẫn `kind: 'text'`, `body` là chữ dự phòng ("Vị trí[ trực tiếp][: nhãn]\n<link Google Maps>", chữ gõ kèm ở dòng đầu), DTO có `sticker` / `location` (`ChatLocationMeta`: `startedAt`, `updatedAt`, `liveUntil`, `endedAt`, `live` tính theo giờ máy chủ, `distanceMeters`). Tin vị trí không sửa được (409).
+
+**Vị trí trực tiếp (29/12)**, cùng hậu tố chat nội bộ, hai phía (khách `/api/connect/v1/chat/...`, nhân viên `/api/platform/v1/connect/chat/...`, tài khoản ERP làm khách `/api/platform/v1/connect/partner/<mã-dn>/chat/...`):
+- `POST conversations/:id/messages/:messageId/location` `{lat, lng, accuracy?}` → `{ live }`. Chỉ NGƯỜI GỬI (cùng loại + mã; người khác 403). Đến dưới 5 giây sau lần trước: bỏ qua êm (`live: true`, không ghi). Hết hạn / đã dừng / tin tĩnh: `{ live: false }` → app thôi gửi. Nhóm đã giải tán 403; tin thu hồi, tự xoá, không phải tin vị trí, khác hội thoại, người ngoài hội thoại 404. App gửi mỗi ~15 giây khi còn hạn (web: `SEND_EVERY_MS`).
+- `POST conversations/:id/messages/:messageId/location/stop` → `{ message }` (tin sau khi dừng). Chỉ người gửi; gọi lại khi đã dừng không làm gì.
+- `GET conversations/:id/messages/:messageId/location/trail` → `ChatLocationTrailResponse { points: [{lat, lng, at}], location }` (tối đa 1000 điểm; tin tĩnh: `points: []`). Ai vào được hội thoại đều xem được.
+- Realtime: mỗi lần cập nhật/dừng là một `connect.conversation.changed` (`change: 'message'`) → khách nhận `connect.customer.changed`, nhân viên `connect.staff.changed`; tải lại trang tin để có vị trí mới. Không có job quét: `live` tính theo `liveUntil` khi đọc.
+- App: lưu các lần chia sẻ đang chạy để nối lại khi mở lại app; dừng theo dõi khi `live: false`, 403 hoặc 404. Ghi âm/quay video gửi như tệp đính kèm (audio/webm|ogg|mp4|mpeg|aac, video/mp4|webm|quicktime).
 `GET shared?kind=media|file|link&before=&limit=` → `ChatSharedPage` (ảnh/video, tệp, liên kết; bỏ tin đã thu hồi). "Đã nhận": phía nào tải danh sách hội thoại thì phía đó được ghi `lastDeliveredAt` (khác `lastReadAt`).
 Cờ Super admin `verifiedOnlyFiles` (theo công ty): khách vãng lai chưa xác minh số chỉ gửi được ảnh, âm thanh, video; gửi tài liệu/bảng tính/văn bản trả 403.
 
@@ -160,6 +169,9 @@ REST nhận máy một lượt, nhịp tim 20 s, chờ nối lại 30 s, nhật 
   "<nhân viên>: Cuộc gọi … nhỡ" tới khách; khách gọi không ai nghe → thông báo "Cuộc gọi nhỡ từ <khách>" cho đúng những nhân viên đã đổ chuông. Thẻ không tính chưa đọc,
   không sửa/thu hồi/cảm xúc/trả lời/ghim được.
 - **Giới hạn**: khách 3 cuộc/phút, 20 cuộc/giờ (theo replica); nhân viên 6/phút như nội bộ.
+- **Khách là người dùng ERP của công ty khác** (cầu nối tài khoản ERP, 29/12): cùng REST ở `/api/realtime/v1/connect-partner/<mã-dn>/calls/...` bằng phiên ERP (không thẻ `cx1`),
+  sự kiện tới socket ERP dưới tên bọc `connect.partner.call` (bản gốc `call.*` không tới, để màn cuộc gọi nội bộ không đổ chuông lạ); họp online qua cầu nối `partner/<mã-dn>/meetings...`.
+  Chi tiết: `docs/connect-tai-khoan-erp.md` 3.4, 3.4b.
 - Mã: `apps/realtime-api/src/app/realtime-calls.ts` (`startConnect`, `customer*`), `realtime-connect-calls.controller.ts`; api `packages/platform/connect/src/lib/connect-call*.ts`;
   worker `apps/worker/src/main.ts` (`connect.call.push.v1`, `connect.call.ended.v1`); web khách `packages/features/connect/src/lib/call/*`; web nhân viên
   `packages/features/chat/src/lib/call/connect-call-buttons.tsx`. Link họp cho khách (`allowGuests`) vẫn dùng được cho chia sẻ màn hình nhiều người.
@@ -188,6 +200,56 @@ REST nhận máy một lượt, nhịp tim 20 s, chờ nối lại 30 s, nhật 
 - **Chỗ cắm nút gọi** (`call-slot.ts`): `registerConnectCallHandler('staff' | 'customer', handler)` hoặc prop `onCall` của `CustomerInbox` / `CustomerPortalApp`; handler nhận `{side, conversationId, mode: 'voice'|'video', peerName, tenantCode?}`. Có handler thì đầu khung chat hiện Gọi thoại + Gọi video (nhân viên: chỉ hội thoại riêng; khách: chỉ hội thoại 1-1). Chưa có handler: nhân viên dùng "Gọi" bằng link họp như cũ (khi công ty bật họp bằng link), khách không có nút.
 - **Màu tối**: cổng khách theo cài đặt máy; màn nhân viên theo giao diện ERP (lớp `.dark`), không theo máy, để không lệch màu với phần còn lại của ERP.
 - Migration: `migrations/tenant/core/0066-connect-tin-chao-qr-cong-ty.sql` (cột `settings.welcome_enabled`, `welcome_message`, `company_link_code`, `company_link_invitation_id`, `customer_accounts.welcomed_at`; idempotent). Máy chủ đọc cấu hình bằng `to_jsonb` nên DB chưa chạy 0066 vẫn chạy (tin chào tắt; lưu tin chào / xem QR công ty báo "chưa cập nhật CSDL").
+
+#### 4.3.14. Tài khoản ERP làm khách của doanh nghiệp khác (29/12)
+
+Nhân viên ERP công ty A mở link/QR/mã mời của công ty B khi đang đăng nhập ERP thì vào chat của B bằng CHÍNH tài khoản ERP (không tài khoản SĐT, không đăng xuất).
+Liên kết ở platform 0043 (`connect_identity_erp_links`); cầu nối nhân viên `/api/platform/v1/connect/partner` (`join`, `preview`, `tenants`, `conversations`,
+`<mã-dn>/<đường khách>`), phiên khách thật ở DB của B, realtime qua socket nhân viên. Không nhãn phân biệt ở hai phía. Đợt 3 (khách tạo nhóm thấy người phụ trách,
+danh bạ hiển thị cho khách, "Thêm người") cùng đợt. Hợp đồng cho mobile, bảo mật, triển khai, việc chưa làm: `docs/connect-tai-khoan-erp.md`.
+
+#### 4.3.15. Trạng thái trực tuyến trong chat với khách (29/12)
+
+Hợp đồng: `packages/contracts/connect/src/lib/connect-presence.ts`. Chỉ hội thoại 1-1; nhóm chưa hiện.
+
+| Phía | Gọi | Trả |
+|---|---|---|
+| Nhân viên | `GET /api/platform/v1/connect/chat/presence?conversationIds=<id>,<id>` (≤ 50; quyền như mọi đường đọc chat với khách) | `{ items: [{ conversationId, participantType: 'customer', participantId, online, lastSeenAt }] }` — chỉ hội thoại 1-1 trong phạm vi xem (hội thoại riêng của nhân viên khác bị bỏ) và CHỈ khách bật `privacy.showOnlineStatus` |
+| Khách (+ cầu nối `partner/<mã-dn>/chat/presence`) | `GET /api/connect/v1/chat/presence?conversationIds=` | `{ items: [{ …, participantType: 'staff', participantId }] }` — người phụ trách + tối đa 5 nhân viên đã nhắn trong hội thoại 1-1 mình là thành viên |
+| Tín hiệu (nhân viên) | socket: `connect.presence.changed`, `data: ConnectPresenceSignal { participantType: 'customer', participantId, online, lastSeenAt }` ở phòng cá nhân | Chỉ người phụ trách, người được giao riêng và nhân viên trong hội thoại 1-1 của khách (api nội bộ `GET /api/platform/internal/v1/connect/presence-recipients/:tenantId/:customerId`); khách tắt hiện trạng thái: không ai nhận |
+
+Không có mục = không hiện gì (khách tắt, ngoài phạm vi, chưa biết vì Valkey lỗi / api thiếu `VALKEY_URL`). Không có tín hiệu cho khách: khách hỏi lại định kỳ
+(web 30 giây khi trang hiện); nhân viên hỏi lại 60 giây + khi socket nối lại. Hiện thực: realtime-api ghi socket khách (cổng/app, và socket nhân viên đang là khách
+qua tài khoản ERP) vào không gian riêng `connect:<tenant>` của Valkey (khoá `PRESENCE_KEYS` của contracts-realtime, KHÔNG vào danh sách trực tuyến của công ty, ảnh chụp
+`/api/realtime/v1/presence` không có khách); api đọc cùng Valkey (`VALKEY_URL`, đã có cho giới hạn OTP). Web: chữ "Đang trực tuyến" / "Hoạt động … trước" ở đầu khung
+(nhân viên: thay dòng "Khách hàng"/"Chưa xác minh SĐT"; khách bị khoá / chưa vào vẫn hiện trạng thái đó), chấm ở ảnh đầu khung và dòng 1-1 của tab Khách hàng (kể cả
+dòng mình là khách ở doanh nghiệp khác). Trợ lý máy tính: trang chat nhúng web nên có sẵn, không đổi phần Rust.
+
+#### 4.3.16. Nhắc hẹn trong chat với khách (29/12)
+
+Mirror chat nội bộ (`/api/platform/v1/chat/reminders`): cùng DTO `ChatReminder`, `ChatReminderList`, `CreateChatReminderRequest`, `UpdateChatReminderRequest`
+(`packages/contracts/chat/src/lib/contracts-chat-reminders.ts`). Bảng `connect_schema.reminders` (migration core 0087; chưa chạy: danh sách rỗng, ghi trả 503).
+
+| Gọi (nhân viên `/api/platform/v1/connect/chat`, khách `/api/connect/v1/chat`, tài khoản ERP làm khách `/api/platform/v1/connect/partner/<mã-dn>/chat`) | Thân → trả | Lỗi |
+|---|---|---|
+| `GET reminders/conversations/:conversationId` | → `{ reminders: ChatReminder[] }` (của mình + mọi nhắc "Cả cuộc"; chưa xong trước, theo giờ hẹn; tối đa 300) | 404 không vào được hội thoại |
+| `POST reminders/conversations/:conversationId` | `{ title (≤ 200), remindAt (ISO, làm tròn phút, tương lai, ≤ 5 năm), repeat?: NONE\|DAILY\|WEEKLY\|MONTHLY, audience?: SELF\|ALL, messageId? }` → `ChatReminder` | 400 (khách gửi `ALL`, giờ đã qua, tin không thuộc hội thoại / đã thu hồi / tự xoá / tin hệ thống); 403 nhóm đã giải tán; 409 quá 100 nhắc chưa xong |
+| `PATCH reminders/:reminderId` | `{ title?, remindAt?, repeat?, audience?, done? }` → `ChatReminder` (đổi giờ/lặp thì đặt lại "chưa đến giờ") | 404 nhắc riêng của người khác; 403 không phải người tạo (nhân viên quản lý nhóm sửa được nhắc "Cả cuộc" của nhóm); 403 nhóm đã giải tán |
+| `DELETE reminders/:reminderId` | → 204 (nhóm đã giải tán vẫn xoá được) | như `PATCH` |
+
+`createdBy` là mã người tạo cùng không gian với `senderId` (nhân viên: mã người dùng; khách: mã tài khoản khách); `canManage` cho biết người xem sửa/xoá được.
+Đến giờ (worker, 30 giây/lần, `sweepConnectReminders`): nhân viên nhận chuông/đẩy/trợ lý `connect.staff.notice` kind `reminder` (tiêu đề "Nhắc hẹn · <tên khách / nhóm>",
+nội dung = nội dung nhắc, bấm mở hội thoại `/customers?conversation=<id>`); khách nhận `connect.notice` kind `reminder` (chữ "Nhắc hẹn: <nội dung>" hoặc "Nhắc hẹn từ
+<nhân viên>: <nội dung>"), đẩy FCM/Web Push như mọi `connect.notice` (`data.type = 'connect.notice'`, mở `/<mã-dn>/chat/<id>`). "Cả cuộc": mọi thành viên đang ở trong
+hội thoại + người phụ trách/nhân viên của hội thoại riêng; người đã rời không nhận; nhóm đã giải tán không nhắc. Mobile: nút đồng hồ ở đầu khung, mục "Nhắc về tin này"
+trong menu tin, mục "Nhắc hẹn" ở thông tin hội thoại; nhân viên có lựa chọn "Cả cuộc", khách chỉ "Chỉ mình tôi".
+
+#### 4.3.17. Trợ lý tóm tắt tin chưa đọc (phía nhân viên, 29/12)
+
+Không có API mới. Như chat nội bộ: mở hội thoại khách (1-1 hoặc nhóm) có từ 15 tin chưa đọc (`conversation.unreadCount` của trang tin đầu, trước khi đánh dấu đã đọc),
+giao diện lấy phần chưa đọc (tải lùi khi thiếu, tối đa 200 tin chữ) và gọi `POST /api/assistant/v1/summaries/chat.unread.summary` với `{ subject: <tên khách/nhóm>,
+notes: [{ at, by, text }] }` (số dài được che như chat nội bộ). KHÔNG gửi tin tự xoá của khách (`expiresAt` hoặc `autoDeleted`). Chỉ hiện khi đã có bản tóm tắt; công ty
+chưa bật Trợ lý thì không gọi. Trang `/desktop/chat` của trợ lý máy tính nay cũng có (cả chat nội bộ).
 
 ### 4.3.9b. Quyền "khách của tôi" (người chỉ có `connect.invite.manage`)
 
@@ -303,7 +365,7 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
 - Gọi với khách: đã có gọi thoại/video hai chiều có chuông (4.3.7). Chưa kiểm trên máy thật (LiveKit thật, Web Push/FCM/VoIP thật, Safari iOS), chưa gọi trong nhóm, nút "Gọi" ở danh bạ khách vẫn là link họp.
 - Zalo "có tin nhắn mới" và gửi link qua Zalo: đã cài sau giao diện (4.3.9) nhưng CHƯA kiểm với Zalo thật (cần OA và mẫu ZNS được duyệt). Web Push/FCM cho khách có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
-- Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
+- Chưa làm: xem trước tệp Office, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
 - Cổng khách: PWA mới ở mức vỏ ngoại tuyến + thông báo đẩy (chưa có đồng bộ nền); Turnstile chưa kiểm với khoá thật.
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).
 - Mobile (agent khác làm theo hợp đồng ở mục 4). Tab "Khách hàng" trong khung chat nội bộ đã có (feature-chat nhận một tab bổ sung, feature-connect đăng ký khi Connect bật và có quyền).

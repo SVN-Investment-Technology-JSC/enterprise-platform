@@ -510,7 +510,7 @@ export function ContractFormDialog({
               options={quoteOptions}
               value={quoteId}
               placeholder="Không gắn báo giá"
-              searchPlaceholder="Tìm theo mã báo giá, tên khách…"
+              searchPlaceholder="Tìm theo mã, tên báo giá, tên khách…"
               emptyText={quoteLoading ? 'Đang tìm…' : customerId ? 'Khách này chưa có báo giá đã chấp nhận nào gắn được.' : 'Không có báo giá đã chấp nhận nào gắn được.'}
               clearable
               onSearchChange={setQuoteSearch}

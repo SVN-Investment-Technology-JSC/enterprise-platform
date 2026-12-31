@@ -93,13 +93,31 @@ integration('Cài đặt chat: ẩn trạng thái đã xem (PostgreSQL)', () => 
   });
 
   it('mặc định không ẩn; đổi được và chỉ đổi của chính mình; giá trị sai bị từ chối', async () => {
-    expect(await chat.getSettings(an)).toEqual({ hideReadReceipts: false });
-    expect(await chat.updateSettings(an, { hideReadReceipts: true })).toEqual({ hideReadReceipts: true });
-    expect(await chat.getSettings(an)).toEqual({ hideReadReceipts: true });
-    expect(await chat.getSettings(binh)).toEqual({ hideReadReceipts: false });
+    expect(await chat.getSettings(an)).toEqual({ hideReadReceipts: false, hidePresence: false });
+    expect(await chat.updateSettings(an, { hideReadReceipts: true })).toEqual({ hideReadReceipts: true, hidePresence: false });
+    expect(await chat.getSettings(an)).toEqual({ hideReadReceipts: true, hidePresence: false });
+    expect(await chat.getSettings(binh)).toEqual({ hideReadReceipts: false, hidePresence: false });
     await rejects(chat.updateSettings(an, { hideReadReceipts: 'true' } as never), 400);
+    await rejects(chat.updateSettings(an, { hidePresence: 1 } as never), 400);
     await rejects(chat.updateSettings(an, {} as never), 400);
-    expect(await chat.updateSettings(an, { hideReadReceipts: false })).toEqual({ hideReadReceipts: false });
+    expect(await chat.updateSettings(an, { hideReadReceipts: false })).toEqual({ hideReadReceipts: false, hidePresence: false });
+  });
+
+  it('ẩn trạng thái hoạt động: chỉ đổi trường được gửi, phát sự kiện cho realtime khi đổi thật, danh sách ẩn cho realtime', async () => {
+    const privacy = async () =>
+      (await pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.presence.privacy-changed' ORDER BY occurred_at, id`)).rows.map((row) => row.payload.payload);
+    await chat.updateSettings(chi, { hideReadReceipts: true });
+    expect(await chat.updateSettings(chi, { hidePresence: true })).toEqual({ hideReadReceipts: true, hidePresence: true });
+    // Bản app cũ chỉ gửi hideReadReceipts: không làm mất "ẩn trạng thái hoạt động".
+    expect(await chat.updateSettings(chi, { hideReadReceipts: false })).toEqual({ hideReadReceipts: false, hidePresence: true });
+    expect(await chat.presenceHiddenUserIds(TENANT)).toEqual([ids.chi]);
+    expect(await privacy()).toEqual([{ userId: ids.chi, hidden: true }]);
+    // Gửi lại cùng giá trị: không phát thêm.
+    await chat.updateSettings(chi, { hidePresence: true });
+    expect(await privacy()).toHaveLength(1);
+    await chat.updateSettings(chi, { hidePresence: false });
+    expect(await privacy()).toEqual([{ userId: ids.chi, hidden: true }, { userId: ids.chi, hidden: false }]);
+    expect(await chat.presenceHiddenUserIds(TENANT)).toEqual([]);
   });
 
   it('đổi cài đặt phát `prefs.changed` cho chính người đổi (các thiết bị khác), người khác không biết', async () => {
@@ -190,11 +208,24 @@ integration('Cài đặt chat: ẩn trạng thái đã xem (PostgreSQL)', () => 
       const sent = await fresh.send(binh, direct.id, { body: 'Chưa có bảng' });
       await fresh.conversations(an);
       await fresh.markRead(an, direct.id, sent.message.id);
-      expect(await fresh.getSettings(an)).toEqual({ hideReadReceipts: false });
+      expect(await fresh.getSettings(an)).toEqual({ hideReadReceipts: false, hidePresence: false });
       await rejects(fresh.updateSettings(an, { hideReadReceipts: true }), 503);
       expect((await fresh.messages(binh, direct.id, {})).members.find((member) => member.userId === ids.an)?.lastReadAt).not.toBeNull();
     } finally {
       await pool.query('ALTER TABLE chat_schema.user_settings_off RENAME TO user_settings');
+    }
+  });
+
+  it('tenant chưa chạy migration 0094: vẫn đọc/ghi "đã xem", đổi trạng thái hoạt động trả 503, danh sách ẩn rỗng', async () => {
+    await pool.query('ALTER TABLE chat_schema.user_settings RENAME COLUMN hide_presence TO hide_presence_off');
+    try {
+      const fresh = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage, () => new Date());
+      expect(await fresh.updateSettings(binh, { hideReadReceipts: true })).toEqual({ hideReadReceipts: true, hidePresence: false });
+      await rejects(fresh.updateSettings(binh, { hidePresence: true }), 503);
+      expect(await fresh.presenceHiddenUserIds(TENANT)).toEqual([]);
+      await fresh.updateSettings(binh, { hideReadReceipts: false });
+    } finally {
+      await pool.query('ALTER TABLE chat_schema.user_settings RENAME COLUMN hide_presence_off TO hide_presence');
     }
   });
 });

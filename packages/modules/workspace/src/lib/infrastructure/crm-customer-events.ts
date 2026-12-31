@@ -1,4 +1,4 @@
-import type { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { schemaReady, type PostgresPoolRegistry, type TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import type { CrmCustomerReference } from '@enterprise-platform/contracts-integration';
 import type { Customer } from '@enterprise-platform/contracts-workspace';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
@@ -48,14 +48,14 @@ export class PostgresCrmCustomerCopies implements CrmCustomerCopyStore {
 
   async ready(tenantId: string): Promise<boolean> {
     const pool = await this.poolFor(tenantId);
-    const result = await pool.query<{ ready: boolean }>(
+    return schemaReady(
+      pool,
       `SELECT EXISTS (
                 SELECT 1 FROM information_schema.columns
                  WHERE table_schema = 'workspace_schema' AND table_name = 'customers'
                    AND column_name = 'crm_customer_id'
               ) AS ready`,
     );
-    return result.rows[0]?.ready === true;
   }
 
   async linkedIds(tenantId: string, crmCustomerIds: readonly string[]): Promise<ReadonlyMap<string, string>> {

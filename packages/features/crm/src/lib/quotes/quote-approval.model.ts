@@ -1,4 +1,5 @@
-import { QUOTE_STATUS_LABELS, type BusinessPlanStatus, type QuoteDetail, type QuoteHistoryEntry, type QuoteStatus, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { QUOTE_STATUS_LABELS, type ApprovalProgress, type BusinessPlanStatus, type QuoteDetail, type QuoteHistoryEntry, type QuoteStatus, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { approvalProgressSteps, withCurrentAssignee } from '../approval-flows/approval-flow.model';
 import { QUOTE_ACTION_LABELS } from '../sales.model';
 import type { FlowEntry, FlowTone, StepItem } from '../ui/steps';
 
@@ -124,6 +125,48 @@ function planStep(required: { readonly status: BusinessPlanStatus | null; readon
   if (plan === 'REJECTED') return { ...step, sub: 'Bị từ chối', state: 'rejected' };
   if (plan === 'DRAFT') return { ...step, sub: 'Đang soạn', state: 'current' };
   return { ...step, sub: 'Chưa lập', state: 'pending' };
+}
+
+/**
+ * Thay bước "Duyệt" bằng các bước duyệt của quy trình, để màn báo giá chỉ có một thanh tiến trình. "Gửi duyệt" và ô kết
+ * quả của quy trình trùng với "Lập báo giá" và "Gửi khách" nên bỏ. Trả nguyên `steps` khi chưa có bước nào để thay, hoặc
+ * sơ đồ không khớp phiên bản (bản nháp, hết hiệu lực khi chưa duyệt, bị từ chối mà sơ đồ chưa ghi bước từ chối, đang chờ
+ * duyệt mà không bước nào đang chờ vì hồ sơ bị trả lại người lập).
+ */
+export function withFlowSteps(
+  steps: StepItem[],
+  progress: ApprovalProgress | null,
+  version: StepVersion,
+  nameOf: NameOf,
+  waitingFor?: string,
+): StepItem[] {
+  if (!progress?.steps.length || version.status === 'DRAFT') return steps;
+  const flow = approvalProgressSteps(withCurrentAssignee(progress, waitingFor)).slice(1, -1);
+  let merged: StepItem[];
+  if (version.rejectedAt || version.status === 'REJECTED') {
+    const at = flow.findIndex((step) => step.state === 'rejected');
+    if (at < 0) return steps;
+    const by = byline(nameOf, version.rejectedBy, version.rejectedAt);
+    merged = flow.map((step, index): StepItem => {
+      if (index === at) return { ...step, sub: by ? `Từ chối · ${by}` : 'Từ chối' };
+      return index > at ? { ...step, state: 'skipped' } : step;
+    });
+  } else if (version.approvedAt) {
+    const last = flow.map((step) => step.state !== 'skipped').lastIndexOf(true);
+    const by = byline(nameOf, version.approvedBy, version.approvedAt);
+    // Bước đã xong mang tên mọi người đã duyệt bước đó (máy chủ trả); chỉ bước cuối thêm ngày duyệt.
+    const day = formatDay(version.approvedAt);
+    merged = flow.map((step, index): StepItem => {
+      if (step.state === 'skipped') return step;
+      const sub = index !== last ? step.sub : step.sub ? `${step.sub} · ${day}` : by;
+      return { ...step, state: 'done', sub };
+    });
+  } else if (version.status === 'PENDING' && flow.some((step) => step.state === 'current' || step.state === 'rejected')) {
+    merged = flow.map((step): StepItem => (step.state === 'current' ? { ...step, sub: `Chờ ${step.sub ?? 'người duyệt'}` } : step));
+  } else {
+    return steps;
+  }
+  return steps.flatMap((step) => (step.id === 'approval' ? merged : [step]));
 }
 
 /** Câu dự báo ở bước Duyệt của bản Nháp; chưa biết thì để trống. */

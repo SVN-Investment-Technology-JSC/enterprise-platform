@@ -14,6 +14,7 @@ import { HrmEmployeeController } from './hrm-employee.controller.js';
 import { HrmLeaveController } from './hrm-leave.controller.js';
 import { HrmPersonnelDecisionController } from './hrm-personnel-decision.controller.js';
 import { HrmRequestController } from './hrm-request.controller.js';
+import { DECISION_TYPES, LEGACY_DECISION_TYPES } from '../domain/personnel-decision.js';
 import { HrmLinkableController } from './linkable.controller.js';
 import {
   HRM_LINKABLE_KIND_LIST,
@@ -239,6 +240,15 @@ describe('Nhân sự công bố đối tượng liên kết', () => {
     expect(customView.label).toBe('Làm việc từ xa 26/11/2026 — Nguyễn Văn An');
     expect(fieldOf(customView, 'duration')).toBe('8 giờ');
     expect(JSON.stringify(customView)).not.toMatch(/soTien|5000000/);
+  });
+
+  it('loại quyết định nào trong ô chọn cũng hiện tên tiếng Việt, gõ tên đó tìm ra', () => {
+    for (const decisionType of [...DECISION_TYPES, ...LEGACY_DECISION_TYPES]) {
+      const candidate = decisionCandidate({ ...decision, decisionType });
+      expect(candidate.label).not.toContain(decisionType);
+    }
+    const reward = decisionCandidate({ ...decision, decisionType: 'REWARD' });
+    expect(matchesLinkableQuery(reward, 'khen thuong')).toBe(true);
   });
 
   it('quyết định nhân sự: nhãn là số và loại quyết định, không họ tên, không lương', () => {

@@ -125,6 +125,8 @@ export default [
               sourceTag: 'scope:workspace',
               onlyDependOnLibsWithTags: [
                 'scope:workspace',
+                // Khung trao đổi của Dự án & Công việc dùng lại luồng trao đổi của chat (lõi); chat không phụ thuộc ngược lại Workspace.
+                'scope:chat',
                 'scope:organization',
                 'scope:identity',
                 'scope:tenancy',

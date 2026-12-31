@@ -2,7 +2,6 @@
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { useFileDrop } from '@enterprise-platform/shared-ui';
-import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { ArrowDown, ArrowLeft, BellOff, MoreHorizontal, Pin } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type TouchEvent, type UIEventHandler } from 'react';
 import { fileIcon, ImageReplyButton, useFittedImage } from './attachments';
@@ -130,11 +129,9 @@ export function ChatConversationItem({
   const rowMenu = menu
     ? {
         onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
-          if (isContextMenuRootActive()) {
-            addContextMenuSection(event, () => ({ id: 'conversation', title, items: [...menu()] }));
-            return;
-          }
+          // Chuột phải luôn là menu RIÊNG của cuộc trò chuyện (chuẩn thao tác chat mục 4), không góp vào menu chung của ERP.
           event.preventDefault();
+          event.stopPropagation();
           // Phím Menu / Shift+F10 sinh sự kiện không có toạ độ chuột: mở ngay dưới dòng.
           if (event.clientX === 0 && event.clientY === 0) {
             const rect = root.current?.getBoundingClientRect();
@@ -454,6 +451,23 @@ export function ChatThreadStatus({ error, onDismiss, children }: { readonly erro
         children
       )}
     </div>
+  );
+}
+
+/**
+ * Lớp của nút Quay lại trong đầu khung chat nội bộ: chỉ hiện khi danh sách và khung chat KHÔNG nằm cạnh nhau (màn hẹp), như chat nội bộ.
+ * Nơi dựng đầu khung riêng (ERP Connect) bọc nút quay lại bằng lớp này.
+ */
+export const chatBackButtonClass: string = styles.backButton;
+
+/** Ba chấm động "đang soạn" của chat nội bộ (đặt trước tên người đang nhập trong {@link ChatThreadStatus}). */
+export function ChatTypingDots() {
+  return (
+    <span className={styles.typingDots} aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
   );
 }
 

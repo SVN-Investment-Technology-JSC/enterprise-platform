@@ -12,7 +12,7 @@ import { applyScheduleDayKind } from '../domain/work-schedule.js';
 import { halfDayRuleOf } from '../domain/late-early-policy.js';
 import { syncAbsentDayConfirmations } from './hrm-absent-day.js';
 import { generateAutoAttendance } from './hrm-auto-attendance.js';
-import { dayTripAllowance, loadActiveRates } from './hrm-trip-allowance.js';
+import { dayTripAllowance, loadActiveRates, restDayTripAllowance } from './hrm-trip-allowance.js';
 import { zonedMs } from './hrm-timesheet-board.js';
 import { effectiveDayKind, isUnassignedSunday, isoDate, isoTime } from './hrm-time.js';
 import { isEmployedOn, loadTimesheetInputs } from './hrm-timesheet-inputs.js';
@@ -230,23 +230,30 @@ export async function calculateTimesheet(
       const issues = [...outcome.issues];
       if (invalidShift) issues.push('INVALID_SHIFT');
       const paid = outcome.paidMinutes;
+      // Công tác vào ngày nghỉ tuần / ngày lễ (đơn đã duyệt): ngày vẫn là ngày công tác (CT) để tính công tác phí và số ngày
+      // công tác, nhưng số công giữ theo loại ngày (ngày nghỉ 0 công, lễ có lương giữ công lễ; tăng ca theo đơn tăng ca như cũ).
+      // Loại ngày thật vẫn ở calculation_snapshot.dayKind.
+      const restDayTrip = (off || holiday) && tripsCount > 0;
       const status = issues.length
         ? 'ABNORMAL'
-        : off
-          ? 'OFF'
-          : holiday
-            ? 'HOLIDAY'
-            : leavesCount
-              ? 'LEAVE'
-              : tripsCount
-                ? 'BUSINESS_TRIP'
-                : paid
-                  ? 'NORMAL'
-                  : 'ABSENT';
-      // Công tác phí: chỉ ngày làm việc có ca (cùng điều kiện với công tác được tính công); ngày nghỉ chồng công tác
-      // đã bị đánh dấu bất thường nên không tính tiền cho tới khi được xử lý.
-      const tripAllowance =
-        !off && !holiday && !leavesCount && shift
+        : restDayTrip
+          ? 'BUSINESS_TRIP'
+          : off
+            ? 'OFF'
+            : holiday
+              ? 'HOLIDAY'
+              : leavesCount
+                ? 'LEAVE'
+                : tripsCount
+                  ? 'BUSINESS_TRIP'
+                  : paid
+                    ? 'NORMAL'
+                    : 'ABSENT';
+      // Công tác phí: ngày có ca (ngày làm việc, lễ còn giữ ca) theo phần ca đơn bao phủ; ngày nghỉ tuần / lễ không có ca
+      // tính trọn một ngày. Ngày có đơn nghỉ chồng công tác đã bị đánh dấu bất thường nên không tính tiền cho tới khi xử lý.
+      const tripAllowance = leavesCount
+        ? []
+        : !off && shift && scheduled > 0
           ? dayTripAllowance(
               tripRates,
               day.date,
@@ -257,7 +264,13 @@ export async function calculateTimesheet(
                 coveredMinutes: coveredMinutesOf(boundsOf(shift.window), scheduled, [], [tripInputs[i]]).minutes,
               })),
             )
-          : [];
+          : restDayTrip
+            ? restDayTripAllowance(
+                tripRates,
+                day.date,
+                trips.rows.map((r) => ({ requestId: String(r.id), tripType: String(r.business_trip_type || 'DOMESTIC') })),
+              )
+            : [];
       const tripAllowanceAmount = tripAllowance.reduce((n, t) => n + t.amount, 0);
       const sources: TimesheetSource[] = [
         ...leaves.rows.map((r) => ({

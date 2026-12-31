@@ -50,8 +50,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockChat.value = chat();
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: jest.fn(), removeEventListener: jest.fn() })) as unknown as typeof window.matchMedia;
-  api.settings.mockResolvedValue({ hideReadReceipts: false });
-  api.updateSettings.mockImplementation(async (settings) => settings);
+  api.settings.mockResolvedValue({ hideReadReceipts: false, hidePresence: false });
+  api.updateSettings.mockImplementation(async (settings) => ({ hideReadReceipts: false, hidePresence: false, ...settings }));
 });
 
 describe('kho cài đặt chat theo tài khoản', () => {
@@ -60,7 +60,7 @@ describe('kho cài đặt chat theo tài khoản', () => {
     expect(api.settings).not.toHaveBeenCalled();
     await refreshServerSettings();
     expect(api.settings).toHaveBeenCalledTimes(1);
-    api.settings.mockResolvedValue({ hideReadReceipts: true });
+    api.settings.mockResolvedValue({ hideReadReceipts: true, hidePresence: false });
     invalidateServerSettings();
     await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(2));
   });
@@ -70,6 +70,29 @@ describe('kho cài đặt chat theo tài khoản', () => {
     await refreshServerSettings();
     await setHideReadReceipts(true);
     expect(api.updateSettings).toHaveBeenCalledWith({ hideReadReceipts: true });
+  });
+});
+
+describe('hộp Cài đặt chat: Ẩn trạng thái hoạt động', () => {
+  it('cùng hộp với "Ẩn trạng thái đã xem"; tích chỉ gửi trường của nó, không đổi ô kia; máy chủ cũ thiếu trường thì coi là tắt', async () => {
+    api.settings.mockResolvedValue({ hideReadReceipts: true } as never);
+    render(<ChatPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cài đặt chat' }));
+    });
+    const presence = await waitFor(() => {
+      const element = screen.getByRole('switch', { name: 'Ẩn trạng thái hoạt động' });
+      expect(element.hasAttribute('disabled')).toBe(false);
+      return element;
+    });
+    expect(presence.getAttribute('aria-checked')).toBe('false');
+    api.updateSettings.mockResolvedValueOnce({ hideReadReceipts: true, hidePresence: true });
+    await act(async () => {
+      fireEvent.click(presence);
+    });
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ hidePresence: true });
+    expect(presence.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Ẩn trạng thái đã xem' }).getAttribute('aria-checked')).toBe('true');
   });
 });
 
@@ -83,12 +106,12 @@ describe('hộp Cài đặt chat: Ẩn trạng thái đã xem', () => {
   };
 
   it('có ô bật/tắt nhãn ngắn, chưa tải xong thì khoá, tải xong phản ánh giá trị của máy chủ', async () => {
-    let finish: (value: { hideReadReceipts: boolean }) => void = () => undefined;
+    let finish: (value: { hideReadReceipts: boolean; hidePresence: boolean }) => void = () => undefined;
     api.settings.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     await open();
     const toggle = screen.getByRole('switch', { name: 'Ẩn trạng thái đã xem' });
     expect(toggle.hasAttribute('disabled')).toBe(true);
-    await act(async () => finish({ hideReadReceipts: true }));
+    await act(async () => finish({ hideReadReceipts: true, hidePresence: false }));
     expect(toggle.hasAttribute('disabled')).toBe(false);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     // Không có đoạn mô tả dài: chỉ nhãn ngắn.

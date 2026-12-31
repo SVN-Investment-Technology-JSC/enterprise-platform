@@ -80,6 +80,15 @@ describe('danh sách migration của tenant', () => {
     });
   });
 
+  it('Quy trình chạy bộ đếm phiên bản state (0017) ngay sau xoá mềm tài liệu (0016)', () => {
+    const procedure = TENANT_MODULE_MIGRATIONS['procedure-engine'].map((item) => item.version);
+    expect(procedure.indexOf('0017-runtime-state-version')).toBe(procedure.indexOf('0016-attachment-soft-delete') + 1);
+    expect(TENANT_MODULE_MIGRATIONS['procedure-engine']).toContainEqual({
+      version: '0017-runtime-state-version',
+      path: 'tenant/procedure/0017-runtime-state-version.sql',
+    });
+  });
+
   it('registry tenant-core bao phủ mọi migration đang được triển khai', () => {
     const registered = new Set(TENANT_CORE_MIGRATIONS.map((item) => item.path));
     const missing = readdirSync(join(MIGRATIONS_ROOT, 'tenant/core'))

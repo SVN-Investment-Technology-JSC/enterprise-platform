@@ -15,7 +15,7 @@ import {
 } from '@enterprise-platform/feature-chat';
 import { Bell, BellOff } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
-import { customerApi } from './connect-api';
+import { createGroupApi, customerApi } from './connect-api';
 
 /**
  * Thao tác của KHÁCH trên một cuộc trò chuyện, dùng chung cho menu của danh sách (chuột phải, nút "…", nhấn giữ) và cột "Thông tin hội thoại":
@@ -69,25 +69,35 @@ export interface CustomerMenuHandlers {
   readonly onPrefs: (patch: UpdateConnectConversationRequest) => void;
   readonly onMarkRead: () => void;
   readonly onRename: () => void;
+  /** "Đổi tên nhóm" (nhóm còn hoạt động, người được đổi thông tin nhóm); vắng thì không có mục. */
+  readonly onRenameGroup?: () => void;
   readonly onConfirm: (kind: CustomerConfirm) => void;
 }
 
+/** Khách được đổi tên nhóm: trưởng/phó nhóm, hoặc thành viên khi nhóm cho đổi thông tin (máy chủ kiểm lại). */
+export function canRenameCustomerGroup(conversation: ConnectConversationView): boolean {
+  if (conversation.kind !== 'group' || isDissolved(conversation)) return false;
+  const manager = conversation.myRole === 'owner' || conversation.myRole === 'deputy';
+  return manager || conversation.groupSettings?.membersEditInfo !== false;
+}
+
 /**
- * Mục menu của một cuộc (thứ tự như chat nội bộ): Ghim · Đánh dấu chưa đọc/đã đọc · Đổi tên gợi nhớ (1-1) · Tắt thông báo (1 giờ, 4 giờ, 8:00 sáng mai,
- * đến khi mở lại) / Bật thông báo · Ẩn trò chuyện │ Xoá lịch sử trò chuyện · Xoá hội thoại · Rời nhóm · Giải tán nhóm (trưởng nhóm, nhóm còn hoạt động).
+ * Mục menu của một cuộc: ĐÚNG bộ dựng chung của chat nội bộ (`conversationMenuItems`, chuẩn thao tác chat mục 4): Ghim · Đánh dấu chưa đọc/đã đọc · Đổi tên
+ * gợi nhớ (1-1) · Đổi tên nhóm · Tắt thông báo / Bật thông báo · Ẩn trò chuyện │ Xoá lịch sử trò chuyện · Rời nhóm · Giải tán nhóm (trưởng nhóm) · Xoá hội thoại.
  */
 export function customerConversationMenu(conversation: ConnectConversationView, handlers: CustomerMenuHandlers, now: Date = new Date()): MenuItemSpec[] {
   const group = conversation.kind === 'group';
   const dissolved = isDissolved(conversation);
-  const items = conversationMenuItems({
+  return conversationMenuItems({
     pinned: Boolean(conversation.pinnedAt),
     unread: showsUnread({ unread: conversation.unreadCount, markedUnread: conversation.markedUnread }),
     muted: isMutedNow(conversation, now),
     muteNote: muteNote(conversation, now),
     canAddToGroup: false,
-    canDelete: false,
+    canDelete: true,
     now,
     onRename: group ? undefined : handlers.onRename,
+    onRenameGroup: handlers.onRenameGroup && canRenameCustomerGroup(conversation) ? handlers.onRenameGroup : undefined,
     onPin: (pinned) => handlers.onPrefs({ pinned }),
     onMarkUnread: (unread) => (unread ? handlers.onPrefs({ markedUnread: true }) : handlers.onMarkRead()),
     onAddToGroup: () => undefined,
@@ -95,16 +105,10 @@ export function customerConversationMenu(conversation: ConnectConversationView, 
     onUnmute: () => handlers.onPrefs({ muted: false }),
     onHide: () => handlers.onPrefs({ hidden: true }),
     onDelete: () => handlers.onConfirm('delete'),
+    onClearHistory: () => handlers.onConfirm('clear'),
+    onLeave: group && !dissolved ? () => handlers.onConfirm('leave') : undefined,
+    onDissolve: group && !dissolved && conversation.myRole === 'owner' ? () => handlers.onConfirm('dissolve') : undefined,
   });
-  items.push(
-    { id: 'clear', label: 'Xoá lịch sử trò chuyện', danger: true, separatorBefore: true, onSelect: () => handlers.onConfirm('clear') },
-    { id: 'delete', label: 'Xoá hội thoại', danger: true, onSelect: () => handlers.onConfirm('delete') },
-  );
-  if (group && !dissolved) {
-    items.push({ id: 'leave', label: 'Rời nhóm', danger: true, onSelect: () => handlers.onConfirm('leave') });
-    if (conversation.myRole === 'owner') items.push({ id: 'dissolve', label: 'Giải tán nhóm', danger: true, onSelect: () => handlers.onConfirm('dissolve') });
-  }
-  return items;
 }
 
 export interface CustomerActionsOptions {
@@ -132,6 +136,7 @@ export function useCustomerConversationActions(options: CustomerActionsOptions):
   const { realNameOf, markRead, onPatched, onChanged, onRemoved, onError } = options;
   const [asking, setAsking] = useState<{ kind: CustomerConfirm; conversation: ConnectConversationView } | null>(null);
   const [renaming, setRenaming] = useState<ConnectConversationView | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<ConnectConversationView | null>(null);
 
   const setPrefs = useCallback(
     async (conversation: ConnectConversationView, patch: UpdateConnectConversationRequest) => {
@@ -166,6 +171,7 @@ export function useCustomerConversationActions(options: CustomerActionsOptions):
         onPrefs: (patch) => void setPrefs(conversation, patch),
         onMarkRead: () => void read(conversation),
         onRename: () => setRenaming(conversation),
+        onRenameGroup: () => setRenamingGroup(conversation),
         onConfirm: (kind) => setAsking({ kind, conversation }),
       }),
     [read, setPrefs],
@@ -207,6 +213,25 @@ export function useCustomerConversationActions(options: CustomerActionsOptions):
             onChanged(renaming.id, 'alias');
           }}
           onClose={() => setRenaming(null)}
+        />
+      ) : null}
+      {renamingGroup ? (
+        <AliasDialog
+          realName={renamingGroup.title ?? ''}
+          initial={renamingGroup.title ?? ''}
+          title="Đổi tên nhóm"
+          description="Mọi thành viên trong nhóm đều thấy tên mới."
+          fieldLabel="Tên nhóm"
+          clearLabel={null}
+          showRealName={false}
+          maxLength={120}
+          onSave={async (name) => {
+            const title = name?.trim();
+            if (!title) throw new Error('Tên nhóm không được để trống.');
+            await createGroupApi('customer').rename(renamingGroup.id, title);
+            onChanged(renamingGroup.id, 'prefs');
+          }}
+          onClose={() => setRenamingGroup(null)}
         />
       ) : null}
     </>

@@ -3,7 +3,7 @@
 import { CHAT_COMPANY_TITLE, type ChatConversationView } from '@enterprise-platform/contracts-chat';
 import { toast } from '@enterprise-platform/shared-ui';
 import { Check } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson } from './chat-model';
@@ -27,21 +27,8 @@ export function conversationTitle(conversation: ChatConversationView, nameOf: (u
   return conversation.title ?? 'Nhóm';
 }
 
-/**
- * Hộp "Chuyển tiếp tin nhắn": chọn tối đa vài cuộc trò chuyện (hoặc người chưa nhắn bao giờ) rồi gửi. Chat nội bộ và trao
- * đổi công việc dùng chung; `forward` do nơi dùng cung cấp (chat nội bộ chuyển cả tệp, trao đổi công việc chỉ chuyển chữ).
- */
-export function ForwardDialog({
-  body,
-  attachmentCount,
-  attachmentsForwarded,
-  forward,
-  onClose,
-  title = 'Chuyển tiếp tin nhắn',
-  actionLabel = 'Chuyển tiếp',
-  busyLabel = 'Đang chuyển…',
-  doneMessage = (count: number) => `Đã chuyển tiếp tới ${count} cuộc trò chuyện.`,
-}: {
+/** Thuộc tính của hộp "Chuyển tiếp tin nhắn" (dùng chung cho bản trong ChatProvider và bản đứng riêng). */
+export interface ForwardDialogProps {
   /** Nội dung chữ của tin, để xem lại trước khi chuyển. */
   body: string;
   attachmentCount: number;
@@ -54,14 +41,57 @@ export function ForwardDialog({
   actionLabel?: string;
   busyLabel?: string;
   doneMessage?: (count: number) => string;
-}) {
+}
+
+/**
+ * Hộp "Chuyển tiếp tin nhắn": chọn tối đa vài cuộc trò chuyện (hoặc người chưa nhắn bao giờ) rồi gửi. Chat nội bộ và trao
+ * đổi công việc dùng chung; `forward` do nơi dùng cung cấp (chat nội bộ chuyển cả tệp, trao đổi công việc chỉ chuyển chữ).
+ */
+export function ForwardDialog(props: ForwardDialogProps) {
   const { conversations, me } = useChat();
+  return <ForwardDialogView {...props} conversations={conversations} meId={me.userId} />;
+}
+
+/**
+ * Hộp chuyển tiếp cho nơi KHÔNG nằm trong ChatProvider (khung trao đổi của phân hệ Dự án & Công việc): tự tải danh sách cuộc trò
+ * chuyện của mình một lần khi mở. Chưa tải xong vẫn tìm được người để mở chat 1-1 rồi chuyển.
+ */
+export function StandaloneForwardDialog({ meId, ...props }: ForwardDialogProps & { meId: string }) {
+  const [conversations, setConversations] = useState<readonly ChatConversationView[]>([]);
+  useEffect(() => {
+    let active = true;
+    void chatApi
+      .conversations()
+      .then((list) => {
+        if (active) setConversations(list.items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  return <ForwardDialogView {...props} conversations={conversations} meId={meId} />;
+}
+
+function ForwardDialogView({
+  body,
+  attachmentCount,
+  attachmentsForwarded,
+  forward,
+  onClose,
+  title = 'Chuyển tiếp tin nhắn',
+  actionLabel = 'Chuyển tiếp',
+  busyLabel = 'Đang chuyển…',
+  doneMessage = (count: number) => `Đã chuyển tiếp tới ${count} cuộc trò chuyện.`,
+  conversations,
+  meId,
+}: ForwardDialogProps & { readonly conversations: readonly ChatConversationView[]; readonly meId: string }) {
   const { people, byId } = usePeople();
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<readonly Target[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const myId = me.userId.toLowerCase();
+  const myId = meId.toLowerCase();
   const needle = fold(query.trim());
 
   const rows = useMemo(

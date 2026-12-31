@@ -9,7 +9,7 @@
  * phút hưởng lương của ngày), các số ngày nghỉ chỉ để đặt điều kiện/hiển thị; chính sách không được cộng thêm chúng vào
  * công hưởng lương.
  */
-import type { HrmBoardDayStatus, HrmLeavePayrollCategory } from '@enterprise-platform/contracts-hrm';
+import type { HrmBoardDayKind, HrmBoardDayStatus, HrmLeavePayrollCategory } from '@enterprise-platform/contracts-hrm';
 
 /** Biến hệ thống mới (GĐ4) mà công thức lương / chính sách dùng được, kèm đơn vị. */
 export const PAYROLL_TIMESHEET_INPUTS = {
@@ -78,6 +78,11 @@ export interface PayrollLeaveFact {
 export interface PayrollTimesheetDay {
   readonly date: string;
   readonly status: HrmBoardDayStatus;
+  /**
+   * Loại ngày của Bảng công (WORK / OFF / HOLIDAY / NO_SCHEDULE). Cần vì ngày nghỉ / lễ có đơn công tác đã duyệt mang trạng thái TRIP
+   * nhưng vẫn là ngày nghỉ / lễ (hệ số tăng ca, phút lễ có lương). Thiếu = suy từ trạng thái như trước.
+   */
+  readonly kind?: HrmBoardDayKind;
   readonly scheduledMinutes: number;
   readonly workedMinutes: number;
   readonly paidMinutes: number;
@@ -119,10 +124,13 @@ const REST_STATUSES: readonly HrmBoardDayStatus[] = ['OFF', 'NO_SCHEDULE'];
 /** Ngày có ca và có đi làm (được tính cơm ca); ngày nghỉ phép nửa ngày vẫn có trạng thái đi làm nếu có chấm công. */
 const WORK_STATUSES: readonly HrmBoardDayStatus[] = ['PRESENT', 'LATE', 'EARLY_LEAVE', 'LATE_EARLY', 'ABNORMAL'];
 
-/** Loại ngày của phút tăng ca: lễ, nghỉ tuần (không có ca) hoặc ngày thường. */
-export function otDayKind(status: HrmBoardDayStatus): 'HOLIDAY' | 'REST' | 'WEEKDAY' {
-  if (status === 'HOLIDAY') return 'HOLIDAY';
-  return REST_STATUSES.includes(status) ? 'REST' : 'WEEKDAY';
+/**
+ * Loại ngày của phút tăng ca: lễ, nghỉ tuần (không có ca) hoặc ngày thường. `kind` (loại ngày của Bảng công) thắng trạng thái để
+ * ngày lễ / nghỉ có công tác (trạng thái TRIP) vẫn tính hệ số lễ / ngày nghỉ.
+ */
+export function otDayKind(status: HrmBoardDayStatus, kind?: HrmBoardDayKind): 'HOLIDAY' | 'REST' | 'WEEKDAY' {
+  if (status === 'HOLIDAY' || kind === 'HOLIDAY') return 'HOLIDAY';
+  return REST_STATUSES.includes(status) || kind === 'OFF' ? 'REST' : 'WEEKDAY';
 }
 
 /** Phần ngày được tính cơm ca: 1 trừ số ngày nghỉ có đơn của ngày; 0 khi không có ca, không đi làm hoặc không phải ngày làm. */
@@ -199,17 +207,20 @@ export function summarizePayrollTimesheet(
       t.ABNORMAL_DAYS++;
       if (day.scheduledMinutes > 0 && !(day.paidMinutes > 0)) t.abnormalZeroDays++;
     }
+    // Ngày công tác, kể cả ngày nghỉ tuần / lễ có đơn công tác đã duyệt (trạng thái TRIP, `kind` OFF / HOLIDAY).
     if (day.status === 'TRIP') t.TRIP_DAYS++;
+    const holidayDay = day.status === 'HOLIDAY' || day.kind === 'HOLIDAY';
+    const restDay = holidayDay || day.status === 'OFF' || day.kind === 'OFF';
     const ot = Math.max(0, Number(day.otMinutes || 0));
     if (ot > 0) {
-      const kind = otDayKind(day.status);
+      const kind = otDayKind(day.status, day.kind);
       if (kind === 'HOLIDAY') t.OT_HOLIDAY_MINUTES += ot;
       else if (kind === 'REST') t.OT_RESTDAY_MINUTES += ot;
       else t.OT_WEEKDAY_MINUTES += ot;
     }
     t.MEAL_DAYS += mealDayFraction(day);
-    if (day.status === 'HOLIDAY') t.HOLIDAY_PAID_MINUTES += Math.max(0, Number(day.paidMinutes || 0));
-    if (day.status !== 'OFF' && day.status !== 'HOLIDAY' && day.leaves.length) {
+    if (holidayDay) t.HOLIDAY_PAID_MINUTES += Math.max(0, Number(day.paidMinutes || 0));
+    if (!restDay && day.leaves.length) {
       const leavePaid = day.leaves.reduce((n, l) => n + Math.max(0, Number(l.paidMinutes || 0)), 0);
       t.PAID_LEAVE_MINUTES += Math.min(leavePaid, Math.max(0, Number(day.paidMinutes || 0)));
     }

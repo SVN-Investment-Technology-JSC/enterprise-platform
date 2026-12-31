@@ -13632,6 +13632,91 @@ span:has(> .moveOptionRow) {
   }
 }
 
+/*
+ * Khung trao đổi (ngăn kéo / tab Trao đổi) dựng bằng luồng trao đổi dùng chung của chat (`WorkThreadPane`): vùng tin, menu tin,
+ * ô soạn theo đúng kiểu của khung chat nội bộ; phần dưới chỉ là khung bao và đầu khung của phân hệ.
+ */
+.chatPaneHost {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+
+  > * {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+}
+
+.chatPaneLoading {
+  margin: 0;
+  padding: 16px 18px;
+  color: var(--ep-text-muted);
+}
+
+.chatPaneHead {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px 10px 16px;
+  border-bottom: 1px solid var(--ep-border);
+
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    font-size: var(--fs-title, 16px);
+    font-weight: 700;
+  }
+
+  p {
+    margin: 2px 0 0;
+    overflow: hidden;
+    color: var(--ep-text-muted);
+    font-size: calc(var(--fs-caption, 12px) + 0.5px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.chatPaneHeadText {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatPaneTools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.chatPaneClose {
+  display: inline-flex;
+  flex: none;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--ep-radius);
+  background: transparent;
+  color: var(--ep-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-hover);
+    color: var(--ep-text);
+  }
+}
+
+.chatDocumentsPick {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
 /* --- Tab Liên quan ------------------------------------------------------ */
 
 .relatedToolbar {

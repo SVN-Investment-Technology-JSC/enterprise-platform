@@ -18,8 +18,17 @@ const mockMarkAll = jest.fn();
 const mockUpsert = jest.fn();
 let mockConversations: ChatConversationView[] = [];
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
-jest.mock('./chat-api', () => ({ chatApi: { addMembers: jest.fn(), group: jest.fn() } }));
+jest.mock('@enterprise-platform/shared-ui', () => ({ AppIcon: () => null, toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
+// Ô tìm như Zalo gọi tìm tin / tệp trên máy chủ (để treo, các test ở đây chỉ xem phần Liên hệ); "Nhóm của tôi" tải số nhóm khi mở menu ⋯.
+jest.mock('./chat-api', () => ({
+  chatApi: {
+    addMembers: jest.fn(),
+    group: jest.fn(),
+    searchAllMessages: jest.fn(() => new Promise(() => undefined)),
+    searchAllFiles: jest.fn(() => new Promise(() => undefined)),
+    myGroups: jest.fn(() => new Promise(() => undefined)),
+  },
+}));
 jest.mock('./chat-context', () => ({
   useChat: () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001' },
@@ -111,7 +120,7 @@ describe('ConversationList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('direct', { pinned: true });
     openMenu('Nguyễn An');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi bật lại' }));
     expect(mockSetPrefs).toHaveBeenCalledWith('direct', { muted: true, mutedUntil: null });
     openMenu('Nguyễn An');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
@@ -338,6 +347,51 @@ describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn kh�
     );
   }
 
+  it('tab Khách hàng: ô tìm y như tab Nội bộ (Tất cả · Liên hệ · Tin nhắn · File); tin/tệp từ nguồn khách, tên theo dòng; bấm thì xin cuộn tới tin rồi mở cuộc', async () => {
+    const search = {
+      messages: jest.fn().mockResolvedValue({
+        rows: [{ key: 'm1', conversationId: 'k1', messageId: 'm1', title: 'Mai (tên máy chủ)', senderId: 'cus-1', senderName: 'Chị Mai', body: 'Gửi em THÔNG BÁO giá', createdAt: '2026-12-05T01:00:00Z' }],
+        hasMore: false,
+        next: null,
+      }),
+      files: jest.fn().mockResolvedValue({
+        rows: [{ key: 'f1', conversationId: 'k2', messageId: 'm2', title: 'Tuấn', senderId: ME, fileName: 'Thong_Bao_Gia.pdf', sizeBytes: 2048, createdAt: '2026-12-05T01:00:00Z' }],
+        hasMore: false,
+      }),
+      focus: jest.fn(),
+    };
+    const onOpen = jest.fn();
+    render(
+      <ConversationList
+        people={people}
+        nameOf={nameOf}
+        onCreateGroup={jest.fn()}
+        external={{ ...external(onOpen), search }}
+        segments={{ active: 'customers', onChange: jest.fn(), unread: { internal: 0, customers: 0 } }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Tìm khách hàng'), { target: { value: 'thong bao' } });
+    const tabs = within(screen.getByRole('tablist', { name: 'Kết quả tìm kiếm' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tất cả', 'Liên hệ', 'Tin nhắn', 'File']);
+    await waitFor(() => expect(search.messages).toHaveBeenCalledWith('thong bao', null));
+    expect(chatApi.searchAllMessages).not.toHaveBeenCalled();
+    const mark = await screen.findByText('THÔNG BÁO');
+    expect(mark.closest('button')?.textContent).toContain('Chị Mai: Gửi em');
+    // Tên hội thoại theo dòng của danh sách (tên gợi nhớ), không theo tên máy chủ trả.
+    expect(mark.closest('button')?.textContent).not.toContain('tên máy chủ');
+    await waitFor(() => expect(screen.getByText(/2 KB · Bạn · Anh Tuấn/)).toBeTruthy());
+    fireEvent.click(mark.closest('button') as HTMLElement);
+    expect(search.focus).toHaveBeenCalledWith('k1', 'm1');
+    expect(onOpen).toHaveBeenCalledWith('k1');
+  });
+
+  it('tab Khách hàng không có nguồn tìm: chỉ lọc theo tên như cũ', () => {
+    render(<Harness initial="customers" />);
+    fireEvent.change(screen.getByLabelText('Tìm khách hàng'), { target: { value: 'mai' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+    expect(screen.getByText('Chị Mai')).toBeTruthy();
+  });
+
   it('không có nguồn khách thì không có thanh tab con', () => {
     renderList();
     expect(screen.queryByRole('tablist', { name: 'Nhóm hội thoại' })).toBeNull();
@@ -410,7 +464,7 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
   });
   const groupItem = (over: Partial<ChatListItem> = {}): ChatListItem =>
     customer({ id: 'g1', title: 'Nhóm Solar', kind: 'group', myRole: 'owner', lastMessageAt: '2026-12-04T01:00:00Z', ...over });
-  const makeActions = (): jest.Mocked<Required<Omit<ChatListActions, 'AddToGroup'>>> & Pick<ChatListActions, 'AddToGroup'> => ({
+  const makeActions = (): jest.Mocked<Required<Omit<ChatListActions, 'AddToGroup' | 'menuExtras'>>> & Pick<ChatListActions, 'AddToGroup' | 'menuExtras'> => ({
     setPrefs: jest.fn().mockResolvedValue(undefined),
     markRead: jest.fn().mockResolvedValue(undefined),
     readAll: jest.fn().mockResolvedValue(2),
@@ -455,6 +509,13 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
     expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Giải tán nhóm', 'Xoá hội thoại']);
   });
 
+  it('mục riêng của nguồn (nhân viên với khách: chuyển phụ trách…) đứng sau "Ẩn trò chuyện", trước nhóm mục đỏ', () => {
+    const actions = { ...makeActions(), menuExtras: () => [{ id: 'assign', label: 'Chuyển phụ trách' }] };
+    render(<Harness items={[customer()]} actions={actions} />);
+    openMenu('Chị Mai');
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Chuyển phụ trách', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại']);
+  });
+
   it('nhóm: thành viên thường không có Giải tán; nhóm đã giải tán không đổi tên/rời/giải tán', () => {
     render(<Harness items={[groupItem({ myRole: 'member' }), groupItem({ id: 'g2', title: 'Nhóm cũ', dissolved: true })]} actions={makeActions()} />);
     openMenu('Nhóm Solar');
@@ -479,7 +540,7 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     openMenu('Chị Mai');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '1 giờ' }));
     expect(actions.setPrefs).toHaveBeenCalledWith('k1', { muted: true, mutedUntil: expect.any(String) });
     openMenu('Chị Mai');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu chưa đọc' }));
@@ -679,7 +740,7 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.queryByRole('button', { name: 'Cài đặt chat' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Cài đặt chat']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi', 'Cài đặt chat']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cài đặt chat' }));
     expect(onOpenSettings).toHaveBeenCalled();
   });
@@ -689,13 +750,22 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     const view = render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
-    expect(labels()).toEqual(['Đánh dấu đã đọc tất cả']);
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi', 'Đánh dấu đã đọc tất cả']);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
     width = 420;
     act(() => observed?.());
     view.rerender(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
     expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
+    // Menu ⋯ chỉ còn "Tin nhắn đã lưu" và "Nhóm của tôi".
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    expect(labels()).toEqual(['Tin nhắn đã lưu', 'Nhóm của tôi']);
+  });
+
+  it('nguồn ngoài tự vẽ ảnh dòng (ảnh nhóm khách thật); trả null thì dùng ảnh mặc định', () => {
+    const renderAvatar = jest.fn((row: { id: string }) => (row.id === item.id ? <span data-testid="source-avatar" /> : null));
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} external={{ items: [item], activeId: null, onOpen: jest.fn(), renderAvatar }} segments={segments('customers')} />);
+    expect(screen.getByTestId('source-avatar')).toBeTruthy();
+    expect(renderAvatar).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }), 38);
   });
 
   it('tab Khách hàng: mục chung (đã đọc tất cả khi hẹp, Cài đặt chat) gộp vào ⋯ của NGUỒN, không có nút ⋯ thứ hai', () => {
@@ -715,5 +785,38 @@ describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', (
     expect(screen.getByTestId('source-tools').textContent).toBe('Đánh dấu đã đọc tất cả|Cài đặt chat');
     expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo nhóm chat' })).toBeNull();
+  });
+});
+
+describe('ConversationList: ô tìm như Zalo (Tất cả · Liên hệ · Tin nhắn · File) và "Nhóm của tôi"', () => {
+  const api = chatApi as jest.Mocked<typeof chatApi>;
+  beforeEach(() => jest.clearAllMocks());
+
+  it('gõ từ 2 ký tự: hiện 4 tab; tab Tin nhắn ẩn phần Liên hệ và gọi tìm tin trên máy chủ (không dấu); xoá chữ thì về như cũ', async () => {
+    api.searchAllMessages.mockResolvedValue({ hits: [], hasMore: false, nextBefore: null });
+    api.searchAllFiles.mockResolvedValue({ hits: [], hasMore: false });
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    const box = screen.getByLabelText('Tìm người hoặc nhóm');
+    fireEvent.change(box, { target: { value: 'a' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+    fireEvent.change(box, { target: { value: 'thong bao' } });
+    expect(within(screen.getByRole('tablist', { name: 'Kết quả tìm kiếm' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tất cả', 'Liên hệ', 'Tin nhắn', 'File']);
+    await waitFor(() => expect(api.searchAllMessages).toHaveBeenCalledWith('thong bao', { before: null, limit: 20 }));
+    await waitFor(() => expect(api.searchAllFiles).toHaveBeenCalledWith('thong bao', { limit: 30 }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Tin nhắn' }));
+    await waitFor(() => expect(screen.getByText('Không tìm thấy tin nhắn phù hợp.')).toBeTruthy());
+    expect(screen.queryByText('Không tìm thấy người hoặc nhóm phù hợp.')).toBeNull();
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.queryByRole('tablist', { name: 'Kết quả tìm kiếm' })).toBeNull();
+  });
+
+  it('menu ⋯ "Nhóm của tôi (N)": số nhóm tải khi mở menu; bấm mở hộp danh sách nhóm', async () => {
+    api.myGroups.mockResolvedValue({ groups: [{ ...mockConversations.find((c) => c.kind === 'group'), title: 'Phòng Kỹ thuật' } as ChatConversationView], hiddenIds: [] });
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /Nhóm của tôi \(1\)/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('menuitem', { name: /Nhóm của tôi/ }));
+    await waitFor(() => expect(screen.getByText('Nhóm của tôi (1)')).toBeTruthy());
+    expect(screen.getByText('Phòng Kỹ thuật')).toBeTruthy();
   });
 });

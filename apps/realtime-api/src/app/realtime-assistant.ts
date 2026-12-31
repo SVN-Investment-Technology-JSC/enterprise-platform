@@ -1,3 +1,4 @@
+import { MESSAGE_FIELDS, messageCipher, type MessageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
 import {
   CORE_CHAT_MESSAGE_EVENT,
   WORKSPACE_CHAT_MESSAGE_CREATED,
@@ -10,8 +11,8 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import { notificationDeepLink, type NotificationRecord } from '@enterprise-platform/contracts-realtime';
-import { CONNECT_MESSAGE_SENT_EVENT } from '@enterprise-platform/contracts-connect';
-import { connectStaffPushText, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
+import { CONNECT_MESSAGE_SENT_EVENT, CONNECT_PARTNER_NOTICE_EVENT, parsePartnerNotice, partnerNoticeLink } from '@enterprise-platform/contracts-connect';
+import { connectStaffNotifies, connectStaffPushText, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 
@@ -90,7 +91,7 @@ export function assistantDeviceRoom(tenantId: string, deviceId: string): string 
 }
 
 /** Loại sự kiện (hàng đợi của realtime phải đăng ký) mà trợ lý cần ngoài `notification.delivery.v1`. */
-export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED] as const;
+export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED, CONNECT_PARTNER_NOTICE_EVENT] as const;
 
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (`workspace.chat.message.created`, `workspace.mention.created`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
@@ -219,16 +220,18 @@ export function draftsFromMissedCall(input: MissedCallInput, callerName: string)
 export const CONNECT_MESSAGE_EVENT = CONNECT_MESSAGE_SENT_EVENT;
 
 /**
- * Tin KHÁCH nhắn (hoặc thẻ cuộc gọi nhỡ của khách) → thông báo trợ lý loại `chat` (tin khách không lên chuông nên trợ lý báo ở đây, như chat nội bộ).
- * Người nhận do bên gọi tính (cùng người nhận với thông báo đẩy điện thoại: phụ trách, thành viên, được giao, Hộp thư chung; bỏ người tắt thông báo hội thoại).
- * Bấm mở `/dashboard#chat/<id>`: khung chat mở đúng hội thoại khách. Tin của nhân viên / tin hệ thống: không ai.
+ * Tin KHÁCH nhắn (hoặc thẻ cuộc gọi nhỡ của khách), và tin của đồng nghiệp trong NHÓM khách (`connectStaffNotifies`, như nhóm chat nội bộ) → thông báo trợ lý loại
+ * `chat` (tin Connect không lên chuông nên trợ lý báo ở đây, như chat nội bộ). Người nhận do bên gọi tính (cùng người nhận với thông báo đẩy điện thoại: phụ trách,
+ * thành viên, được giao, Hộp thư chung; bỏ người tắt thông báo hội thoại trừ khi được @nhắc). Bấm mở `/dashboard#chat/khach/<id>`: khung chat mở đúng hội thoại khách ở
+ * tab Khách hàng (kể cả hội thoại ở "Chờ nhận" không nằm trong danh sách "Của tôi"). Tin hệ thống, tin nhân viên trong hội thoại 1-1: không ai.
  */
 export function draftsFromConnect(event: IntegrationEventEnvelope, recipients: readonly string[]): DraftFor[] {
   const payload = parseConnectMessage(event.payload);
-  if (!payload || payload.senderType !== 'customer') return [];
+  if (!payload || !connectStaffNotifies(payload)) return [];
   const content = connectStaffPushText(payload);
-  const link = safeLink(`/dashboard#chat/${payload.conversationId}`) ?? FALLBACK_LINK;
-  return [...new Set(recipients.map((id) => id.toLowerCase()))].map((userId) => ({
+  const link = safeLink(`/dashboard#chat/khach/${payload.conversationId}`) ?? FALLBACK_LINK;
+  const sender = payload.senderId?.toLowerCase();
+  return [...new Set(recipients.map((id) => id.toLowerCase()))].filter((userId) => userId !== sender).map((userId) => ({
     userId,
     notice: {
       id: `x:${payload.messageId}`,
@@ -239,6 +242,29 @@ export function draftsFromConnect(event: IntegrationEventEnvelope, recipients: r
       occurredAt: event.occurredAt,
     },
   }));
+}
+
+/**
+ * Cầu nối tài khoản ERP (`connect.partner.notice`, tenant = công ty của người nhận): tin / thông báo ở hội thoại mình là KHÁCH của doanh nghiệp khác → thông báo trợ lý loại
+ * `chat` (chữ do doanh nghiệp kia dựng, đúng cài đặt ẩn xem trước). Bấm mở `/dashboard#chat/khach/p~<mã>~<id>`: trang chat của trợ lý mở đúng mục ngoài (không đổi app).
+ * Một mục cho mỗi (sự kiện gốc, người nhận).
+ */
+export function draftsFromPartnerNotice(event: IntegrationEventEnvelope): DraftFor[] {
+  const notice = parsePartnerNotice(event.payload);
+  if (!notice) return [];
+  return [
+    {
+      userId: notice.userId,
+      notice: {
+        id: `xp:${notice.sourceEventId}`,
+        category: 'chat' as const,
+        title: clip(notice.title, TITLE_MAX),
+        body: clip(notice.body, BODY_MAX),
+        link: safeLink(partnerNoticeLink(notice.tenantCode, notice.conversationId)) ?? FALLBACK_LINK,
+        occurredAt: event.occurredAt,
+      },
+    },
+  ];
 }
 
 /** Tin chat công việc / dự án và nhắc tên (`workspace.chat.message.created`, `workspace.mention.created`). */
@@ -291,7 +317,7 @@ export interface AssistantDeliveryDeps {
   readonly emitRemoved?: (tenantId: string, userId: string, removal: AssistantNoticeRemoval) => Promise<void>;
   readonly actorName: (tenantId: string, userId: string) => Promise<string>;
   /**
-   * Nhân viên được báo khi khách nhắn (gói `connect.message.sent` gốc): cùng luật với thông báo đẩy điện thoại. Vắng thì trợ lý không báo tin khách.
+   * Nhân viên được báo một tin Connect (gói `connect.message.sent` gốc): cùng luật với thông báo đẩy điện thoại. Vắng thì trợ lý không báo tin khách.
    */
   readonly connectRecipients?: (tenantId: string, payload: unknown) => Promise<readonly string[]>;
   /** Mã (chữ thường) người thấy mọi dự án của công ty: quản trị tenant hoặc giữ `workspace.project.admin`. Vắng thì không cộng ai. */
@@ -370,10 +396,11 @@ export class RealtimeAssistantDelivery {
   private async drafts(event: IntegrationEventEnvelope): Promise<DraftFor[]> {
     if (event.type === 'notification.delivery.v1') return draftsFromBell(event);
     if (event.type === CORE_CHAT_MESSAGE_EVENT) return draftsFromChat(event);
+    if (event.type === CONNECT_PARTNER_NOTICE_EVENT) return draftsFromPartnerNotice(event);
     if (event.type === CONNECT_MESSAGE_EVENT) {
-      // Chỉ tin của KHÁCH; hỏi người nhận (truy vấn DB) sau khi đã lọc để tin nhân viên không tốn gì.
+      // Chỉ tin báo nhân viên (của khách; của đồng nghiệp trong nhóm khách); hỏi người nhận (truy vấn DB) sau khi đã lọc để tin không báo ai không tốn gì.
       const parsed = parseConnectMessage(event.payload);
-      if (!parsed || parsed.senderType !== 'customer' || !this.deps.connectRecipients) return [];
+      if (!parsed || !connectStaffNotifies(parsed) || !this.deps.connectRecipients) return [];
       return draftsFromConnect(event, await this.deps.connectRecipients(event.tenantId, event.payload));
     }
     if (event.type === WORKSPACE_CHAT_MESSAGE_CREATED || event.type === WORKSPACE_MENTION_CREATED) {
@@ -455,7 +482,17 @@ export class PostgresAssistantInbox implements AssistantInbox {
   async add(tenantId: string, userId: string, notice: DraftNotice): Promise<boolean> {
     const pool = await this.pool(tenantId);
     try {
-      const values = [notice.id, userId, notice.category, notice.title, notice.body, notice.link, notice.occurredAt];
+      // Tiêu đề/nội dung ghi bản mã khi tenant bật mã hoá (docs/ma-hoa-tin-nhan.md); chuỗi đã cắt theo trần cũ trước khi mã hoá.
+      const cipher = await messageCipher(pool);
+      const values = [
+        notice.id,
+        userId,
+        notice.category,
+        cipher.seal(NOTICE_TITLE, notice.title),
+        cipher.seal(NOTICE_BODY, notice.body),
+        notice.link,
+        notice.occurredAt,
+      ];
       const result = await pool
         .query(
           `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at, source_id)
@@ -520,10 +557,22 @@ export class PostgresAssistantInbox implements AssistantInbox {
           ORDER BY created_at DESC LIMIT $3`,
         [userId, BACKFILL_DAYS, BACKFILL_LIMIT],
       );
-      // Cũ trước, mới sau: số thứ tự trong hộp tăng theo thời gian.
+      // Cũ trước, mới sau: số thứ tự trong hộp tăng theo thời gian. Chuông có thể đã mã hoá: giải mã rồi ghi lại bản mã của hộp.
+      const cipher = await messageCipher(pool);
       const rows = bells.rows
         .reverse()
-        .map((row) => ({ row, notice: bellNotice({ id: row.id, title: row.title, body: row.body ?? '', deepLink: row.deep_link ?? undefined }, iso(row.created_at) ?? new Date().toISOString()) }))
+        .map((row) => ({
+          row,
+          notice: bellNotice(
+            {
+              id: row.id,
+              title: cipher.open(MESSAGE_FIELDS.notificationTitle, row.title),
+              body: cipher.open(MESSAGE_FIELDS.notificationBody, row.body ?? ''),
+              deepLink: row.deep_link ?? undefined,
+            },
+            iso(row.created_at) ?? new Date().toISOString(),
+          ),
+        }))
         .filter((entry): entry is { row: (typeof bells.rows)[number]; notice: DraftNotice } => Boolean(entry.notice));
       if (rows.length === 0) return 0;
       const result = await pool.query(
@@ -536,8 +585,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
         [
           userId,
           rows.map((entry) => stableUuid(entry.notice.id)),
-          rows.map((entry) => entry.notice.title),
-          rows.map((entry) => entry.notice.body),
+          rows.map((entry) => cipher.seal(NOTICE_TITLE, entry.notice.title)),
+          rows.map((entry) => cipher.seal(NOTICE_BODY, entry.notice.body)),
           rows.map((entry) => entry.notice.link),
           rows.map((entry) => entry.notice.occurredAt),
           rows.map((entry) => entry.notice.sourceId ?? null),
@@ -580,7 +629,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
       // Chưa có mốc: lấy mới nhất, bỏ phần dư ở ĐẦU (cũ nhất); có mốc: bỏ phần dư ở CUỐI (còn mục mới hơn nữa).
       const hasMore = rows.rows.length > size;
       const page = hasMore ? (after ? rows.rows.slice(0, size) : rows.rows.slice(1)) : rows.rows;
-      return { items: page.map(toNotice), hasMore: Boolean(after) && hasMore };
+      const cipher = await messageCipher(pool);
+      return { items: page.map((row) => toNotice(row, cipher)), hasMore: Boolean(after) && hasMore };
     } catch (error) {
       const failure = error as { code?: string; message?: string } | null;
       // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
@@ -629,7 +679,8 @@ export class PostgresAssistantInbox implements AssistantInbox {
         [userId, pivot, category ?? null, size + 1],
       );
       const hasMore = rows.rows.length > size;
-      return { items: rows.rows.slice(0, size).reverse().map(toNotice), hasMore };
+      const cipher = await messageCipher(pool);
+      return { items: rows.rows.slice(0, size).reverse().map((row) => toNotice(row, cipher)), hasMore };
     } catch (error) {
       const failure = error as { code?: string; message?: string } | null;
       // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
@@ -734,12 +785,16 @@ export function stableUuid(id: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-function toNotice(row: Row): AssistantNotice {
+/** Cột (AAD) tiêu đề/nội dung của hộp thông báo trợ lý. */
+const NOTICE_TITLE = MESSAGE_FIELDS.desktopNoticeTitle;
+const NOTICE_BODY = MESSAGE_FIELDS.desktopNoticeBody;
+
+function toNotice(row: Row, cipher: MessageCipher): AssistantNotice {
   return {
     id: row.id,
     category: row.category,
-    title: row.title,
-    body: row.body,
+    title: cipher.open(NOTICE_TITLE, row.title),
+    body: cipher.open(NOTICE_BODY, row.body),
     link: row.link,
     occurredAt: new Date(row.occurred_at).toISOString(),
     alert: false,

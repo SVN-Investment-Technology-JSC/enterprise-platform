@@ -29,10 +29,21 @@ describe('Menu cuộc trò chuyện của khách', () => {
     expect(muted.find((item) => item.id === 'unread')?.label).toBe('Đánh dấu đã đọc');
   });
 
-  it('nhóm: không có tên gợi nhớ; Rời nhóm cho thành viên, Giải tán chỉ trưởng nhóm; nhóm đã giải tán thì không còn hai mục này', () => {
-    const group = { ...(base as object), kind: 'group', title: 'Nhóm A' };
-    expect(labels(customerConversationMenu(group as never, handlers()))).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại', 'Rời nhóm']);
-    expect(labels(customerConversationMenu({ ...group, myRole: 'owner' } as never, handlers())).slice(-2)).toEqual(['Rời nhóm', 'Giải tán nhóm']);
+  it('nhóm (đúng thứ tự chuẩn mục 4): không có tên gợi nhớ; Đổi tên nhóm khi được đổi; Rời nhóm cho thành viên, Giải tán chỉ trưởng nhóm, Xoá hội thoại cuối; nhóm đã giải tán thì không còn các mục này', () => {
+    const group = { ...(base as object), kind: 'group', title: 'Nhóm A', groupSettings: { membersEditInfo: false } };
+    expect(labels(customerConversationMenu(group as never, handlers()))).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Xoá hội thoại']);
+    expect(labels(customerConversationMenu({ ...group, myRole: 'owner' } as never, { ...handlers(), onRenameGroup: jest.fn() }))).toEqual([
+      'Ghim hội thoại',
+      'Đánh dấu chưa đọc',
+      'Đổi tên nhóm',
+      'Tắt thông báo',
+      'Ẩn trò chuyện',
+      'Xoá lịch sử trò chuyện',
+      'Rời nhóm',
+      'Giải tán nhóm',
+      'Xoá hội thoại',
+    ]);
+    expect(labels(customerConversationMenu({ ...group, myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z' } as never, { ...handlers(), onRenameGroup: jest.fn() }))).not.toContain('Đổi tên nhóm');
     expect(labels(customerConversationMenu({ ...group, myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z' } as never, handlers()))).not.toContain('Rời nhóm');
   });
 

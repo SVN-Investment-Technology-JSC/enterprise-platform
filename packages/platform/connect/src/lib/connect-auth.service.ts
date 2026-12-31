@@ -44,6 +44,7 @@ import { asInviteShortCode, currentInviteShortCodeIssuer, limitShortCodeUse } fr
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
 import { connectRoutePath, isPersonalTenant, personalRouteAllowed } from './connect-personal-space.js';
 import { EMPTY_PORTAL_THEME, PortalThemeCache } from './connect-theme.js';
+import { isPartnerUrl, partnerPrincipalOf } from './connect-partner-request.js';
 
 const TENANT_REFRESH_PREFIX = 'rt1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -922,6 +923,11 @@ export class ConnectAuthService {
 
   /** Khách theo TENANT từ thẻ (Bearer `cx1.` hoặc cookie `ep_connect`). Thẻ danh tính, thẻ nhân viên hay thẻ lạ đều bị từ chối. */
   async principal(request: Request): Promise<CustomerPrincipal> {
+    // Cầu nối tài khoản ERP (`/api/platform/v1/connect/partner/<mã-dn>/...`): `ConnectPartnerRouter` đã xác thực NHÂN VIÊN và dựng principal của doanh nghiệp đó ở máy chủ
+    // (phiên khách thật trong DB của doanh nghiệp). Đường cầu nối KHÔNG BAO GIỜ nhận thẻ khách của client.
+    const bridged = partnerPrincipalOf(request);
+    if (bridged) return bridged;
+    if (isPartnerUrl(request.originalUrl)) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     const cookie = request.cookies?.[CUSTOMER_ACCESS_COOKIE] as string | undefined;
     const claims = this.tokens.verify(customerTokenFrom(request.headers.authorization, cookie));
     if (!claims) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
@@ -949,6 +955,7 @@ export class ConnectAuthService {
 
   /** Danh tính từ thẻ (Bearer `cid1.` hoặc cookie `ep_connect_id`). Thẻ này KHÔNG đọc được dữ liệu của bất kỳ tenant nào. */
   async identityPrincipal(request: Request): Promise<IdentityPrincipal> {
+    if (partnerPrincipalOf(request) || isPartnerUrl(request.originalUrl)) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     const cookie = request.cookies?.[IDENTITY_ACCESS_COOKIE] as string | undefined;
     const claims = this.identityTokens.verify(identityTokenFrom(request.headers.authorization, cookie));
     if (!claims) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
@@ -959,6 +966,8 @@ export class ConnectAuthService {
 
   /** Request ghi dùng cookie phải kèm `x-connect-csrf` khớp cookie `ep_connect_csrf`; Bearer (app) miễn. */
   requireCsrf(request: Request): void {
+    // Cầu nối tài khoản ERP: chống giả mạo của NHÂN VIÊN (`x-csrf-token`) đã kiểm ở `ConnectPartnerRouter` cho mọi request ghi.
+    if (partnerPrincipalOf(request)) return;
     const authorization = request.headers.authorization;
     if (authorization?.startsWith('Bearer ') && authorization.slice(7).trim().length > 0) return;
     const header = request.headers[CUSTOMER_CSRF_HEADER];

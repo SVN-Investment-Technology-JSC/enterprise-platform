@@ -1,6 +1,6 @@
 export * from './lib/connect-api';
 export * from './lib/connect-thread';
-export { CustomerPortalApp, deviceKind, openAppHref, type PortalView } from './lib/customer-app';
+export { CustomerPortalApp, deviceKind, erpAcceptHref, openAppHref, type PortalView } from './lib/customer-app';
 // Vỏ cổng khách theo mẫu (phần W1): chỗ cắm cho các phần khác, ngôn ngữ, cài đặt, máy khách account/*.
 export { CUSTOMER_OPEN_ORDER_EVENT, customerOrderIdFromPath, openCustomerOrder, useCustomerPortal, type CustomerNewMenuItem, type CustomerPortalSlots, type CustomerPortalValue } from './lib/customer-portal-context';
 // Chỗ cắm của thao tác tin nhắn (W2): bảng chọn theo ký tự gợi mở ở ô soạn, mục thêm ở ô tìm của khách.
@@ -14,7 +14,7 @@ export { CxAvatar, CxTopBar, CxEmpty } from './lib/customer-shell';
 export { CustomerCompanyTheme, CxThemeProvider, CxThemeScope, cxThemeStyle, cxThemeVars, usePortalTheme } from './lib/customer-theme';
 export { ConnectChatTabRegistrar } from './lib/chat-tab';
 // Trang Khách hàng cũ (`/customers`) đã bỏ: đường cũ chuyển về khung Tin nhắn › Khách hàng (`#chat/khach[/<id>]`), bảng điều khiển CRM `#khach-crm/<id>`.
-export { crmBoardHash, customerChatHash, legacyCustomersTarget, openCustomerChat } from './lib/customer-chat-link';
+export { crmBoardHash, customerChatHash, legacyCustomersTarget, openCustomerChat, partnerChatHash } from './lib/customer-chat-link';
 export { CUSTOMER_FILTERS, type CustomerFilter } from './lib/customer-filter';
 export { registerConnectCallHandler, type ConnectCallHandler, type ConnectCallMode, type ConnectCallRequest } from './lib/call-slot';
 // Gọi thoại/video khách ↔ nhân viên (nhánh feat/connect-goi-khach): cổng khách gắn <ConnectCustomerCalls /> một lần; nút gọi của nhân viên tự đăng ký khi nạp gói.
@@ -62,3 +62,6 @@ export { AddFriendSheet, FriendsSection } from './lib/personal/friends-section';
 export { PersonalDiary } from './lib/personal/personal-diary';
 export { PersonalInviteLanding } from './lib/personal/personal-invite';
 export { forgetPersonalSession, onPersonalSession, personalAdminApi, personalApi, personalSession } from './lib/personal/personal-api';
+// Tài khoản ERP là khách của doanh nghiệp khác (docs/connect-tai-khoan-erp.md): trang nhận lời mời `/connect/nhan-loi-moi`, khung chat phía khách trong ERP, "Nhập link mời".
+export { PartnerAcceptPage, PartnerChatThread, PartnerJoinDialog, PartnerScope, partnerJoinTarget, readPendingAccept } from './lib/partner-chat';
+export { partnerApi, partnerJson } from './lib/partner-api';

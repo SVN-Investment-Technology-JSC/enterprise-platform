@@ -46,6 +46,21 @@ describe('thẻ vào phòng LiveKit', () => {
   });
 });
 
+describe('thẻ của khách ERP Connect (external)', () => {
+  it('được phát mọi nguồn như nhân viên (micro, camera, chia sẻ màn hình kèm tiếng màn hình) nhưng không tự đổi tên/metadata, không quản trị phòng', async () => {
+    const config = liveKitConfig(ENV)!;
+    const jwt = await createCallToken(config, { roomName: 'ep-t1-c1', identity: 'cust-1', name: 'Khách', ttlSeconds: 600, external: true });
+    const claims = await new TokenVerifier(config.apiKey, config.apiSecret).verify(jwt);
+    expect(claims.video).toMatchObject({ roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true });
+    // Không giới hạn nguồn (canPublishSources rỗng = mọi nguồn) → khách chia sẻ màn hình được như nội bộ.
+    // Kiểu khai báo là enum TrackSource, thẻ thật mang chuỗi ('screen_share'...): so như giá trị bất kỳ.
+    const sources: readonly unknown[] = claims.video?.canPublishSources ?? [];
+    expect(sources.length === 0 || ['screen_share', 'screen_share_audio'].every((source) => sources.includes(source))).toBe(true);
+    expect(claims.video?.canUpdateOwnMetadata).toBeFalsy();
+    expect(claims.video?.roomAdmin).toBeFalsy();
+  });
+});
+
 describe('quản trị phòng qua API LiveKit', () => {
   const config = liveKitConfig(ENV)!;
 

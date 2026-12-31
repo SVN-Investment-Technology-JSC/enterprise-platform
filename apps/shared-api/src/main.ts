@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import type { IncomingMessage } from 'node:http';
 import { SharedApiModule } from './app/shared-api.module';
+import { applyTrustProxy, auditTrail } from '@enterprise-platform/platform-module-access';
 
 const FILE_PROXY_ROUTE = /\/v1\/files\/[^/?#]+$/;
 
@@ -24,6 +25,9 @@ async function bootstrap() {
   app.useBodyParser('json', { type: bodyOf(/^application\/json\s*(;|$)/i) });
   app.useBodyParser('urlencoded', { extended: true, type: bodyOf(/^application\/x-www-form-urlencoded\s*(;|$)/i) });
   app.use(cookieParser());
+  // IP thật của người dùng sau proxy + nhật ký hoạt động (docs/nhat-ky-hoat-dong.md).
+  applyTrustProxy(app);
+  app.use(auditTrail({ service: 'shared-api', moduleKey: 'shared' }));
   app.enableShutdownHooks();
   const globalPrefix = 'api/shared';
   app.setGlobalPrefix(globalPrefix);

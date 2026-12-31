@@ -98,10 +98,10 @@ describe('WorkThreadView: nhắc hẹn trong trao đổi công việc', () => {
     expect(adapterOf).toHaveBeenCalledWith('p1', 'project');
   });
 
-  it('menu của một tin có "Nhắc về tin này"', async () => {
+  it('menu của một tin có "Nhắc hẹn"', async () => {
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     const text = await screen.findByText('Ai gửi chứng từ chưa?');
     fireEvent.contextMenu(text);
-    expect(await screen.findByRole('menuitem', { name: 'Nhắc về tin này' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: /Nhắc hẹn/ })).toBeTruthy();
   });
 });

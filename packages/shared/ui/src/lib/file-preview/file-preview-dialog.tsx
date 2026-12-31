@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useContextMenuSection } from '../context-menu/context-menu-fallback';
 import { getDesktopHost, logToHost } from '../desktop-assistant/desktop-bridge';
 import { SheetPreview } from '../sheet/sheet-preview';
 import { parseCsvGrid, readWorkbookPreview, type SheetSource } from '../sheet/spreadsheet-preview';
@@ -287,6 +288,10 @@ export interface PreviewAction {
   readonly icon?: ReactNode;
   readonly onSelect: (file: PreviewFile) => void;
   readonly closes?: boolean;
+  /** Chỉ hiện với tệp thoả điều kiện (ví dụ chat: "Xem tin nhắn gốc" khi biết tin chứa tệp); vắng là luôn hiện. */
+  readonly visible?: (file: PreviewFile) => boolean;
+  /** Có thêm trong menu chuột phải của khung xem (đầu khung và nội dung, trừ khung PDF của trình duyệt). */
+  readonly contextMenu?: boolean;
 }
 
 /** Tuỳ chọn của {@link useFilePreview}: như {@link PreviewOptions} và thêm các nút thao tác ở đầu khung. */
@@ -342,6 +347,7 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
   const zoomableRef = useRef(zoomable);
   zoomableRef.current = zoomable;
   const fileId = file?.id;
+  const contextMenu = useContextMenuSection('Thao tác với tệp');
 
   // Mỗi tệp mở ở 100% (loại nội dung do PreviewBody của tệp đó báo lại khi tải xong).
   useEffect(() => {
@@ -435,6 +441,12 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
 
   const count = files.length;
   const size = formatSize(file.sizeBytes);
+  const shownActions = (actions ?? []).filter((action) => !action.visible || action.visible(file));
+  const menuActions = shownActions.filter((action) => action.contextMenu);
+  const runAction = (action: PreviewAction) => {
+    action.onSelect(file);
+    if (action.closes) onClose();
+  };
 
   return createPortal(
     <div
@@ -455,6 +467,15 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
         aria-label={`Xem trước ${file.fileName}`}
         tabIndex={-1}
         onKeyDown={trapFocus}
+        onContextMenu={
+          menuActions.length > 0
+            ? (event) =>
+                contextMenu.onContextMenu(event, () => ({
+                  id: 'file-preview',
+                  items: menuActions.map((action) => ({ id: `preview-${action.key}`, label: action.label, icon: action.icon, onSelect: () => runAction(action) })),
+                }))
+            : undefined
+        }
       >
         <div className={styles.head}>
           <div className={styles.title}>
@@ -513,17 +534,14 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
           >
             {maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </button>
-          {actions?.map((action) => (
+          {shownActions.map((action) => (
             <button
               key={action.key}
               type="button"
               className={styles.btn}
               title={action.label}
               aria-label={action.label}
-              onClick={() => {
-                action.onSelect(file);
-                if (action.closes) onClose();
-              }}
+              onClick={() => runAction(action)}
             >
               {action.icon}
               <span className={styles.btnLabel}>{action.label}</span>
@@ -554,6 +572,7 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
         <div ref={bodyRef} className={styles.body} data-zoom-scroll="">
           <PreviewBody key={file.id} file={file} resolveTicket={resolveTicket} onDownload={onDownload} convertOffice={convertOffice} zoom={zoom} onKind={setKind} />
         </div>
+        {contextMenu.element}
       </div>
     </div>,
     document.body,

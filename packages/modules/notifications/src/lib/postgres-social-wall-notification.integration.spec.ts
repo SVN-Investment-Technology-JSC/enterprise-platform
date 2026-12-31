@@ -48,7 +48,7 @@ integration('Thông báo bài mới trên Tường công ty (PostgreSQL)', () =>
   afterAll(async () => {
     await pool?.end();
     if (!/^notification_test_[a-f0-9]{32}$/.test(databaseName)) throw new Error('Unsafe test database name');
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     await admin?.end();
   });
 

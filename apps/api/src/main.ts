@@ -7,6 +7,8 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { AuditService } from '@enterprise-platform/platform-identity';
+import { auditTrail, BufferedAuditSink } from '@enterprise-platform/platform-module-access';
 import { AppModule } from './app/app.module';
 
 async function bootstrap() {
@@ -31,6 +33,16 @@ async function bootstrap() {
           : trustProxy,
   );
   app.use(cookieParser());
+  // Nhật ký hoạt động (docs/nhat-ky-hoat-dong.md): api nền tảng ghi thẳng trong tiến trình (không gửi HTTP vòng về chính nó).
+  const audit = app.get(AuditService);
+  app.use(auditTrail({
+    service: 'api',
+    moduleKey: 'platform',
+    moduleOf: apiAuditModule,
+    sink: new BufferedAuditSink(async (events) => {
+      await audit.ingest({ events });
+    }),
+  }));
   app.enableShutdownHooks();
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
@@ -39,6 +51,20 @@ async function bootstrap() {
   Logger.log(
     `Application is running on: http://localhost:${port}/${globalPrefix}`,
   );
+}
+
+/** Phân hệ của một đường dẫn trên api nền tảng (phục vụ nhiều phân hệ). */
+function apiAuditModule(route: string): string | null {
+  const match = /^\/api\/(platform|connect)\/v\d+\/([^/]+)/.exec(route);
+  if (!match) return null;
+  if (match[1] === 'connect') return 'connect';
+  const segment = match[2] ?? '';
+  const map: Record<string, string> = {
+    chat: 'chat', connect: 'connect', mail: 'mail', calendar: 'calendar', reports: 'report', report: 'report', brand: 'brand', audit: 'audit',
+    'assistant-identity': 'assistant', users: 'identity', 'tenant-users': 'identity', roles: 'identity', permissions: 'identity',
+    'data-scopes': 'identity', organization: 'identity', 'organization-nodes': 'identity', people: 'identity', authorization: 'identity',
+  };
+  return map[segment] ?? 'platform';
 }
 
 bootstrap();

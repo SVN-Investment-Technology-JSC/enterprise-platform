@@ -14,7 +14,10 @@ import {
   type ConnectWorkLinkView,
   type ConnectWorkSettings,
 } from '@enterprise-platform/contracts-connect';
+import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { previewSet, sealMessageBody } from './connect-crypto.js';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` dùng ở đây (pool, client trong giao dịch, hoặc pool của worker). */
 export interface WorkDb {
@@ -23,16 +26,15 @@ export interface WorkDb {
 
 /** DB tenant đã chạy migration core 0077 chưa (bảng liên kết). Đọc danh mục nên không làm hỏng giao dịch. */
 export async function workLinksReady(db: WorkDb): Promise<boolean> {
-  const result = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.work_links')::text AS relation`);
-  return Boolean(result.rows[0]?.relation);
+  return schemaReady(db, `SELECT to_regclass('connect_schema.work_links')::text AS relation`);
 }
 
 /** Cột `messages.erp_card` (0071) có chưa: chưa có thì không gửi được thẻ (vẫn tạo bản ghi + liên kết). */
 export async function erpCardReady(db: WorkDb): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'erp_card') AS ready`,
   );
-  return Boolean(result.rows[0]?.ready);
 }
 
 /* ------------------------------------------------------------------- Cài đặt ------------------------------------------------------------------- */
@@ -242,16 +244,18 @@ export async function insertErpCardMessage(
   input: { conversationId: string; senderType: 'staff' | 'system'; senderId: string | null; senderName: string; card: ConnectErpCard; replyToId?: string | null },
 ): Promise<{ id: string; createdAt: Date }> {
   const body = erpCardFallback(input.card);
+  const cipher = await messageCipher(db);
   const row = (
     await db.query<{ id: string; created_at: Date }>(
       `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, erp_card, reply_to_id)
        VALUES ($1, $2, $3, $4, $5, 'erp_card', $6::jsonb, $7) RETURNING id, created_at`,
-      [input.conversationId, input.senderType, input.senderId, input.senderName.slice(0, 80), body, JSON.stringify(input.card), input.replyToId ?? null],
+      [input.conversationId, input.senderType, input.senderId, input.senderName.slice(0, 80), sealMessageBody(cipher, body, 'erp_card').body, JSON.stringify(input.card), input.replyToId ?? null],
     )
   ).rows[0];
+  const preview = previewSet(cipher, body, 3);
   await db.query(
-    `UPDATE connect_schema.conversations SET last_message_at = $2, last_message_preview = $3, updated_at = now() WHERE id = $1`,
-    [input.conversationId, row.created_at, body.slice(0, 200)],
+    `UPDATE connect_schema.conversations SET last_message_at = $2, ${preview.sql}, updated_at = now() WHERE id = $1`,
+    [input.conversationId, row.created_at, ...preview.values],
   );
   return { id: row.id, createdAt: row.created_at };
 }
@@ -260,7 +264,7 @@ export async function insertErpCardMessage(
 export async function updateErpCardMessage(db: WorkDb, messageId: string, card: ConnectErpCard): Promise<boolean> {
   const result = await db.query(
     `UPDATE connect_schema.messages SET erp_card = $2::jsonb, body = $3, updated_at = now() WHERE id = $1 AND kind = 'erp_card'`,
-    [messageId, JSON.stringify(card), erpCardFallback(card)],
+    [messageId, JSON.stringify(card), sealMessageBody(await messageCipher(db), erpCardFallback(card), 'erp_card').body],
   );
   return (result.rowCount ?? 0) > 0;
 }
@@ -268,16 +272,18 @@ export async function updateErpCardMessage(db: WorkDb, messageId: string, card: 
 /** Tin hệ thống ("bot báo vào chat"): người gửi là hệ thống, tên là tên công ty. */
 export async function insertSystemLine(db: WorkDb, conversationId: string, text: string, senderName: string, event: Record<string, unknown>): Promise<{ id: string }> {
   const body = text.slice(0, 1000);
+  const cipher = await messageCipher(db);
   const row = (
     await db.query<{ id: string; created_at: Date }>(
       `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, system_event)
        VALUES ($1, 'system', NULL, $2, $3, 'system', $4::jsonb) RETURNING id, created_at`,
-      [conversationId, senderName.slice(0, 80), body, JSON.stringify(event)],
+      [conversationId, senderName.slice(0, 80), sealMessageBody(cipher, body, 'system').body, JSON.stringify(event)],
     )
   ).rows[0];
+  const preview = previewSet(cipher, body, 3);
   await db.query(
-    `UPDATE connect_schema.conversations SET last_message_at = $2, last_message_preview = $3, updated_at = now() WHERE id = $1`,
-    [conversationId, row.created_at, body.slice(0, 200)],
+    `UPDATE connect_schema.conversations SET last_message_at = $2, ${preview.sql}, updated_at = now() WHERE id = $1`,
+    [conversationId, row.created_at, ...preview.values],
   );
   return { id: row.id };
 }

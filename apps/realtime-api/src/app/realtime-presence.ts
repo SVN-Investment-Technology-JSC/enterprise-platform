@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
-import type { PresenceSignal, PresenceSnapshot, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { PRESENCE_KEYS, type PresenceSignal, type PresenceSnapshot, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { createClient } from 'redis';
 
 /**
@@ -56,12 +56,8 @@ export const DESKTOP_CHAT_SOCKET_PREFIX = 'desktop-chat:';
  */
 export const DESKTOP_CALL_SOCKET_PREFIX = `${DESKTOP_CHAT_SOCKET_PREFIX}calls:`;
 
-const keys = {
-  online: (tenantId: string) => `enterprise:presence:${tenantId}:online`,
-  lastSeen: (tenantId: string) => `enterprise:presence:${tenantId}:last-seen`,
-  sockets: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:user:${userId}`,
-  looking: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:look:${userId}`,
-};
+/** Khoá dùng chung với api (api đọc trạng thái trực tuyến cho chat với khách): `PRESENCE_KEYS` của contracts-realtime. */
+const keys = PRESENCE_KEYS;
 
 /**
  * Hạn của một lần báo "đang nhìn": trang gửi lại mỗi 30 giây khi còn nhìn; quá hạn thì coi như không nhìn (trợ lý báo). Phải lớn hơn
@@ -170,6 +166,58 @@ export class RedisPresenceStore implements PresenceStore {
   }
 }
 
+/**
+ * Ai của một doanh nghiệp đã bật "Ẩn trạng thái hoạt động" (`chat_schema.user_settings.hide_presence`, migration core 0094). Người trong danh sách không có trong
+ * ảnh chụp trạng thái và không có tín hiệu vào/rời mạng (với đồng nghiệp), không hiện là khách trực tuyến ở doanh nghiệp khác (liên kết ERP).
+ */
+export interface PresenceHiddenSource {
+  hidden(tenantId: string): Promise<ReadonlySet<string>>;
+  /** Quên bản nhớ tạm của doanh nghiệp (vừa có người đổi cài đặt). */
+  invalidate(tenantId: string): void;
+}
+
+interface QueryablePool {
+  query<R extends Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: R[] }>;
+}
+
+/** Đọc thẳng DB của doanh nghiệp, nhớ tạm 60 giây. Lỗi DB: dùng bản cũ (nếu có), không thì coi như không ai ẩn. Chưa có bảng/cột: không ai ẩn. */
+export class PostgresPresenceHidden implements PresenceHiddenSource {
+  private readonly cache = new Map<string, { readonly at: number; readonly users: ReadonlySet<string> }>();
+
+  constructor(
+    private readonly poolFor: (tenantId: string) => Promise<QueryablePool>,
+    private readonly ttlMs = 60_000,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async hidden(tenantId: string): Promise<ReadonlySet<string>> {
+    const cached = this.cache.get(tenantId);
+    if (cached && this.now() - cached.at < this.ttlMs) return cached.users;
+    try {
+      const pool = await this.poolFor(tenantId);
+      const ready = (await pool.query<{ ready: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'chat_schema' AND table_name = 'user_settings' AND column_name = 'hide_presence') AS ready`,
+      )).rows[0]?.ready;
+      const users = ready
+        ? new Set((await pool.query<{ user_id: string }>(`SELECT user_id::text AS user_id FROM chat_schema.user_settings WHERE hide_presence`)).rows.map((row) => row.user_id.toLowerCase()))
+        : new Set<string>();
+      this.cache.set(tenantId, { at: this.now(), users });
+      return users;
+    } catch {
+      return cached?.users ?? new Set<string>();
+    }
+  }
+
+  invalidate(tenantId: string): void {
+    this.cache.delete(tenantId);
+  }
+}
+
+const NO_HIDDEN: PresenceHiddenSource = { hidden: async () => new Set<string>(), invalidate: () => undefined };
+
+/** Không gian của khách ERP Connect (`connect:<tenant>`): danh sách ẩn của nhân viên không áp ở đây. */
+const isCustomerSpace = (space: string): boolean => space.startsWith('connect:');
+
 type Schedule = (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
 type Repeat = (callback: () => void, intervalMs: number) => ReturnType<typeof setInterval>;
 
@@ -193,6 +241,7 @@ export class RealtimePresence {
     private readonly offlineGraceMs = 8_000,
     private readonly schedule: Schedule = setTimeout,
     private readonly repeat: Repeat = setInterval,
+    private readonly hiddenUsers: PresenceHiddenSource = NO_HIDDEN,
   ) {}
 
   attach(emit: (tenantId: string, event: RealtimeEventEnvelope) => Promise<void>): void {
@@ -226,8 +275,17 @@ export class RealtimePresence {
     const member = options.desktopChat
       ? `${options.desktopCalls ? DESKTOP_CALL_SOCKET_PREFIX : DESKTOP_CHAT_SOCKET_PREFIX}${socketId}`
       : socketId;
-    const entry: PresenceEntry = { tenantId: principal.tenantId, userId: principal.userId, socketId: member };
-    this.local.set(socketId, entry);
+    await this.track(principal.tenantId, principal.userId, socketId, member);
+  }
+
+  /**
+   * Ghi một kết nối vào "không gian" trạng thái `space` (id công ty với nhân viên; `connect:<tenant>` với khách ERP Connect, xem `connectPresenceSpace`). `localKey` là
+   * khoá để {@link disconnected} bỏ đúng kết nối này (một socket nhân viên có thể là khách ở nhiều doanh nghiệp: mỗi doanh nghiệp một khoá).
+   */
+  async track(space: string, userId: string, localKey: string, member: string = localKey): Promise<void> {
+    if (!this.enabled) return;
+    const entry: PresenceEntry = { tenantId: space, userId, socketId: member };
+    this.local.set(localKey, entry);
     const now = this.now();
     const live = await this.store.addSocket(entry.tenantId, entry.userId, member, now + this.ttlMs, now);
     if (live === 1) await this.announce(entry.tenantId, { userId: entry.userId, online: true, lastSeenAt: null });
@@ -291,9 +349,35 @@ export class RealtimePresence {
     return (await this.store.liveDesktopCallSockets(tenantId, userId, this.now())) > 0;
   }
 
-  snapshot(tenantId: string): Promise<PresenceSnapshot> {
-    if (!this.enabled) return Promise.resolve({ online: [], lastSeen: {} });
-    return this.store.snapshot(tenantId, this.now());
+  /** Ảnh chụp cho đồng nghiệp: bỏ người đã bật "Ẩn trạng thái hoạt động" (không trực tuyến, không "lần cuối"). */
+  async snapshot(tenantId: string): Promise<PresenceSnapshot> {
+    if (!this.enabled) return { online: [], lastSeen: {} };
+    const [raw, hidden] = await Promise.all([this.store.snapshot(tenantId, this.now()), this.hiddenUsers.hidden(tenantId)]);
+    if (hidden.size === 0) return raw;
+    const lastSeen: Record<string, string> = {};
+    for (const [userId, at] of Object.entries(raw.lastSeen)) if (!hidden.has(userId.toLowerCase())) lastSeen[userId] = at;
+    return { online: raw.online.filter((userId) => !hidden.has(userId.toLowerCase())), lastSeen };
+  }
+
+  /** Người này đã bật "Ẩn trạng thái hoạt động"? */
+  async isHidden(tenantId: string, userId: string): Promise<boolean> {
+    return (await this.hiddenUsers.hidden(tenantId)).has(userId.toLowerCase());
+  }
+
+  /**
+   * Một người vừa bật/tắt "Ẩn trạng thái hoạt động" (sự kiện `core.presence.privacy-changed`): làm mới danh sách và báo đồng nghiệp ngay. Bật ẩn = như vừa rời mạng,
+   * không kèm "lần cuối"; tắt ẩn = trạng thái thật (đang trực tuyến, hoặc lần cuối còn kết nối).
+   */
+  async privacyChanged(tenantId: string, userId: string, hidden: boolean): Promise<void> {
+    if (!this.enabled) return;
+    this.hiddenUsers.invalidate(tenantId);
+    if (hidden) {
+      await this.announceNow(tenantId, { userId, online: false, lastSeenAt: null });
+      return;
+    }
+    const online = (await this.store.liveSockets(tenantId, userId, this.now())) > 0;
+    const lastSeenAt = online ? null : ((await this.store.snapshot(tenantId, this.now())).lastSeen[userId] ?? null);
+    await this.announceNow(tenantId, { userId, online, lastSeenAt });
   }
 
   private async settleOffline(entry: PresenceEntry): Promise<void> {
@@ -304,6 +388,12 @@ export class RealtimePresence {
   }
 
   private async announce(tenantId: string, signal: PresenceSignal): Promise<void> {
+    if (!this.emit) return;
+    if (!isCustomerSpace(tenantId) && (await this.isHidden(tenantId, signal.userId).catch(() => false))) return;
+    await this.announceNow(tenantId, signal);
+  }
+
+  private async announceNow(tenantId: string, signal: PresenceSignal): Promise<void> {
     if (!this.emit) return;
     await this.emit(tenantId, {
       id: randomUUID(),

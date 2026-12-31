@@ -7,6 +7,7 @@ import type {
   InitiateChatAttachmentRequest,
   MarkChatReadRequest,
   ReactChatMessageRequest,
+  LeaveChatGroupRequest,
   SaveChatNoteRequest,
   SendChatMessageRequest,
   SetChatMemberRoleRequest,
@@ -228,9 +229,9 @@ export class ChatController {
 
   @Post('conversations/:id/leave')
   @HttpCode(204)
-  async leave(@Req() request: Request, @Param('id') id: string) {
+  async leave(@Req() request: Request, @Param('id') id: string, @Body() body?: LeaveChatGroupRequest) {
     const principal = await this.writer(request);
-    await this.chat.leave(principal, id);
+    await this.chat.leave(principal, id, { silent: body?.silent });
   }
 
   /** Xoá lịch sử trò chuyện phía mình; chỉ ảnh hưởng người gọi, người khác vẫn thấy đầy đủ. */
@@ -335,6 +336,24 @@ export class ChatController {
   ) {
     // Tham số lặp (`?q=a&q=b`) Express đưa vào dạng mảng; chỉ lấy giá trị đầu.
     return this.chat.searchMessages(await this.access.principal(request), id, { q: Array.isArray(q) ? q[0] : q, before });
+  }
+
+  /** Ô tìm của danh sách chat (như Zalo): tin chữ trên mọi cuộc mình tham gia, không phân biệt dấu; trang kế `before` = `nextBefore`. */
+  @Get('search/messages')
+  async searchAllMessages(@Req() request: Request, @Query('q') q?: string | string[], @Query('before') before?: string, @Query('limit') limit?: string) {
+    return this.chat.searchAllMessages(await this.access.principal(request), { q, before, limit });
+  }
+
+  /** Ô tìm của danh sách chat, phần "File": tệp đã gửi theo tên, không phân biệt dấu. */
+  @Get('search/files')
+  async searchAllFiles(@Req() request: Request, @Query('q') q?: string | string[], @Query('limit') limit?: string) {
+    return this.chat.searchAllFiles(await this.access.principal(request), { q, limit });
+  }
+
+  /** "Nhóm của tôi (N)": mọi nhóm mình đang tham gia, kể cả nhóm đã ẩn. */
+  @Get('groups')
+  async myGroups(@Req() request: Request) {
+    return this.chat.myGroups(await this.access.principal(request));
   }
 
   @Post('conversations/:id/messages')
@@ -454,6 +473,48 @@ export class ChatController {
   async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
     const principal = await this.writer(request);
     return this.chat.react(principal, id, body?.reaction ?? null);
+  }
+
+  /* ---- Thao tác tin theo từng người (migration 0095; hợp đồng ở contracts-chat, mục "Thao tác tin nhắn theo từng người") ---- */
+
+  /** "Xoá chỉ ở phía tôi": tin chỉ ẩn với người gọi (mọi thiết bị), người khác vẫn thấy. */
+  @Post('messages/:id/hide')
+  @HttpCode(204)
+  async hide(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    await this.chat.hideMessage(await this.writer(request), id);
+  }
+
+  /** "Lưu tin nhắn" (chỉ người gọi thấy). */
+  @Put('messages/:id/save')
+  async save(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.saveMessage(await this.writer(request), id, true);
+  }
+
+  /** Bỏ lưu tin nhắn. */
+  @Delete('messages/:id/save')
+  async unsave(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.saveMessage(await this.writer(request), id, false);
+  }
+
+  /** "Đánh dấu chưa đọc từ tin này" (chỉ phía người gọi). */
+  @Post('messages/:id/unread')
+  @HttpCode(200)
+  async unreadFrom(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.markUnreadFrom(await this.writer(request), id);
+  }
+
+  /** "Tin nhắn đã lưu" của người gọi, mới lưu trước; `before` là `nextBefore` của trang trước. */
+  @Get('saved-messages')
+  @Header('Cache-Control', 'no-store')
+  async savedMessages(
+    @Req() request: Request,
+    @Query('conversationId') conversationId?: string | string[],
+    @Query('before') before?: string | string[],
+    @Query('limit') limit?: string | string[],
+  ) {
+    // Tham số lặp (`?before=a&before=b`) Express đưa vào dạng mảng; chỉ lấy giá trị đầu.
+    const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+    return this.chat.savedMessages(await this.access.principal(request), { conversationId: first(conversationId), before: first(before), limit: first(limit) });
   }
 
   @Post('attachments/uploads')

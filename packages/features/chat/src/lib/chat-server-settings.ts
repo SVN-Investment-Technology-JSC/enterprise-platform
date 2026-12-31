@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { chatApi } from './chat-api';
 
 /**
- * Cài đặt chat lưu ở máy chủ theo từng người (hiện có "Ẩn trạng thái đã xem"). Khác cài đặt thông báo ở `desktop-notify` (lưu theo trình duyệt):
+ * Cài đặt chat lưu ở máy chủ theo từng người ("Ẩn trạng thái đã xem", "Ẩn trạng thái hoạt động"). Khác cài đặt thông báo ở `desktop-notify` (lưu theo trình duyệt):
  * cái này đi theo tài khoản nên mọi thiết bị thấy như nhau; thiết bị khác đổi thì nhận `prefs.changed` và tải lại (`invalidateServerSettings`).
  */
 export interface ServerSettingsState {
@@ -17,7 +17,7 @@ export interface ServerSettingsState {
   readonly error: string | null;
 }
 
-const INITIAL: ServerSettingsState = { loaded: false, settings: { hideReadReceipts: false }, saving: false, error: null };
+const INITIAL: ServerSettingsState = { loaded: false, settings: { hideReadReceipts: false, hidePresence: false }, saving: false, error: null };
 let state: ServerSettingsState = INITIAL;
 let requested = false;
 let version = 0;
@@ -34,7 +34,8 @@ export async function refreshServerSettings(): Promise<void> {
   const mine = ++version;
   try {
     const settings = await chatApi.settings();
-    if (mine === version) set({ settings, loaded: true, error: null });
+    // Máy chủ cũ chưa có `hidePresence`: coi là tắt.
+    if (mine === version) set({ settings: { hideReadReceipts: Boolean(settings.hideReadReceipts), hidePresence: Boolean(settings.hidePresence) }, loaded: true, error: null });
   } catch (cause) {
     if (mine === version) set({ loaded: true, error: cause instanceof Error ? cause.message : 'Không tải được cài đặt chat.' });
   }
@@ -45,19 +46,28 @@ export function invalidateServerSettings(): void {
   if (requested) void refreshServerSettings();
 }
 
-/** Lưu ngay khi tích: hiện kết quả trước, lỗi thì trả lại giá trị cũ và báo lỗi. */
-export async function setHideReadReceipts(hideReadReceipts: boolean): Promise<void> {
+/** Lưu ngay khi tích (chỉ gửi trường vừa đổi): hiện kết quả trước, lỗi thì trả lại giá trị cũ và báo lỗi. */
+async function saveSetting(change: Partial<ChatSettings>): Promise<void> {
   const previous = state.settings;
   const mine = ++version;
-  set({ settings: { ...previous, hideReadReceipts }, saving: true, error: null });
+  set({ settings: { ...previous, ...change }, saving: true, error: null });
   try {
-    const saved = await chatApi.updateSettings({ hideReadReceipts });
-    if (mine === version) set({ settings: saved, saving: false });
+    const saved = await chatApi.updateSettings(change);
+    if (mine === version) set({ settings: { ...previous, ...change, ...saved }, saving: false });
     else set({ saving: false });
   } catch (cause) {
     if (mine === version) set({ settings: previous, saving: false, error: cause instanceof Error ? cause.message : 'Không lưu được cài đặt.' });
     else set({ saving: false });
   }
+}
+
+export function setHideReadReceipts(hideReadReceipts: boolean): Promise<void> {
+  return saveSetting({ hideReadReceipts });
+}
+
+/** "Ẩn trạng thái hoạt động": đồng nghiệp và khách không thấy mình đang trực tuyến / lần cuối hoạt động. */
+export function setHidePresence(hidePresence: boolean): Promise<void> {
+  return saveSetting({ hidePresence });
 }
 
 export function useServerChatSettings(): ServerSettingsState {

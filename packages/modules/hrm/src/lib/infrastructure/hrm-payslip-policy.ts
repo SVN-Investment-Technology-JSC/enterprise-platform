@@ -15,6 +15,7 @@ import {
   type FinalizeWarningRow,
 } from '../domain/payslip-policy.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Cài đặt phiếu lương, chốt lương và luật "chức vụ thấp hơn không xem, sửa lương chức vụ cao hơn" (migration 0110).
@@ -24,10 +25,10 @@ import { lifecycleAudit } from './hrm-lifecycle.js';
 type Db = Pick<PoolClient, 'query'> | Pool;
 
 export async function payslipPolicyReady(db: Db): Promise<boolean> {
-  const r = await db.query(
+  return schemaReady(
+    db,
     `SELECT to_regclass('hrm_schema.payroll_policy_settings') IS NOT NULL AND to_regclass('hrm_schema.position_ranks') IS NOT NULL AS ready`,
   );
-  return r.rows[0]?.ready === true;
 }
 
 const nullableInt = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));

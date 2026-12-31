@@ -47,6 +47,16 @@ export function storageSafeName(name: string): string {
 }
 
 /**
+ * Đoạn cuối của khoá object. Tenant mã hoá tin nhắn thì tên tệp gốc đã mã hoá trong DB, nên khoá (cột `storage_key` bản rõ, và trong kho)
+ * chỉ giữ phần mở rộng (`file.pdf`) để không lộ tên tệp.
+ */
+export function connectStorageName(name: string, encrypting: boolean): string {
+  if (!encrypting) return storageSafeName(name);
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1];
+  return ext ? `file.${ext.toLowerCase()}` : 'file';
+}
+
+/**
  * Điểm móc quét virus. CHƯA CÓ hạ tầng quét (ClamAV...) nên bản mặc định không quét: tệp giữ `scan_status = 'not_scanned'`
  * và giao diện nhân viên ghi rõ. Cắm bộ quét thật bằng cách cung cấp `FileScanner` khác trong module (docs/svn-connect.md).
  */

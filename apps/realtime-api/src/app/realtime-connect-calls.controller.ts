@@ -55,11 +55,11 @@ function unauthorized(): UnauthorizedException {
 @Controller('connect/v1/calls')
 export class RealtimeConnectCallsController {
   constructor(
-    private readonly calls: RealtimeCalls,
-    @Optional() @Inject(RealtimeConnect) private readonly connect?: RealtimeConnect | null,
+    protected readonly calls: RealtimeCalls,
+    @Optional() @Inject(RealtimeConnect) protected readonly connect?: RealtimeConnect | null,
     // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined (REST của khách không báo ai).
-    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
-    @Optional() @Inject(RealtimeOriginPolicy) private readonly origins?: RealtimeOriginPolicy | null,
+    @Optional() @Inject(RealtimeGateway) protected readonly gateway?: RealtimeGateway | null,
+    @Optional() @Inject(RealtimeOriginPolicy) protected readonly origins?: RealtimeOriginPolicy | null,
   ) {}
 
   @Get('config')
@@ -68,7 +68,7 @@ export class RealtimeConnectCallsController {
     await this.customer(request, false);
     const config = liveKitConfig(process.env);
     const enabled = this.calls.connectEnabled && config !== null;
-    return enabled && config ? { enabled, maxParticipants: 2, liveKitUrl: connectLiveKitUrl(process.env, config.url) } : { enabled: false, maxParticipants: 2 };
+    return enabled && config ? { enabled, maxParticipants: 2, liveKitUrl: this.roomUrl(config.url) } : { enabled: false, maxParticipants: 2 };
   }
 
   /** Khách gọi doanh nghiệp: `{ conversationId, media }` → cuộc gọi + thẻ vào phòng trong một lượt. */
@@ -221,7 +221,7 @@ export class RealtimeConnectCallsController {
    * Khách đang gọi API: thẻ `cx1` hợp lệ + phiên còn sống. Cookie (web) thì yêu cầu ghi phải có `Origin` được phép; Bearer (app) không có Origin thì cho qua, có Origin lạ
    * thì 403. api tạm không trả lời được về phiên thì vẫn cho (thẻ đã ký, còn hạn) để cuộc gọi không rớt khi api chậm; phiên đã thu hồi (404) thì 401.
    */
-  private async customer(request: Request, write: boolean): Promise<ConnectCustomerCaller> {
+  protected async customer(request: Request, write: boolean): Promise<ConnectCustomerCaller> {
     const connect = this.connect;
     if (!connect) throw new ServiceUnavailableException('Kênh khách chưa được bật.');
     const authorization = typeof request.headers.authorization === 'string' ? request.headers.authorization : '';
@@ -233,6 +233,11 @@ export class RealtimeConnectCallsController {
     if (write && !bearer && !origin) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
     if ((await connect.directory.sessionAlive(claims)) === 'dead') throw unauthorized();
     return { tenantId: claims.tenantId, customerId: claims.accountId, ...(claims.sessionId ? { sessionId: claims.sessionId } : {}) };
+  }
+
+  /** Địa chỉ LiveKit trả cho máy khách: cổng khách dùng `CONNECT_LIVEKIT_URL` (nếu có). */
+  protected roomUrl(fallback: string): string {
+    return connectLiveKitUrl(process.env, fallback);
   }
 
   private emitter(): CallEmitter {
@@ -253,7 +258,7 @@ export class RealtimeConnectCallsController {
       external: true,
     });
     this.calls.lifecycle('call.token', { tenantId: customer.tenantId, callId: call.callId, userId: customer.customerId, via, connect: 'customer', sinceStartMs: this.calls.sinceStart(call) });
-    return { url: connectLiveKitUrl(process.env, config.url), token, roomName, identity: customer.customerId, isHost: false };
+    return { url: this.roomUrl(config.url), token, roomName, identity: customer.customerId, isHost: false };
   }
 }
 

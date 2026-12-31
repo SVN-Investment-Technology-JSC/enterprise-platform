@@ -1,8 +1,7 @@
 /** @jest-environment jsdom */
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { CHAT_MENTION_ALL_ID, type ChatAttachmentView, type ChatMessageView } from '@enterprise-platform/contracts-chat';
-import { toast } from '@enterprise-platform/shared-ui';
-import { MessageBubble, bubblePropsEqual, type BubbleProps } from './message-bubble';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { CHAT_MENTION_ALL_ID, type ChatMessageView } from '@enterprise-platform/contracts-chat';
+import { MessageBubble, StatusLine, bubblePropsEqual, removedMessageText, type BubbleProps } from './message-bubble';
 
 jest.mock('./stickers/lottie-loader', () => ({ loadStickerJson: jest.fn(async () => null), loadLottiePlayer: jest.fn(async () => ({})) }));
 jest.mock('./chat-api', () => ({ chatApi: { people: jest.fn(async () => ({ people: [] })) } }));
@@ -43,8 +42,6 @@ function setup(view: ChatMessageView, extra: Partial<BubbleProps> = {}) {
       showSender
       nameOf={(id) => (id === ME ? 'Bạn' : 'Nguyễn Văn An')}
       onReply={jest.fn()}
-      onEdit={jest.fn()}
-      onRecall={jest.fn()}
       onReact={onReact}
       {...extra}
     />,
@@ -87,7 +84,7 @@ describe('nhắn riêng từ avatar và tên người gửi', () => {
     const onOpenDirect = jest.fn();
     render(
       <MessageBubble message={view} me={ME} mine={view.senderId === ME} first last showSender nameOf={(id) => (id === ME ? 'Bạn' : 'Nguyễn Văn An')}
-        onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} />,
+        onReply={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} />,
     );
     return onOpenDirect;
   }
@@ -98,13 +95,19 @@ describe('nhắn riêng từ avatar và tên người gửi', () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenLastCalledWith(AN);
   });
-  it('tin của mình không có nút nhắn riêng; menu chuột phải có đủ thao tác', () => {
+  it('nơi dùng tự vẽ ảnh người gửi (khách ERP Connect): nút nhắn riêng giữ đúng ảnh đó', () => {
+    const onOpenDirect = jest.fn();
+    render(
+      <MessageBubble message={message()} me={ME} mine={false} first last showSender nameOf={() => 'Anh Nam'}
+        onReply={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} renderAvatar={() => <span data-testid="customer-avatar" />} />,
+    );
+    const avatar = screen.getByTestId('customer-avatar');
+    fireEvent.click(avatar.closest('button') as HTMLElement);
+    expect(onOpenDirect).toHaveBeenCalledWith(AN);
+  });
+  it('tin của mình không có nút nhắn riêng', () => {
     withDirect(message({ senderId: ME }));
     expect(screen.queryByTitle(/Nhắn tin riêng/)).toBeNull();
-    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
-    expect(screen.getByRole('menuitem', { name: /Trả lời/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /Thả cảm xúc/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /Thu hồi/ })).toBeTruthy();
   });
 });
 
@@ -120,8 +123,6 @@ describe('bubblePropsEqual (để memo có tác dụng)', () => {
     showSender: true,
     nameOf,
     onReply: () => undefined,
-    onEdit: () => undefined,
-    onRecall: () => undefined,
     onReact: () => undefined,
     ...over,
   });
@@ -219,42 +220,17 @@ describe('tin nhãn dán', () => {
     expect(document.querySelector('[class*="stickerTime"]')).not.toBeNull();
   });
 
-  it('vẫn trả lời, thả cảm xúc, chuyển tiếp và ghim như tin thường; không có Sửa, Sao chép nội dung, Tạo việc', () => {
+  it('vẫn trả lời, thả cảm xúc, chuyển tiếp như tin thường (thanh nút khi rê chuột)', () => {
     const onForward = jest.fn();
-    const onPin = jest.fn();
-    const onCopy = jest.fn();
-    const onCreateTask = jest.fn();
     const view = sticker({ senderId: ME });
     const onReact = jest.fn();
-    render(
-      <MessageBubble
-        message={view}
-        me={ME}
-        mine
-        first
-        last
-        showSender
-        nameOf={() => 'Bạn'}
-        onReply={jest.fn()}
-        onEdit={jest.fn()}
-        onRecall={jest.fn()}
-        onReact={onReact}
-        onForward={onForward}
-        onPin={onPin}
-        onCopy={onCopy}
-        onCreateTask={onCreateTask}
-      />,
-    );
+    render(<MessageBubble message={view} me={ME} mine first last showSender nameOf={() => 'Bạn'} onReply={jest.fn()} onReact={onReact} onForward={onForward} onOpenMenu={jest.fn()} />);
     expect(screen.queryByLabelText('Sửa tin')).toBeNull();
     expect(screen.getByLabelText('Trả lời')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Thả tim'));
     expect(onReact).toHaveBeenCalledWith(view, 'love');
-    fireEvent.click(screen.getByLabelText('Thêm'));
-    expect(screen.getByRole('menuitem', { name: 'Chuyển tiếp' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Ghim tin nhắn' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Sao chép nội dung' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Tạo việc' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Sửa tin' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Chuyển tiếp'));
+    expect(onForward).toHaveBeenCalledWith(view);
   });
 
   it('trả lời một tin: vẫn hiện trích dẫn phía trên nhãn dán', () => {
@@ -270,181 +246,116 @@ describe('tin nhãn dán', () => {
   });
 });
 
-describe('menu chuột phải: Tải xuống tệp đính kèm', () => {
-  const photo = (id: string): ChatAttachmentView => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
-  const pdf: ChatAttachmentView = { id: 'f1', fileName: 'Báo giá.pdf', contentType: 'application/pdf', sizeBytes: 10, isImage: false };
+describe('thanh nút khi rê chuột (chuẩn mục 1)', () => {
+  const toolbar = () => [...(document.querySelector('[class*="tools"]')?.querySelectorAll('button') ?? [])].map((button) => button.getAttribute('aria-label'));
 
-  function open(view: ChatMessageView, download: BubbleProps['onDownloadAttachment'] | null, target: 'text' | string = 'text', text = 'Chào cả nhà') {
-    render(
-      <MessageBubble
-        message={view}
-        me={ME}
-        mine={view.senderId === ME}
-        first
-        last
-        showSender
-        nameOf={() => 'Nguyễn Văn An'}
-        onReply={jest.fn()}
-        onEdit={jest.fn()}
-        onRecall={jest.fn()}
-        onReact={jest.fn()}
-        {...(download ? { onDownloadAttachment: download } : {})}
-        renderAttachments={(m) => (
-          <div data-testid="grid">
-            {m.attachments.map((a) => (
-              <button key={a.id} type="button" data-testid={`att-${a.id}`} data-attachment-id={a.id}>
-                {a.fileName}
-              </button>
-            ))}
-          </div>
-        )}
-      />,
-    );
-    fireEvent.contextMenu(target === 'text' ? screen.getByText(text) : screen.getByTestId(`att-${target}`), { clientX: 10, clientY: 10 });
-  }
-  const labels = () => screen.queryAllByRole('menuitem').map((item) => item.textContent ?? '');
-  const flush = async () => {
-    for (let i = 0; i < 6; i += 1) await act(async () => { jest.advanceTimersByTime(500); });
-  };
-
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
-
-  it('tin không có tệp: không có mục Tải xuống', () => {
-    open(message(), jest.fn());
-    expect(labels().some((text) => text.includes('Tải xuống'))).toBe(false);
-  });
-
-  it('nơi dùng không truyền hàm tải: không có mục Tải xuống dù tin có tệp', () => {
-    open(message({ attachments: [photo('a')] }), null);
-    expect(labels().some((text) => text.includes('Tải xuống'))).toBe(false);
-  });
-
-  it('một tệp: "Tải xuống" (không có "tất cả") tải đúng tệp đó, đứng ngay sau Chuyển tiếp và trước Ghim', async () => {
-    const download = jest.fn().mockResolvedValue(undefined);
-    const view = message({ attachments: [pdf] });
-    render(
-      <MessageBubble message={view} me={ME} mine={false} first last showSender nameOf={() => 'An'} onReply={jest.fn()} onEdit={jest.fn()}
-        onRecall={jest.fn()} onReact={jest.fn()} onForward={jest.fn()} onPin={jest.fn()} onDownloadAttachment={download} />,
-    );
-    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
-    const order = labels();
-    expect(order.findIndex((t) => t === 'Tải xuống')).toBe(order.findIndex((t) => t.includes('Chuyển tiếp')) + 1);
-    expect(order.findIndex((t) => t.includes('Ghim tin nhắn'))).toBe(order.indexOf('Tải xuống') + 1);
-    expect(order.some((t) => t.includes('tất cả'))).toBe(false);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
-    await flush();
-    expect(download).toHaveBeenCalledTimes(1);
-    expect(download).toHaveBeenCalledWith(pdf);
-  });
-
-  it('nhiều ảnh, chuột phải ĐÚNG vào một ảnh: "Tải xuống" tải ảnh đó, thêm "Tải xuống tất cả (3 tệp)"', async () => {
-    const download = jest.fn().mockResolvedValue(undefined);
-    const files = [photo('a'), photo('b'), photo('c')];
-    open(message({ body: 'Chào cả nhà', attachments: files }), download, 'b');
-    expect(labels()).toEqual(expect.arrayContaining(['Tải xuống', 'Tải xuống tất cả (3 tệp)']));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
-    await flush();
-    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['b']);
-  });
-
-  it('nhiều tệp, chuột phải ngoài tệp: chỉ có "Tải xuống tất cả"; tải lần lượt từng tệp, cách nhau, theo đúng thứ tự', async () => {
-    const download = jest.fn().mockResolvedValue(undefined);
-    const files = [photo('a'), photo('b'), pdf];
-    open(message({ attachments: files }), download);
-    expect(labels().filter((t) => t.startsWith('Tải xuống'))).toEqual(['Tải xuống tất cả (3 tệp)']);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống tất cả (3 tệp)' }));
-    await act(async () => undefined);
-    expect(download).toHaveBeenCalledTimes(1);
-    await act(async () => { jest.advanceTimersByTime(500); });
-    expect(download).toHaveBeenCalledTimes(2);
-    await flush();
-    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['a', 'b', 'f1']);
-  });
-
-  it('chuột phải vào thẻ tệp (không phải ảnh) của tin nhiều tệp cũng tải đúng tệp đó', async () => {
-    const download = jest.fn().mockResolvedValue(undefined);
-    open(message({ attachments: [photo('a'), pdf] }), download, 'f1');
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
-    await flush();
-    expect(download.mock.calls.map(([a]) => a.id)).toEqual(['f1']);
-  });
-
-  it('tin đã thu hồi: không mở menu, không có Tải xuống', () => {
-    open(message({ isDeleted: true, body: '', attachments: [photo('a')] }), jest.fn(), 'text', 'Tin nhắn đã được thu hồi');
-    expect(screen.queryAllByRole('menuitem')).toHaveLength(0);
-  });
-
-  it('tải lỗi: báo bằng toast tiếng Việt rõ nghĩa, các tệp sau vẫn được tải', async () => {
-    const error = jest.spyOn(toast, 'error').mockImplementation(() => 1);
-    const download = jest.fn().mockRejectedValueOnce(Object.assign(new Error('x'), { status: 404 })).mockResolvedValue(undefined);
-    open(message({ attachments: [photo('a'), photo('b')] }), download);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống tất cả (2 tệp)' }));
-    await flush();
-    expect(download).toHaveBeenCalledTimes(2);
-    expect(error).toHaveBeenCalledWith('Không tải được 1/2 tệp: tệp đã bị xoá hoặc bạn không còn quyền xem.', expect.anything());
-    error.mockRestore();
-  });
-
-  it('mất mạng khi tải một tệp: báo đúng tên tệp và lý do', async () => {
-    const error = jest.spyOn(toast, 'error').mockImplementation(() => 1);
-    const download = jest.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-    open(message({ attachments: [pdf] }), download);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Tải xuống' }));
-    await flush();
-    expect(error).toHaveBeenCalledWith('Không tải được "Báo giá.pdf": mất kết nối mạng, hãy kiểm tra mạng rồi thử lại.', expect.anything());
-    error.mockRestore();
-  });
-});
-
-describe('bong bóng chỉ xem (readOnly, ví dụ nhóm khách đã giải tán)', () => {
-  it('không có nút thả tim/trả lời/thu hồi; menu chỉ còn sao chép, chuyển tiếp; bấm đúp không thả tim', () => {
-    const view = message({ senderId: ME });
-    const { onReact } = setup(view, { readOnly: true, onCopy: jest.fn(), onForward: jest.fn(), onPin: jest.fn() });
-    expect(screen.queryByLabelText('Thả tim')).toBeNull();
-    expect(screen.queryByLabelText('Trả lời')).toBeNull();
+  it('đủ 5 nút theo thứ tự: Thả tim · Thả cảm xúc · Trả lời · Chuyển tiếp · Thêm; không có Sửa/Thu hồi', () => {
+    setup(message({ senderId: ME }), { onForward: jest.fn(), onOpenMenu: jest.fn() });
+    expect(toolbar()).toEqual(['Thả tim', 'Thả cảm xúc', 'Trả lời', 'Chuyển tiếp', 'Thêm']);
+    expect(screen.queryByLabelText('Sửa tin')).toBeNull();
     expect(screen.queryByLabelText('Thu hồi')).toBeNull();
+  });
+
+  it('chỉ đọc (nhóm đã giải tán) và tin đã thu hồi: chỉ còn "Thêm"; bấm đúp không thả tim', () => {
+    const { onReact } = setup(message({ senderId: ME }), { readOnly: true, onForward: jest.fn(), onOpenMenu: jest.fn() });
+    expect(toolbar()).toEqual(['Thêm']);
     fireEvent.doubleClick(screen.getByText('Chào cả nhà'));
     expect(onReact).not.toHaveBeenCalled();
-    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
-    expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual(['Sao chép nội dung', 'Chuyển tiếp']);
+  });
+
+  it('tin đã thu hồi: chỉ còn "Thêm"', () => {
+    setup(message({ isDeleted: true, body: '' }), { onForward: jest.fn(), onOpenMenu: jest.fn() });
+    expect(toolbar()).toEqual(['Thêm']);
+  });
+
+  it('không được gửi tin (không có onReply): không có nút Trả lời; không có menu: không có "Thêm"', () => {
+    render(<MessageBubble message={message()} me={ME} mine={false} first last showSender nameOf={() => 'An'} onReact={jest.fn()} />);
+    expect(toolbar()).toEqual(['Thả tim', 'Thả cảm xúc']);
+  });
+
+  it('tin đang gửi / gửi lỗi: không có thanh nút', () => {
+    setup(message({ senderId: ME }), { status: { kind: 'sending' }, onOpenMenu: jest.fn() });
+    expect(document.querySelector('[class*="tools"]')).toBeNull();
   });
 });
 
-describe('tuỳ chọn của nơi dùng tự vẽ menu (ERP Connect, mẫu màn 12)', () => {
-  it('onOpenMenu: chuột phải và nút "…" gọi hàm của nơi dùng thay cho menu có sẵn', () => {
+describe('mở menu tin: chuột phải, nút "⋯", Shift+F10 (menu dùng chung, không góp vào menu chung của ERP)', () => {
+  it('chuột phải gọi onOpenMenu tại con trỏ (kèm ảnh/tệp đang trỏ); nút "Thêm" mở dưới nút', () => {
     const onOpenMenu = jest.fn();
     const view = message({ senderId: ME });
-    setup(view, { onOpenMenu, onCopy: jest.fn() });
+    setup(view, { onOpenMenu });
     fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 40, clientY: 50 });
-    expect(onOpenMenu).toHaveBeenCalledWith(view, { x: 40, y: 50, attachmentId: undefined });
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onOpenMenu).toHaveBeenCalledWith(view, { x: 40, y: 50 });
     fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
     expect(onOpenMenu).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onOpenMenu.mock.calls[1][1]).toEqual({ x: expect.any(Number), y: expect.any(Number) });
   });
 
-  it('receipt hiện trong bong bóng; canRemove=false ẩn nút thu hồi nhanh; recalledText thay chữ tin đã thu hồi', () => {
-    setup(message({ senderId: ME }), { receipt: { text: '10:42 ✔✔ Đã xem', state: 'seen', title: 'Đã xem: An' }, canRemove: false });
-    expect(screen.getByText('10:42 ✔✔ Đã xem').getAttribute('title')).toBe('Đã xem: An');
-    expect(screen.queryByLabelText('Thu hồi')).toBeNull();
+  it('phím Menu / Shift+F10 (sự kiện không có toạ độ chuột): mở ngay dưới tin', () => {
+    const onOpenMenu = jest.fn();
+    setup(message(), { onOpenMenu });
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 0, clientY: 0 });
+    expect(onOpenMenu).toHaveBeenCalledWith(expect.anything(), { x: 24, y: 4 });
   });
 
-  it('tin đã thu hồi dùng chữ của nơi dùng (cả của mình và người khác)', () => {
-    setup(message({ senderId: AN, isDeleted: true, body: '' }), { recalledText: { mine: 'Tin nhắn đã bị thu hồi', theirs: 'Tin nhắn đã bị thu hồi' } });
-    expect(screen.getByText('Tin nhắn đã bị thu hồi')).toBeTruthy();
+  it('đang bôi đen chữ: để trình duyệt hiện menu sao chép (không gọi onOpenMenu, không chặn mặc định)', () => {
+    const onOpenMenu = jest.fn();
+    setup(message(), { onOpenMenu });
+    const selection = jest.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'Chào' } as unknown as Selection);
+    const event = createEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    fireEvent(screen.getByText('Chào cả nhà'), event);
+    expect(onOpenMenu).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    selection.mockRestore();
   });
 
-  it('vắng các tuỳ chọn: như cũ (menu có sẵn, chữ thu hồi của chat nội bộ, có nút thu hồi)', () => {
-    setup(message({ senderId: ME }));
-    expect(screen.getByLabelText('Thu hồi')).toBeTruthy();
-    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
-    expect(screen.getByRole('menu')).toBeTruthy();
+  it('hàng tin đánh dấu tự xử lý chuột phải (menu chung của ERP bỏ qua)', () => {
+    setup(message(), { onOpenMenu: jest.fn() });
+    expect(document.querySelector('[data-message-id="m1"]')?.hasAttribute('data-native-context-menu')).toBe(true);
+  });
+});
+
+describe('trong và dưới bong bóng (chuẩn mục 3)', () => {
+  it('giờ gửi HH:mm trong bong bóng ở mọi tin, không có dấu ✔', () => {
+    const at = new Date(2026, 11, 30, 9, 5).toISOString();
+    setup(message({ createdAt: at, senderId: ME }), { status: { kind: 'seen', readers: [AN] } });
+    expect(screen.getByText('09:05').tagName).toBe('TIME');
+    expect(document.body.textContent).not.toMatch(/✔/);
   });
 
-  it('so sánh props: receipt theo nội dung', () => {
-    const base = { message: message(), me: ME, mine: true, first: true, last: true, showSender: false, nameOf: () => 'x', onReply: jest.fn(), onEdit: jest.fn(), onRecall: jest.fn(), onReact: jest.fn() } as BubbleProps;
-    expect(bubblePropsEqual({ ...base, receipt: { text: '10:42 ✔' } }, { ...base, receipt: { text: '10:42 ✔' } })).toBe(true);
-    expect(bubblePropsEqual({ ...base, receipt: { text: '10:42 ✔' } }, { ...base, receipt: { text: '10:42 ✔✔' } })).toBe(false);
+  it('dòng trạng thái: Đang gửi / Gửi lỗi · Gửi lại / ✓ Đã gửi / ✓ Đã nhận / ✓ Đã xem + ảnh, "+N"', () => {
+    const retry = jest.fn();
+    const view = render(<StatusLine status={{ kind: 'failed' }} nameOf={(id) => id} onRetry={retry} />);
+    expect(view.container.textContent?.trim()).toBe('Gửi lỗi · Gửi lại');
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi lại' }));
+    expect(retry).toHaveBeenCalled();
+    view.rerender(<StatusLine status={{ kind: 'sending' }} nameOf={(id) => id} />);
+    expect(view.container.textContent?.trim()).toBe('Đang gửi');
+    // Chỉ MỘT dấu ✓ (một biểu tượng svg) trước Đã gửi / Đã nhận / Đã xem, không ✓✓.
+    view.rerender(<StatusLine status={{ kind: 'sent' }} nameOf={(id) => id} />);
+    expect(view.container.textContent?.trim()).toBe('Đã gửi');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
+    view.rerender(<StatusLine status={{ kind: 'delivered' }} nameOf={(id) => id} />);
+    expect(view.container.textContent?.trim()).toBe('Đã nhận');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
+    view.rerender(<StatusLine status={{ kind: 'seen', readers: ['a', 'b', 'c', 'd', 'e', 'f'] }} nameOf={(id) => id.toUpperCase()} renderReader={(id) => <i data-reader={id} />} />);
+    expect(view.container.textContent?.trim()).toBe('Đã xem+2');
+    expect(view.container.querySelectorAll('svg')).toHaveLength(1);
+    expect(view.container.querySelectorAll('[data-reader]')).toHaveLength(4);
+    expect(view.container.querySelector('[title]')?.getAttribute('title')).toBe('Đã xem: A, B, C, D, E, F');
+  });
+
+  it('chữ tin không còn nội dung: thu hồi (của mình / người khác), bị gỡ, tự xoá', () => {
+    expect(removedMessageText('recalled', true)).toBe('Bạn đã thu hồi một tin nhắn');
+    expect(removedMessageText('recalled', false)).toBe('Tin nhắn đã được thu hồi');
+    expect(removedMessageText('moderated', false)).toBe('Tin nhắn đã bị gỡ');
+    expect(removedMessageText('autoDeleted', true)).toBe('Tin nhắn đã tự xoá');
+    setup(message({ senderId: ME, isDeleted: true, body: '' }));
+    expect(screen.getByText('Bạn đã thu hồi một tin nhắn')).toBeTruthy();
+  });
+
+  it('tin bị gỡ dùng chữ "Tin nhắn đã bị gỡ"', () => {
+    setup(message({ isDeleted: true, body: '' }), { removedKind: 'moderated' });
+    expect(screen.getByText('Tin nhắn đã bị gỡ')).toBeTruthy();
   });
 });

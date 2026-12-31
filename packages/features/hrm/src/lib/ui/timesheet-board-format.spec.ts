@@ -14,7 +14,9 @@ import {
   formatDateTimeVn,
   formatUnits,
   isRemoteOnDay,
+  isRestDayTrip,
   remoteOnSymbol,
+  restDayTripNote,
   leaveDescription,
   monthStateLabel,
   monthStateTimestamp,
@@ -276,5 +278,23 @@ describe('nhãn ngắn của đơn vắng mặt ở ngày công', () => {
     const base = { fromAt: '2026-11-03T00:30:00.000Z', toAt: '2026-11-03T01:30:00.000Z', reasonName: 'Bận việc gia đình', label: null };
     expect(absenceDayLabel({ ...base, absenceTreatment: 'UNPAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, không lương');
     expect(absenceDayLabel({ ...base, absenceTreatment: 'PAID' })).toBe('Vắng 07:30–08:30 · Bận việc gia đình · có phép, có lương');
+  });
+});
+
+describe('công tác vào ngày nghỉ / lễ', () => {
+  const offTrip = day({ date: '2026-10-04', kind: 'OFF', status: 'TRIP', tripId: 't', scheduledMinutes: 0, paidMinutes: 0, workdayUnits: 0 });
+  const holidayTrip = day({ kind: 'HOLIDAY', status: 'TRIP', tripId: 't', holidayName: 'Quốc khánh', workdayUnits: 1 });
+
+  it('ô bảng công ghi CT, tooltip giữ thông tin lễ và ghi chú không tính công', () => {
+    expect(boardCellText(offTrip)).toBe('CT');
+    expect(boardCellText(holidayTrip)).toBe('CT');
+    expect(isRestDayTrip(offTrip)).toBe(true);
+    expect(isRestDayTrip(day({ status: 'TRIP', tripId: 't' }))).toBe(false);
+    expect(restDayTripNote(day({ status: 'TRIP', tripId: 't' }))).toBeNull();
+    expect(restDayTripNote(offTrip)).toContain('Công tác vào ngày nghỉ: không tính công');
+    const tip = boardDayTooltip(holidayTrip);
+    expect(tip).toContain('Công tác');
+    expect(tip).toContain('Lễ: Quốc khánh');
+    expect(tip).toContain('Công tác vào ngày lễ (Quốc khánh): giữ công lễ');
   });
 });
