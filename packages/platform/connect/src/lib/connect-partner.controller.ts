@@ -1,8 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
-import { partnerRouteAllowed, type PartnerJoinBody } from '@enterprise-platform/contracts-connect';
+import { partnerRouteAllowed, type PartnerGroupInviteBody, type PartnerJoinBody } from '@enterprise-platform/contracts-connect';
 import { Body, Controller, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Query, Req, RequestMethod, UnauthorizedException, type MiddlewareConsumer, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { requestContext } from './connect-cookies.js';
+import { ConnectPartnerGroupInvites } from './connect-partner-invite.service.js';
 import { markPartnerRequest, splitPartnerPath } from './connect-partner-request.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
 
@@ -47,7 +48,10 @@ export function configurePartnerRouter(consumer: MiddlewareConsumer): void {
 /** Route riêng của cầu nối (thẻ nhân viên): nhận lời mời, xem trước lời mời, doanh nghiệp mình là khách, hội thoại gộp. */
 @Controller('platform/v1/connect/partner')
 export class ConnectPartnerController {
-  constructor(@Inject(ConnectPartnerBridge) private readonly bridge: ConnectPartnerBridge) {}
+  constructor(
+    @Inject(ConnectPartnerBridge) private readonly bridge: ConnectPartnerBridge,
+    @Inject(ConnectPartnerGroupInvites) private readonly invites: ConnectPartnerGroupInvites,
+  ) {}
 
   @Post('join')
   @HttpCode(200)
@@ -74,6 +78,23 @@ export class ConnectPartnerController {
   @Header('Cache-Control', NO_STORE)
   async conversations(@Req() request: Request) {
     return this.bridge.conversations(await this.bridge.staff(request), requestContext(request));
+  }
+
+  /** Đồng nghiệp trong công ty mình (trừ chính mình) để mời vào một nhóm của doanh nghiệp mình đang là khách, kèm trạng thái với nhóm. */
+  @Get('group-invite-options')
+  @Header('Cache-Control', NO_STORE)
+  async groupInviteOptions(@Req() request: Request, @Query('tenantCode') tenantCode?: string, @Query('conversationId') conversationId?: string) {
+    return this.invites.options(await this.bridge.staff(request), tenantCode, conversationId, requestContext(request));
+  }
+
+  /** Mời đồng nghiệp vào nhóm: một link nhóm có truy vết + thông báo cho từng người ở ERP của mình (người được mời tự bấm nhận). */
+  @Post('group-invite')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async groupInvite(@Req() request: Request, @Body() body: PartnerGroupInviteBody) {
+    const staff = await this.bridge.staff(request);
+    this.bridge.requireCsrf(request);
+    return this.invites.invite(staff, body, requestContext(request));
   }
 }
 

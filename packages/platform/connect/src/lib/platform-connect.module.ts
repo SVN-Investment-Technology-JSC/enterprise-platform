@@ -61,6 +61,7 @@ import { ConnectWork, type WorkFileStorage } from './connect-work.service.js';
 import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm-bridge.js';
 import { ConnectErpLinks } from './connect-erp-links.js';
 import { configurePartnerRouter, ConnectPartnerController, ConnectPartnerInternalController } from './connect-partner.controller.js';
+import { ConnectPartnerGroupInvites } from './connect-partner-invite.service.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
 import { ConnectErpLinksAdmin, ConnectErpLinksAdminController } from './connect-erp-links-admin.js';
 import { ConnectPresence, ConnectPresenceCustomerController, ConnectPresenceInternalController, ConnectPresenceStaffController, presenceSourceFromEnv } from './connect-presence.js';
@@ -382,6 +383,13 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         access: TenantCoreAccess, staffLimits: ConnectLimits, links: ConnectErpLinks, platform: ConnectPlatformStore, auth: ConnectAuthService, accounts: ConnectAccountService,
         accountStore: ConnectAccountStore, databases: ConnectDatabases, otp: ConnectOtpService, customers: ConnectCustomerService,
       ) => new ConnectPartnerBridge(access, staffLimits, links, platform, auth, accounts, accountStore, databases, otp, customers),
+    },
+    {
+      // Mời đồng nghiệp ERP vào nhóm của doanh nghiệp mình đang là khách (31/12).
+      provide: ConnectPartnerGroupInvites,
+      inject: [ConnectPartnerBridge, ConnectInviteGroups, 'CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_PLATFORM_POOL'],
+      useFactory: (bridge: ConnectPartnerBridge, groups: ConnectInviteGroups, databases: ConnectDatabases, platform: ConnectPlatformStore, pool: Pool) =>
+        new ConnectPartnerGroupInvites(bridge, groups, databases, platform, pool),
     },
     {
       provide: ConnectErpLinksAdmin,

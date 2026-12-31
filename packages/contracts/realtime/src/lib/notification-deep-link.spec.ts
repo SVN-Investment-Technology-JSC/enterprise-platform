@@ -21,6 +21,8 @@ describe('notification routes', () => {
     ['/mail?account=a1&uid=42', '/mail?account=a1&uid=42'],
     ['/connect/3f2a9c1e-0000-4000-8000-000000000001', '/customers?conversation=3f2a9c1e-0000-4000-8000-000000000001'],
     ['/customers?conversation=abc', '/customers?conversation=abc'],
+    // Lời mời vào nhóm của doanh nghiệp khác (đồng nghiệp đang là khách ở đó mời): trang nhận lời mời, giữ phần `#`.
+    ['/connect/nhan-loi-moi#poso/nhom/Ab3_x-Yz9KqLmN0p', '/connect/nhan-loi-moi#poso/nhom/Ab3_x-Yz9KqLmN0p'],
     // Báo cáo tuỳ biến (ứng dụng lõi như Lịch) và liên kết Kho NAS (đường dẫn tiếng Việt mã hoá %): giữ nguyên truy vấn.
     ['/reports?r=report-a', '/reports?r=report-a'],
     ['/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf'],
@@ -30,7 +32,7 @@ describe('notification routes', () => {
   ])('resolves %s to the installed module route', (value, expected) => {
     expect(notificationDeepLink(value)).toBe(expected);
   });
-  it.each(['https://attacker.test', '//attacker.test', '/\\attacker.test', '/platform', '/unknown-module', '/modules/crmx', 'javascript:alert(1)', '/meet/a/b', '/meet/'])('rejects links outside the notification route allow-list: %s', (value) => {
+  it.each(['https://attacker.test', '//attacker.test', '/\\attacker.test', '/platform', '/unknown-module', '/modules/crmx', 'javascript:alert(1)', '/meet/a/b', '/meet/', '/connect/nhan-loi-moi?next=//attacker.test#poso/nhom/abcd'])('rejects links outside the notification route allow-list: %s', (value) => {
     expect(notificationDeepLink(value)).toBeUndefined();
   });
   it.each([

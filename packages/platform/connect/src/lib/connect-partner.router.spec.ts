@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { ConnectAuthService } from './connect-auth.service.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { configurePartnerRouter, ConnectPartnerController } from './connect-partner.controller.js';
+import { ConnectPartnerGroupInvites } from './connect-partner-invite.service.js';
 import { isPartnerUrl, partnerPrincipalOf, splitPartnerPath } from './connect-partner-request.js';
 import { ConnectPartnerBridge } from './connect-partner.service.js';
 import { CustomerTokens, IdentityTokens } from './customer-tokens.js';
@@ -35,6 +36,11 @@ const bridge = {
   join: jest.fn(),
   preview: jest.fn(),
   conversations: jest.fn(),
+};
+
+const invites = {
+  options: jest.fn(async () => ({ canInvite: true, requireApproval: true, groupTitle: 'Dự án kho', tenantName: 'Công ty B', companyName: 'Công ty A', colleagues: [] })),
+  invite: jest.fn(async () => ({ invited: 2, skipped: 0, requireApproval: true, expiresAt: '2027-01-07T00:00:00.000Z' })),
 };
 
 const customerTokens = new CustomerTokens('partner-router-test-secret-0123456789abcdef');
@@ -73,7 +79,7 @@ class FakeCustomerController {
   }
 }
 
-@Module({ controllers: [FakeCustomerController, ConnectPartnerController], providers: [{ provide: ConnectPartnerBridge, useValue: bridge }, { provide: ConnectAuthService, useValue: auth }] })
+@Module({ controllers: [FakeCustomerController, ConnectPartnerController], providers: [{ provide: ConnectPartnerBridge, useValue: bridge }, { provide: ConnectPartnerGroupInvites, useValue: invites }, { provide: ConnectAuthService, useValue: auth }] })
 class PartnerTestModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     configurePartnerRouter(consumer);
@@ -159,6 +165,24 @@ describe('ConnectPartnerRouter: đổi đường cầu nối sang route khách (
     expect(await response.json()).toEqual({ tenants: [expect.objectContaining({ tenantCode: 'cty-b' })] });
   });
 
+  it('mời đồng nghiệp vào nhóm: `group-invite-options` (GET) và `group-invite` (POST, CSRF nhân viên) là route riêng, không bị đổi sang route khách', async () => {
+    const conversationId = '77777777-7777-4777-8777-777777777777';
+    const options = await call(`/api/platform/v1/connect/partner/group-invite-options?tenantCode=cty-b&conversationId=${conversationId}`, { headers: { authorization: 'Bearer staff-jwt' } });
+    expect(options.status).toBe(200);
+    expect(await options.json()).toEqual(expect.objectContaining({ canInvite: true, groupTitle: 'Dự án kho' }));
+    expect(invites.options).toHaveBeenCalledWith(STAFF, 'cty-b', conversationId, expect.objectContaining({ userAgent: expect.any(String) }));
+    const body = { tenantCode: 'cty-b', conversationId, userIds: ['88888888-8888-4888-8888-888888888888'] };
+    const denied = await call('/api/platform/v1/connect/partner/group-invite', { method: 'POST', headers: { cookie: 'ep_access=staff-jwt' }, body: JSON.stringify(body) });
+    expect(denied.status).toBe(403);
+    expect(invites.invite).not.toHaveBeenCalled();
+    const ok = await call('/api/platform/v1/connect/partner/group-invite', { method: 'POST', headers: { cookie: 'ep_access=staff-jwt', 'x-csrf-token': 'csrf-ok' }, body: JSON.stringify(body) });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual(expect.objectContaining({ invited: 2 }));
+    expect(invites.invite).toHaveBeenCalledWith(STAFF, body, expect.anything());
+    expect((await call('/api/platform/v1/connect/partner/group-invite-options', {})).status).toBe(401);
+    expect(handled).toEqual([]);
+  });
+
   it('route khách gọi thẳng (không qua cầu nối) vẫn đòi thẻ khách như cũ', async () => {
     expect((await call('/api/connect/v1/chat/conversations', { headers: { authorization: 'Bearer staff-jwt' } })).status).toBe(401);
   });
@@ -169,6 +193,7 @@ describe('connect-partner-request', () => {
     expect(splitPartnerPath('/api/platform/v1/connect/partner/cty-b/chat/conversations/abc/messages?before=x')).toEqual({ tenantCode: 'cty-b', rest: 'chat/conversations/abc/messages', rewritten: '/api/connect/v1/chat/conversations/abc/messages?before=x' });
     expect(splitPartnerPath('/api/platform/v1/connect/partner/tenants')).toBeNull();
     expect(splitPartnerPath('/api/platform/v1/connect/partner/join')).toBeNull();
+    expect(splitPartnerPath('/api/platform/v1/connect/partner/group-invite-options?tenantCode=cty-b')).toBeNull();
     expect(splitPartnerPath('/api/platform/v1/connect/chat/conversations')).toBeNull();
     expect(isPartnerUrl('/api/platform/v1/connect/partner/cty-b/chat/conversations')).toBe(true);
     expect(isPartnerUrl('/api/connect/v1/chat/conversations')).toBe(false);
