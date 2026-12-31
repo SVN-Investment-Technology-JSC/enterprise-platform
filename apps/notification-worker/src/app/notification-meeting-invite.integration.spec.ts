@@ -52,7 +52,7 @@ integration('Mời họp trực tuyến: outbox → bảng thông báo → gói 
   afterAll(async () => {
     await pool?.end();
     if (!/^notification_meeting_[a-f0-9]{32}$/.test(databaseName)) throw new Error('Unsafe test database name');
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
     await admin?.end();
   });
 
