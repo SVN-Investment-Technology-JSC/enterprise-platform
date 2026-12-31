@@ -71,6 +71,14 @@ export class ConnectGroups {
     return new Map([...staff, ...customers.rows.map((r) => [r.id, r.display_name] as [string, string])]);
   }
 
+  /** Tên khách theo tên gợi nhớ riêng của nhân viên đang xem (như Zalo); khách xem thì giữ nguyên. */
+  private async aliased(db: store.Db, viewer: Viewer, names: Map<string, string>, customerIds: readonly string[]): Promise<Map<string, string>> {
+    if (viewer.type !== 'staff') return names;
+    const aliases = await store.staffCustomerAliases(db, viewer.id, customerIds);
+    for (const [id, alias] of aliases) names.set(id, alias);
+    return names;
+  }
+
   private async changed(db: store.Db, tenantId: string, conversationId: string, viewer: Viewer, change: 'members' | 'conversation'): Promise<void> {
     const customers = (await store.activeParticipants(db, conversationId)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
     await writeChanged(db, tenantId, { conversationId, change, actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
@@ -87,10 +95,11 @@ export class ConnectGroups {
       : [];
     const joined = (await db.query<{ participant_id: string; participant_type: string; joined_at: Date }>(`SELECT participant_id, participant_type, joined_at FROM connect_schema.participants WHERE conversation_id = $1 AND left_at IS NULL`, [access.conversation.id])).rows;
     const at = new Map(joined.map((row) => [`${row.participant_type}:${row.participant_id}`, row.joined_at]));
+    const requestNames = await this.aliased(db, viewer, new Map(requests.map((r) => [r.customer_id, r.display_name])), requests.map((r) => r.customer_id));
     return {
       settings,
       members: members.map((m) => ({ userId: m.participant_id, type: m.participant_type, role: m.role, joinedAt: store.iso(at.get(`${m.participant_type}:${m.participant_id}`)) ?? '' })),
-      joinRequests: requests.map((r) => ({ userId: r.customer_id, name: r.display_name, requestedAt: store.iso(r.requested_at) as string })),
+      joinRequests: requests.map((r) => ({ userId: r.customer_id, name: requestNames.get(r.customer_id) ?? r.display_name, requestedAt: store.iso(r.requested_at) as string })),
       canManage: admin,
       isOwner: owner,
     };
@@ -449,6 +458,7 @@ export class ConnectGroups {
   async memberNames(tenantId: string, viewer: Viewer, id: unknown): Promise<Record<string, string>> {
     const { access, db } = await this.group(tenantId, viewer, id);
     const members = await store.activeParticipants(db, access.conversation.id);
-    return Object.fromEntries(await this.names(db, members));
+    const customers = members.filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+    return Object.fromEntries(await this.aliased(db, viewer, await this.names(db, members), customers));
   }
 }

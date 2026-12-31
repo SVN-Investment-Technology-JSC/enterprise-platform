@@ -34,7 +34,7 @@ function tenantDb(state: { accounts: Record<string, { display_name: string; stat
         const a = state.accounts[p[0]];
         return { rows: a && a.identity_id === p[1] ? [{ status: a.status }] : [] };
       }
-      if (sql.includes('SELECT display_name, status, identity_id FROM connect_schema.customer_accounts')) return { rows: state.accounts[p[0]] ? [state.accounts[p[0]]] : [] };
+      if (sql.includes('SELECT display_name, status, identity_id, created_by_user_id FROM connect_schema.customer_accounts')) return { rows: state.accounts[p[0]] ? [state.accounts[p[0]]] : [] };
       if (sql.includes('SELECT id FROM connect_schema.customer_sessions WHERE account_id = $1 AND user_agent = $2') || sql.includes('SELECT id FROM connect_schema.customer_sessions WHERE account_id = $1 AND user_agent = $2 AND identity_session_id IS NULL AND revoked_at IS NULL')) {
         return { rows: state.sessions.filter((s) => s.account_id === p[0] && s.user_agent === p[1] && !s.revoked).map((s) => ({ id: s.id })) };
       }
