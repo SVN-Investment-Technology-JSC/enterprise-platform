@@ -318,7 +318,7 @@ export async function carryoverYear(
       }
     }
   }
-  const compResult = await closeCompOffYear(db, tenant, actor, sourceYear, targetYear, employees.rows);
+  const compResult = await closeCompOffYear(db, tenant, actor, sourceYear, targetYear, employees.rows, today);
   count += compResult.count;
   reset += compResult.reset;
   return { targetYear, count, reset, blocked };
@@ -332,6 +332,7 @@ async function closeCompOffYear(
   sourceYear: number,
   targetYear: number,
   employees: readonly { employee_id: string; employment_status: string }[],
+  today: string,
 ): Promise<{ count: number; reset: number }> {
   const ready = await db.query(
     `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
@@ -343,6 +344,12 @@ async function closeCompOffYear(
   );
   if (!balances.rows.length) return { count: 0, reset: 0 };
     const { policy } = await loadOvertimeCompPolicy(db, tenant, `${targetYear}-01`);
+    // Lũy kế tắt và cho dùng thêm N tháng: chỉ chốt (hết hạn phần còn lại) từ đầu tháng thứ N+1 của năm sau,
+    // để đơn nghỉ trong thời gian cho dùng thêm vẫn trừ được vào quỹ năm trước.
+    if (!policy.carryoverAllowed && policy.expiryExtraMonths > 0) {
+      const closeFrom = `${targetYear}-${String(policy.expiryExtraMonths + 1).padStart(2, '0')}-01`;
+      if (today < closeFrom) return { count: 0, reset: 0 };
+    }
     const activeSet = new Set(
       employees.filter((e) => !['RESIGNED', 'TERMINATED'].includes(e.employment_status)).map((e) => e.employee_id),
     );
@@ -364,7 +371,7 @@ async function closeCompOffYear(
 
       if (transfer !== 0) {
         const expires =
-          carry > 0
+          carry > 0 && policy.carryoverExpiryMonth !== null
             ? new Date(Date.UTC(targetYear, policy.carryoverExpiryMonth, 0)).toISOString().slice(0, 10)
             : null;
         const id = randomUUID();

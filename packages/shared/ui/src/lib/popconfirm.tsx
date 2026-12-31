@@ -149,9 +149,12 @@ export function Popconfirm({
 
     // Giữ trong khung nhìn màn hình
     const padding = 8;
+    // Dùng bề rộng không tính thanh cuộn dọc: `innerWidth` lớn hơn vùng hiển thị nên popup sát mép phải
+    // tràn ra và sinh thanh cuộn ngang cho cả trang.
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     left = Math.max(
       padding,
-      Math.min(left, window.innerWidth - popupRect.width - padding),
+      Math.min(left, viewportWidth - popupRect.width - padding),
     );
     top = Math.max(
       padding,

@@ -1,4 +1,5 @@
 import {
+  compLotUseOf,
   DEFAULT_OVERTIME_COMP_POLICY,
   monthlyCapConfigOf,
   overtimeCompLegalWarnings,
@@ -101,5 +102,27 @@ describe('overtimeCompLegalWarnings', () => {
     expect(parseOvertimeCompPolicy({ overtimeComp: { enabled: true, autoAccrue: true } }).autoAccrue).toBe(true);
     expect(validateOvertimeCompPolicy({ autoAccrue: 'yes' })).toMatch(/tự cộng/);
     expect(validateOvertimeCompPolicy({ autoAccrue: true })).toBeNull();
+  });
+});
+
+describe('quy tắc dùng quỹ nghỉ bù theo lũy kế', () => {
+  it('lũy kế tắt: giới hạn trong năm và cho dùng thêm theo cấu hình', () => {
+    const policy = parseOvertimeCompPolicy({ overtimeComp: { carryoverAllowed: false, expiryExtraMonths: 1 } });
+    expect(compLotUseOf(policy)).toEqual({ extraMonths: 1, yearOnly: true });
+  });
+
+  it('lũy kế bật: không giới hạn năm, không cộng thêm tháng', () => {
+    const policy = parseOvertimeCompPolicy({ overtimeComp: { carryoverAllowed: true, expiryExtraMonths: 2 } });
+    expect(compLotUseOf(policy)).toEqual({ extraMonths: 0, yearOnly: false });
+  });
+
+  it('tháng hết hạn phần lũy kế để trống là không thời hạn, thiếu thì mặc định tháng 3', () => {
+    expect(parseOvertimeCompPolicy({ overtimeComp: { carryoverExpiryMonth: null } }).carryoverExpiryMonth).toBeNull();
+    expect(parseOvertimeCompPolicy({ overtimeComp: {} }).carryoverExpiryMonth).toBe(3);
+  });
+
+  it('chỉ nhận 0, 1 hoặc 2 tháng dùng thêm', () => {
+    expect(validateOvertimeCompPolicy({ expiryExtraMonths: 2 })).toBeNull();
+    expect(validateOvertimeCompPolicy({ expiryExtraMonths: 3 })).not.toBeNull();
   });
 });

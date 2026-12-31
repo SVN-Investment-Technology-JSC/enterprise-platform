@@ -356,6 +356,12 @@ describe('thẻ quỹ nghỉ bù ở Chính sách phép', () => {
     expect(s.expiry).toBe('Hết hạn cuối năm (không lũy kế)');
     expect(buildCompOffFundSummary({ ...config, carryoverAllowed: true, maxCarryoverDays: 5, carryoverExpiryMonth: 3 }).expiry)
       .toBe('Lũy kế sang năm sau tối đa 5 ngày, hết hạn cuối tháng 3');
+    expect(buildCompOffFundSummary({ ...config, expiryExtraMonths: 1 }).expiry).toBe(
+      'Hết hạn cuối năm, được dùng thêm 1 tháng đầu năm sau (không lũy kế)',
+    );
+    expect(buildCompOffFundSummary({ ...config, carryoverAllowed: true, maxCarryoverDays: null, carryoverExpiryMonth: null }).expiry).toBe(
+      'Lũy kế sang năm sau toàn bộ, không thời hạn',
+    );
     expect(s.example).toContain('1,9 ngày nghỉ bù');
   });
   it('hiện thẻ cho người có quyền xem chính sách và ẩn khi không có quyền', async () => {

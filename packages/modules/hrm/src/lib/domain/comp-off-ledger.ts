@@ -65,9 +65,34 @@ export function lotBalances(rows: readonly LedgerRow[]): LotBalance[] {
   }));
 }
 
-/** Lô còn dùng được tại `asOf` (YYYY-MM-DD): chưa hết hạn và còn số dư dương. */
-export function usableLots(lots: readonly LotBalance[], asOf: string): LotBalance[] {
-  return lots.filter((l) => l.remaining > 0 && (l.expiresOn === null || l.expiresOn >= asOf));
+/** Quy tắc dùng lô: số tháng cho dùng thêm sau hạn, và có giới hạn lô không hạn trong năm cộng quỹ hay không. */
+export interface LotUseRules {
+  readonly extraMonths?: number;
+  /** Lô không hạn chỉ dùng trong năm cộng quỹ (quỹ không lũy kế sang năm sau). */
+  readonly yearOnly?: boolean;
+}
+
+/**
+ * Ngày cuối cùng được dùng lô: hạn dùng (lô không hạn mà `yearOnly` thì là 31/12 của năm cộng quỹ) cộng thêm
+ * `extraMonths` tháng, tính đến cuối tháng đó. Trả null khi lô không bao giờ hết hạn.
+ */
+export function lotUsableUntil(lot: Pick<LotBalance, 'expiresOn' | 'openedOn'>, use: LotUseRules = {}): string | null {
+  const base = lot.expiresOn ?? (use.yearOnly && lot.openedOn ? `${lot.openedOn.slice(0, 4)}-12-31` : null);
+  if (base === null) return null;
+  const extra = use.extraMonths ?? 0;
+  if (!(extra > 0)) return base;
+  const month = addMonths(base.slice(0, 7), extra);
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${month}-${String(last).padStart(2, '0')}`;
+}
+
+/** Lô còn dùng được tại `asOf` (YYYY-MM-DD): chưa quá hạn dùng theo `use` và còn số dư dương. */
+export function usableLots(lots: readonly LotBalance[], asOf: string, use: LotUseRules = {}): LotBalance[] {
+  return lots.filter((l) => {
+    const until = lotUsableUntil(l, use);
+    return l.remaining > 0 && (until === null || until >= asOf);
+  });
 }
 
 /** Thứ tự dùng lô: gần hết hạn trước, lô không hạn sau cùng, cùng hạn thì lô cũ trước. */
@@ -90,11 +115,12 @@ export function allocateFromLots(
   days: number,
   asOf: string,
   order: 'EXPIRY_FIRST' | 'OLDEST_FIRST' = 'EXPIRY_FIRST',
+  use: LotUseRules = {},
 ): LotAllocation[] | null {
   let need = tenths(days);
   if (need <= 0) return [];
   const out: LotAllocation[] = [];
-  for (const lot of sortLotsForUse(usableLots(lots, asOf), order)) {
+  for (const lot of sortLotsForUse(usableLots(lots, asOf, use), order)) {
     if (need <= 0) break;
     const take = Math.min(need, tenths(lot.remaining));
     if (take > 0) {
@@ -106,8 +132,8 @@ export function allocateFromLots(
 }
 
 /** Tổng ngày khả dụng (đã trừ giữ chỗ) tại `asOf`. */
-export function availableDays(lots: readonly LotBalance[], asOf: string): number {
-  return fromTenths(usableLots(lots, asOf).reduce((n, l) => n + tenths(l.remaining), 0));
+export function availableDays(lots: readonly LotBalance[], asOf: string, use: LotUseRules = {}): number {
+  return fromTenths(usableLots(lots, asOf, use).reduce((n, l) => n + tenths(l.remaining), 0));
 }
 
 export interface RequestLotNet {
@@ -180,7 +206,7 @@ export interface LedgerSummary {
 }
 
 /** Tổng hợp số dư của một nhân viên từ các dòng sổ của họ. */
-export function summarizeLedger(rows: readonly LedgerRow[], asOf: string): LedgerSummary {
+export function summarizeLedger(rows: readonly LedgerRow[], asOf: string, use: LotUseRules = {}): LedgerSummary {
   const sum = (kind: LedgerKind) => rows.filter((r) => r.kind === kind).reduce((n, r) => n + tenths(r.days), 0);
   const lots = lotBalances(rows);
   let used = 0;
@@ -191,7 +217,7 @@ export function summarizeLedger(rows: readonly LedgerRow[], asOf: string): Ledge
       else reserved += tenths(net.held);
     }
   }
-  const expiring = usableLots(lots, asOf)
+  const expiring = usableLots(lots, asOf, use)
     .filter((l) => l.expiresOn !== null)
     .sort((a, b) => (a.expiresOn as string).localeCompare(b.expiresOn as string))[0];
   return {
@@ -200,7 +226,7 @@ export function summarizeLedger(rows: readonly LedgerRow[], asOf: string): Ledge
     expired: fromTenths(-sum('EXPIRE')),
     used: fromTenths(used),
     reserved: fromTenths(reserved),
-    available: availableDays(lots, asOf),
+    available: availableDays(lots, asOf, use),
     lots,
     nextExpiry: expiring ? { days: expiring.remaining, on: expiring.expiresOn as string } : null,
   };

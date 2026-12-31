@@ -26,13 +26,15 @@ export interface HrmOvertimeCompConfig {
   readonly usageStepDays: number;
   readonly accrualMonthOffset: 0 | 1;
   readonly expiryMonths: number;
+  /** Lũy kế tắt: số tháng (0 đến 2) đầu năm sau còn được dùng quỹ năm trước; thiếu là 0. */
+  readonly expiryExtraMonths?: number;
   readonly accumulationCapDays: number | null;
   /** Bật/tắt lũy kế số dư nghỉ bù sang năm sau (tương tự phép năm). */
   readonly carryoverAllowed?: boolean;
   /** Số ngày nghỉ bù tối đa được chuyển sang năm sau; null là không giới hạn. */
   readonly maxCarryoverDays?: number | null;
-  /** Tháng hết hạn phần nghỉ bù chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
-  readonly carryoverExpiryMonth?: number;
+  /** Tháng hết hạn phần nghỉ bù chuyển từ năm trước (1-12, cuối tháng đó ở năm sau); null là không thời hạn. */
+  readonly carryoverExpiryMonth?: number | null;
   /** Thứ Bảy và Chủ nhật là ngày nghỉ khi phân loại ca đêm: đơn qua đêm sang thứ Bảy hoặc Chủ nhật tính như sáng hôm sau nghỉ cả ngày. */
   readonly weekendDayOff?: boolean;
 }

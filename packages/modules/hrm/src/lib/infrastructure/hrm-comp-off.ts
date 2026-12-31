@@ -27,15 +27,19 @@ import {
   expireKey,
   expiryDate,
   lotBalances,
+  lotUsableUntil,
+  type LotUseRules,
   refundKey,
   requestLotNets,
   reserveKey,
   roundLedgerDays,
   summarizeLedger,
+  usableLots,
   usageKey,
   type LedgerKind,
   type LedgerRow,
 } from '../domain/comp-off-ledger.js';
+import { compLotUseOf } from '../domain/overtime-comp-policy.js';
 import { validateCompOffUsageDays } from '../domain/overtime-monthly-cap.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { ensureBlocksForMonth, loadOvertimeCompPolicy, overtimeSchemaReady } from './hrm-overtime-blocks.js';
@@ -52,6 +56,16 @@ type Db = Pick<PoolClient, 'query'>;
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
 const monthOf = (date: string) => date.slice(0, 7);
 const fmt = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',');
+const viDate = (iso: string) => iso.split('-').reverse().join('/');
+
+/** Ngày dùng quỹ muộn nhất của các lô còn số dư tại `asOf` (để báo người dùng); null khi không lô nào có hạn. */
+function latestUsableDate(rows: readonly LedgerRow[], asOf: string, use: LotUseRules): string | null {
+  const dates = usableLots(lotBalances(rows), asOf, use)
+    .map((l) => lotUsableUntil(l, use))
+    .filter((d): d is string => d !== null)
+    .sort();
+  return dates.length ? (dates[dates.length - 1] as string) : null;
+}
 
 function rowToLedger(r: Record<string, any>): LedgerRow {
   return {
@@ -143,7 +157,7 @@ export async function compOffAvailability(
   asOf: string = today(),
 ): Promise<HrmCompOffAvailability> {
   const { policy } = await loadOvertimeCompPolicy(db, tenant, monthOf(asOf), employeeId);
-  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf);
+  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf, compLotUseOf(policy));
   return {
     enabled: policy.fundEnabled,
     available: summary.available,
@@ -162,7 +176,7 @@ export async function reserveCompOff(
   db: Db,
   tenant: string,
   actor: string,
-  input: { employeeId: string; requestId: string; days: number; usageDate: string },
+  input: { employeeId: string; requestId: string; days: number; usageDate: string; usageEndDate?: string },
 ): Promise<void> {
   const { policy } = await loadOvertimeCompPolicy(db, tenant, monthOf(input.usageDate), input.employeeId);
   // Khi quản lý quỹ nghỉ bù tắt: không giữ chỗ, không kiểm số dư; người duyệt tự quyết định.
@@ -171,12 +185,25 @@ export async function reserveCompOff(
   const invalid = validateCompOffUsageDays(input.days, policy.usageStepDays);
   if (invalid) throw new BadRequestException(invalid);
   const rows = await loadLedgerRows(db, tenant, input.employeeId);
-  const summary = summarizeLedger(rows, input.usageDate);
-  const allocation = allocateFromLots(summary.lots, input.days, input.usageDate);
-  if (!allocation)
+  const extra = compLotUseOf(policy);
+  // Quỹ phải còn dùng được đến NGÀY NGHỈ CUỐI của đơn; đơn vắt qua hạn dùng thì không gửi được.
+  const lastDate = input.usageEndDate && input.usageEndDate > input.usageDate ? input.usageEndDate : input.usageDate;
+  const summary = summarizeLedger(rows, lastDate, extra);
+  const allocation = allocateFromLots(summary.lots, input.days, lastDate, 'EXPIRY_FIRST', extra);
+  if (!allocation) {
+    if (lastDate !== input.usageDate) {
+      const atStart = allocateFromLots(summarizeLedger(rows, input.usageDate, extra).lots, input.days, input.usageDate, 'EXPIRY_FIRST', extra);
+      if (atStart) {
+        const limit = latestUsableDate(rows, input.usageDate, extra);
+        throw new BadRequestException(
+          `Đơn nghỉ bù kéo dài đến ${viDate(lastDate)}, quá hạn dùng quỹ nghỉ bù${limit ? ` (dùng được đến hết ${viDate(limit)})` : ''}. Hãy tách thành đơn trong hạn và đơn sau hạn`,
+        );
+      }
+    }
     throw new BadRequestException(
       `Quỹ nghỉ bù không đủ: còn ${fmt(summary.available)} ngày khả dụng (đang giữ chỗ ${fmt(summary.reserved)} ngày), đơn này ${fmt(input.days)} ngày`,
     );
+  }
   for (const part of allocation)
     await db.query(
       `INSERT INTO hrm_schema.comp_off_ledger (tenant_id,employee_id,kind,days,occurred_on,lot_id,request_id,idempotency_key,created_by)
@@ -202,7 +229,7 @@ export async function settleCompOffRequest(
     employeeId: string;
     requestId: string;
     target: 'APPROVED' | 'REJECTED' | 'CANCELLED';
-    usage?: { days: number; usageDate: string };
+    usage?: { days: number; usageDate: string; usageEndDate?: string };
   },
 ): Promise<void> {
   const load = () =>
@@ -217,6 +244,7 @@ export async function settleCompOffRequest(
       requestId: input.requestId,
       days: input.usage.days,
       usageDate: input.usage.usageDate,
+      usageEndDate: input.usage.usageEndDate,
     });
     res = await load();
   }
@@ -320,10 +348,11 @@ export async function listCompOffBalances(
     [tenant, ids],
   );
   const nameOf = new Map(names.rows.map((r) => [r.employee_id as string, r]));
+  const { policy: balancePolicy } = await loadOvertimeCompPolicy(db, tenant, monthOf(asOf));
   return ids
     .map((employeeId) => {
       const rows = byEmployee.get(employeeId) ?? [];
-      const s = summarizeLedger(rows, asOf);
+      const s = summarizeLedger(rows, asOf, compLotUseOf(balancePolicy));
       const b = yearlyMap.get(employeeId);
       const opening = Number(b?.opening_balance || 0);
       const carryRem = Number(b?.carryover_remaining || 0);
@@ -399,7 +428,7 @@ export async function compOffDetail(
       WHERE l.tenant_id=$1 AND l.employee_id=$2 ORDER BY l.created_at DESC,l.id DESC LIMIT 500`,
     [tenant, employeeId],
   );
-  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf);
+  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf, compLotUseOf(policy));
   return {
     employeeId,
     available: summary.available,
@@ -870,12 +899,21 @@ export async function expireCompOffLots(db: PoolClient, tenant: string, actor: s
   );
   if (!ready.rows[0]?.ok) return 0;
 
+  // Lô chỉ hết hạn thật sau thời gian cho dùng thêm. Lũy kế tắt: lô không hạn hết hạn cuối năm cộng quỹ.
+  const { policy } = await loadOvertimeCompPolicy(db, tenant, asOf.slice(0, 7));
+  const use = compLotUseOf(policy);
   const due = await db.query(
-    `SELECT employee_id,lot_id,sum(days)::numeric AS remaining
-       FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1
-      GROUP BY employee_id,lot_id
-     HAVING bool_or(expires_on IS NOT NULL AND expires_on<$2::date) AND sum(days)>0`,
-    [tenant, asOf],
+    `SELECT employee_id,lot_id,remaining FROM (
+       SELECT employee_id,lot_id,sum(days)::numeric AS remaining,
+              COALESCE(max(expires_on),
+                CASE WHEN $4::boolean THEN make_date(extract(year FROM min(occurred_on) FILTER (WHERE kind='ACCRUAL' OR (kind='ADJUST' AND days>0)))::int,12,31) END) AS base
+         FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1
+        GROUP BY employee_id,lot_id) s
+      WHERE remaining>0 AND base IS NOT NULL
+        AND (CASE WHEN $3::int > 0
+                  THEN (date_trunc('month', base) + (($3::int + 1) * interval '1 month') - interval '1 day')::date
+                  ELSE base END) < $2::date`,
+    [tenant, asOf, use.extraMonths, use.yearOnly],
   );
   let expired = 0;
   for (const lot of due.rows) {

@@ -13,6 +13,7 @@ import { summarizeLedger } from '../domain/comp-off-ledger.js';
 import { enrichLeaveBalances } from './hrm-annual-leave.js';
 import { loadLedgerRows } from './hrm-comp-off.js';
 import { listEmployeeLeaveBalanceRows } from './hrm-leave-balance.js';
+import { compLotUseOf } from '../domain/overtime-comp-policy.js';
 import { loadOvertimeCompPolicy } from './hrm-overtime-blocks.js';
 import { isoDate } from './hrm-time.js';
 
@@ -195,7 +196,7 @@ export async function loadMyCompOff(
   if (!policy.fundEnabled) return empty;
   const ready = await db.query(`SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`);
   if (!ready.rows[0]?.ok) return { ...empty, enabled: true, usageStepDays: policy.usageStepDays };
-  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf);
+  const summary = summarizeLedger(await loadLedgerRows(db, tenant, employeeId), asOf, compLotUseOf(policy));
   const total = Number(
     (
       await db.query(`SELECT count(*)::int AS total FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1 AND employee_id=$2`, [

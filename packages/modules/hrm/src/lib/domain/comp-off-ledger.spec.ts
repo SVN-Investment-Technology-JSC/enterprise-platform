@@ -5,6 +5,7 @@ import {
   availableDays,
   expiryDate,
   lotBalances,
+  lotUsableUntil,
   requestLotNets,
   roundLedgerDays,
   summarizeLedger,
@@ -167,5 +168,43 @@ describe('summarizeLedger', () => {
       { kind: 'RELEASE', days: 1, lotId: 'A', requestId: 'R1' },
     ];
     expect(summarizeLedger(rows, '2026-11-15')).toMatchObject({ used: 0, reserved: 0, available: 2 });
+  });
+});
+
+describe('cho dùng thêm sau khi quỹ hết hạn', () => {
+  const lots = lotBalances([accrual('A', 12, '2026-06-01', '2026-12-30')]);
+  const lot = lots[0] as (typeof lots)[number];
+
+  it('lotUsableUntil: 0 tháng giữ nguyên hạn, thêm tháng thì đến cuối tháng đó', () => {
+    expect(lotUsableUntil({ expiresOn: null, openedOn: '2026-06-01' }, { extraMonths: 2 })).toBeNull();
+    expect(lotUsableUntil(lot)).toBe('2026-12-30');
+    expect(lotUsableUntil(lot, { extraMonths: 1 })).toBe('2027-01-31');
+    expect(lotUsableUntil(lot, { extraMonths: 2 })).toBe('2027-02-28');
+  });
+
+  it('không cho dùng thêm: ngày nghỉ tháng 01 đã quá hạn', () => {
+    expect(availableDays(lots, '2027-01-15')).toBe(0);
+    expect(allocateFromLots(lots, 1, '2027-01-15')).toBeNull();
+  });
+
+  it('cho dùng thêm 1 tháng: tháng 01 dùng được quỹ cũ, tháng 02 thì không', () => {
+    const use = { extraMonths: 1 };
+    expect(availableDays(lots, '2027-01-31', use)).toBe(12);
+    expect(allocateFromLots(lots, 2, '2027-01-15', 'EXPIRY_FIRST', use)).toEqual([{ lotId: 'A', days: 2 }]);
+    expect(availableDays(lots, '2027-02-01', use)).toBe(0);
+    expect(allocateFromLots(lots, 1, '2027-02-01', 'EXPIRY_FIRST', use)).toBeNull();
+  });
+
+  it('cho dùng thêm 2 tháng: tháng 02 vẫn dùng được', () => {
+    expect(availableDays(lots, '2027-02-28', { extraMonths: 2 })).toBe(12);
+  });
+
+  it('lũy kế tắt: lô không hạn chỉ dùng trong năm cộng quỹ, thêm tháng đầu năm sau theo cấu hình', () => {
+    const noExpiry = lotBalances([accrual('B', 5, '2026-08-01', null)]);
+    expect(availableDays(noExpiry, '2027-01-15')).toBe(5);
+    expect(availableDays(noExpiry, '2026-12-31', { yearOnly: true })).toBe(5);
+    expect(availableDays(noExpiry, '2027-01-15', { yearOnly: true })).toBe(0);
+    expect(availableDays(noExpiry, '2027-01-31', { yearOnly: true, extraMonths: 1 })).toBe(5);
+    expect(availableDays(noExpiry, '2027-02-01', { yearOnly: true, extraMonths: 1 })).toBe(0);
   });
 });

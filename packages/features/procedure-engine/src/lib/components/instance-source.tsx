@@ -18,6 +18,8 @@ export const CRM_SOURCE_LABEL: Partial<Record<ProcedureInstanceSourceType, strin
   crm_tender_plan: 'Bán hàng: Phương án chào thầu',
   crm_contract_approval: 'Bán hàng: Hợp đồng bán',
   crm_order_approval: 'Bán hàng: Đơn bán',
+  inventory_material_proposal: 'Kho: Đề xuất vật tư',
+  inventory_purchase_order: 'Kho: Đơn mua',
 };
 
 const DEFAULT_URL_LABEL = 'Mở chứng từ gốc';

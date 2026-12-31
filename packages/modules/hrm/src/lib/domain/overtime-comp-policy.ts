@@ -24,14 +24,19 @@ export interface OvertimeCompPolicy {
   readonly accrualMonthOffset: 0 | 1;
   /** Hạn dùng theo số tháng từ tháng cộng quỹ; 0 là không hạn (legacy, dùng carryover theo năm). */
   readonly expiryMonths: number;
+  /**
+   * Số tháng cho dùng thêm sau khi quỹ hết hạn (0 đến 2): đơn nghỉ có ngày nghỉ trong thời gian này vẫn trừ vào quỹ cũ,
+   * ví dụ quỹ hết hạn 31/12, cho dùng thêm 1 tháng thì ngày nghỉ đến hết 31/01 vẫn dùng được quỹ đó.
+   */
+  readonly expiryExtraMonths: number;
   /** Trần số ngày nghỉ bù tích lũy; null là không giới hạn. */
   readonly accumulationCapDays: number | null;
   /** Bật/tắt lũy kế số dư nghỉ bù sang năm sau (tương tự phép năm). */
   readonly carryoverAllowed: boolean;
   /** Số ngày nghỉ bù tối đa chuyển sang năm sau; null là không giới hạn. */
   readonly maxCarryoverDays: number | null;
-  /** Tháng hết hạn phần chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
-  readonly carryoverExpiryMonth: number;
+  /** Tháng hết hạn phần chuyển từ năm trước (1-12, cuối tháng đó ở năm sau); null là không thời hạn. */
+  readonly carryoverExpiryMonth: number | null;
   /**
    * Thứ Bảy và Chủ nhật là ngày nghỉ khi phân loại ca đêm: đơn làm thêm qua đêm mà ngày hôm sau là thứ Bảy hoặc Chủ nhật tính như
    * sáng hôm sau nghỉ cả ngày (ca đêm tối đa số giờ chuẩn một ngày, phần vượt là làm thêm), dù đơn khai "đi làm". Mặc định tắt.
@@ -53,6 +58,7 @@ export const DEFAULT_OVERTIME_COMP_POLICY: OvertimeCompPolicy = {
   usageStepDays: 0.5,
   accrualMonthOffset: 1,
   expiryMonths: 0,
+  expiryExtraMonths: 0,
   accumulationCapDays: null,
   carryoverAllowed: false,
   maxCarryoverDays: null,
@@ -100,12 +106,23 @@ export function parseOvertimeCompPolicy(config: Record<string, unknown> | null |
     usageStepDays: num(raw.usageStepDays, d.usageStepDays),
     accrualMonthOffset: raw.accrualMonthOffset === 0 ? 0 : 1,
     expiryMonths: num(raw.expiryMonths, d.expiryMonths),
+    expiryExtraMonths: num(raw.expiryExtraMonths, d.expiryExtraMonths),
     accumulationCapDays: numOrNull(raw.accumulationCapDays, d.accumulationCapDays),
     carryoverAllowed: typeof raw.carryoverAllowed === 'boolean' ? raw.carryoverAllowed : d.carryoverAllowed,
     maxCarryoverDays: numOrNull(raw.maxCarryoverDays, d.maxCarryoverDays),
-    carryoverExpiryMonth: num(raw.carryoverExpiryMonth, d.carryoverExpiryMonth),
+    carryoverExpiryMonth: numOrNull(raw.carryoverExpiryMonth, d.carryoverExpiryMonth),
     weekendDayOff: typeof raw.weekendDayOff === 'boolean' ? raw.weekendDayOff : d.weekendDayOff,
   };
+}
+
+/**
+ * Quy tắc dùng lô quỹ theo cấu hình. Lũy kế tắt: quỹ chỉ dùng trong năm cộng quỹ, và dùng thêm được tối đa
+ * `expiryExtraMonths` tháng đầu năm sau. Lũy kế bật: hạn dùng do lô chuyển sang quyết định, không cộng thêm.
+ */
+export function compLotUseOf(policy: OvertimeCompPolicy): { readonly extraMonths: number; readonly yearOnly: boolean } {
+  return policy.carryoverAllowed
+    ? { extraMonths: 0, yearOnly: false }
+    : { extraMonths: policy.expiryExtraMonths, yearOnly: true };
 }
 
 /** Cấu hình cho `summarizeOvertimeMonth`. */
@@ -148,6 +165,7 @@ export function validateOvertimeCompPolicy(input: unknown): string | null {
     check('usageStepDays', (n) => n > 0 && n <= 1 && Math.round((1 / n) * 1e6) % 1e6 === 0, 'Bước dùng nghỉ bù phải là ước của 1 ngày (ví dụ 0,5)'),
     check('accrualMonthOffset', (n) => n === 0 || n === 1, 'Tháng cộng quỹ phải là cùng tháng (0) hoặc tháng kế tiếp (1)'),
     check('expiryMonths', (n) => Number.isInteger(n) && n >= 0 && n <= 120, 'Hạn dùng phải từ 0 đến 120 tháng'),
+    check('expiryExtraMonths', (n) => Number.isInteger(n) && n >= 0 && n <= 2, 'Thời gian cho dùng thêm sau khi hết hạn phải là 0, 1 hoặc 2 tháng'),
     check('accumulationCapDays', (n) => n > 0 && n <= 1000, 'Trần tích lũy nghỉ bù phải lớn hơn 0'),
     check('maxCarryoverDays', (n) => n >= 0 && n <= 365, 'Số ngày chuyển sang năm sau phải từ 0 đến 365'),
     check('carryoverExpiryMonth', (n) => Number.isInteger(n) && n >= 1 && n <= 12, 'Tháng hết hạn phép bù chuyển sang năm sau phải từ 1 đến 12'),

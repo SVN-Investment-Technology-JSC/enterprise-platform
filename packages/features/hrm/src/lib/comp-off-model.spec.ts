@@ -116,6 +116,22 @@ describe('biểu mẫu cấu hình', () => {
       expect(sent).not.toHaveProperty(key);
   });
 
+  it('lũy kế tắt: gửi số tháng dùng thêm; lũy kế bật: bỏ qua và để trống là lưu toàn bộ, không thời hạn', () => {
+    const off = { ...configToForm(config), carryoverAllowed: false, expiryExtraMonths: '2' as const };
+    expect(formToConfig(off)).toMatchObject({ carryoverAllowed: false, expiryExtraMonths: 2 });
+    const on = { ...off, carryoverAllowed: true, maxCarryoverDays: '', carryoverExpiryMonth: '' };
+    expect(formToConfig(on)).toMatchObject({ carryoverAllowed: true, expiryExtraMonths: 0, maxCarryoverDays: null, carryoverExpiryMonth: null });
+    expect(overtimeCompFormProblem(on, '2026-12-01', 'x')).toBe('');
+    expect(overtimeCompFormProblem({ ...on, carryoverExpiryMonth: 'abc' }, '2026-12-01', 'x')).toContain('không phải là số');
+  });
+
+  it('cấu hình cũ chưa có thời gian dùng thêm hiện là 0; chưa có tháng hết hạn lũy kế hiện là 3', () => {
+    const form = configToForm(config);
+    expect(form.expiryExtraMonths).toBe('0');
+    expect(form.carryoverExpiryMonth).toBe('3');
+    expect(configToForm({ ...config, carryoverExpiryMonth: null }).carryoverExpiryMonth).toBe('');
+  });
+
   it('ngày hiệu lực phải là mùng 1, cần lý do, và số nhập sai bị báo', () => {
     const form = configToForm(config);
     expect(overtimeCompFormProblem(form, '2026-12-01', 'Bật quy tắc')).toBe('');

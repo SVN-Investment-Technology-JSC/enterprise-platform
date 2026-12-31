@@ -1231,6 +1231,10 @@ export type ProcedureInstanceSourceType =
   | 'crm_tender_plan'
   /** Duyệt phương án kinh doanh (PAKD) trình riêng của Bán hàng; sourceId là id lần gửi duyệt (CRM phase 3, D3-30). */
   | 'crm_business_plan'
+  /** Duyệt đề xuất vật tư của Kho theo Quy trình gán ở Cài đặt Kho; sourceId là id đề xuất. */
+  | 'inventory_material_proposal'
+  /** Duyệt đơn mua của Kho theo Quy trình gán ở Cài đặt Kho; sourceId là id đơn mua. */
+  | 'inventory_purchase_order'
   /** Hồ sơ lịch sử chuyển từ 1Office: chỉ xem, nằm ngoài máy chạy quy trình (xem `PROCEDURE_HISTORY_SOURCE_TYPE`). */
   | 'oneoffice_history'
   /** Lệnh điều động nhân viên của HRM; sourceId là id lệnh. Người khởi tạo là nhân viên được điều động. */

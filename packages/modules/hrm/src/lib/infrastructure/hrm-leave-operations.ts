@@ -334,6 +334,7 @@ export async function createLeave(
       requestId: result.rows[0].id,
       days: time.duration,
       usageDate: time.fromDate,
+      usageEndDate: time.toDate,
     });
   await db.query(
     `INSERT INTO hrm_schema.audit_log (tenant_id,actor_id,action,entity_id,detail) VALUES ($1,$2,'LEAVE_SUBMITTED',$3,$4)`,
@@ -524,7 +525,7 @@ export async function transitionLeaveRow(
       employeeId: leave.employee_id,
       requestId: id,
       target,
-      usage: { days: Number(leave.duration), usageDate: isoDate(leave.from_date) },
+      usage: { days: Number(leave.duration), usageDate: isoDate(leave.from_date), usageEndDate: isoDate(leave.to_date) },
     });
   }
   if (options.keepStatus) return leave;

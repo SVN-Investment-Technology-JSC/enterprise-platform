@@ -619,6 +619,8 @@ const UNPOST_UNSUPPORTED_SOURCES: Readonly<Record<string, string>> = {
   crm_business_plan: 'Bán hàng',
   crm_contract_approval: 'Bán hàng',
   crm_order_approval: 'Bán hàng',
+  inventory_material_proposal: 'Kho (đề xuất vật tư)',
+  inventory_purchase_order: 'Kho (đơn mua)',
   oneoffice_history: 'lịch sử 1Office',
 };
 

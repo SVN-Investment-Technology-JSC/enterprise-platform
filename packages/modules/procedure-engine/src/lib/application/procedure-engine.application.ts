@@ -352,6 +352,8 @@ export const AUTO_COMPLETE_SOURCE_TYPES: readonly string[] = [
   'crm_business_plan',
   'crm_contract_approval',
   'crm_order_approval',
+  'inventory_material_proposal',
+  'inventory_purchase_order',
 ];
 /** Người theo dõi do dịch vụ nội bộ gửi: chỉ nhận mã UUID, bỏ trùng, tối đa 50; không có thì không thêm trường. */
 function parseObservers(value: unknown): { observerIds?: string[] } {

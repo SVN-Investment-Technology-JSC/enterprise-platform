@@ -193,6 +193,7 @@ export interface OvertimeCompForm {
   usageStepDays: string;
   accrualMonthOffset: '0' | '1';
   expiryMonths: string;
+  expiryExtraMonths: '0' | '1' | '2';
   accumulationCapDays: string;
   carryoverAllowed: boolean;
   maxCarryoverDays: string;
@@ -217,10 +218,11 @@ export function configToForm(c: HrmOvertimeCompConfig): OvertimeCompForm {
     usageStepDays: str(c.usageStepDays),
     accrualMonthOffset: c.accrualMonthOffset === 0 ? '0' : '1',
     expiryMonths: str(c.expiryMonths),
+    expiryExtraMonths: c.expiryExtraMonths === 1 ? '1' : c.expiryExtraMonths === 2 ? '2' : '0',
     accumulationCapDays: str(c.accumulationCapDays),
     carryoverAllowed: c.carryoverAllowed ?? false,
     maxCarryoverDays: str(c.maxCarryoverDays ?? null),
-    carryoverExpiryMonth: str(c.carryoverExpiryMonth ?? 3),
+    carryoverExpiryMonth: c.carryoverExpiryMonth === undefined ? '3' : str(c.carryoverExpiryMonth),
     weekendDayOff: c.weekendDayOff ?? false,
   };
 }
@@ -246,10 +248,11 @@ export function formToConfig(f: OvertimeCompForm): Partial<HrmOvertimeCompConfig
     usageStepDays: num(f.usageStepDays),
     accrualMonthOffset: f.accrualMonthOffset === '0' ? 0 : 1,
     expiryMonths: 0,
+    expiryExtraMonths: f.carryoverAllowed ? 0 : Number(f.expiryExtraMonths),
     accumulationCapDays: numOrNull(f.accumulationCapDays),
     carryoverAllowed: f.carryoverAllowed,
     maxCarryoverDays: f.carryoverAllowed ? numOrNull(f.maxCarryoverDays) : null,
-    carryoverExpiryMonth: f.carryoverAllowed ? num(f.carryoverExpiryMonth) : 3,
+    carryoverExpiryMonth: f.carryoverAllowed ? numOrNull(f.carryoverExpiryMonth) : 3,
     weekendDayOff: f.weekendDayOff,
   };
   return config as Partial<HrmOvertimeCompConfig>;
@@ -262,8 +265,8 @@ export function overtimeCompFormProblem(f: OvertimeCompForm, effectiveFrom: stri
   const config = formToConfig(f) as Record<string, unknown>;
   for (const key of ['normalHoursPerDay', 'monthlyCapHours', 'compFactor', 'decimals', 'usageStepDays'])
     if (!Number.isFinite(config[key] as number)) return 'Có tham số bắt buộc chưa nhập hoặc không phải số';
-  if (f.carryoverAllowed && !Number.isFinite(config.carryoverExpiryMonth as number))
-    return 'Cần nhập tháng hết hạn phép bù chuyển sang năm sau';
+  if (f.carryoverAllowed && config.carryoverExpiryMonth !== null && !Number.isFinite(config.carryoverExpiryMonth as number))
+    return 'Tháng hết hạn phần lũy kế không phải là số; để trống nếu không thời hạn';
   return '';
 }
 
@@ -271,6 +274,12 @@ export const ROUNDING_OPTIONS = [
   { value: 'HALF_UP', label: 'Làm tròn gần nhất' },
   { value: 'DOWN', label: 'Làm tròn xuống' },
   { value: 'UP', label: 'Làm tròn lên' },
+];
+
+export const EXPIRY_EXTRA_OPTIONS = [
+  { value: '0', label: 'Không cho dùng thêm' },
+  { value: '1', label: 'Thêm 1 tháng' },
+  { value: '2', label: 'Thêm 2 tháng' },
 ];
 
 export const ACCRUAL_OFFSET_OPTIONS = [
@@ -331,8 +340,12 @@ export function buildCompOffFundSummary(config: HrmOvertimeCompConfig): CompOffF
     conversion: `Giờ dư × hệ số ${formatCompNumber(config.compFactor)} ÷ ${formatCompNumber(basis)} giờ/ngày`,
     accrual: config.accrualMonthOffset === 1 ? 'Cộng vào tháng kế tiếp' : 'Cộng cùng tháng',
     expiry: config.carryoverAllowed
-      ? `Lũy kế sang năm sau${config.maxCarryoverDays != null ? ` tối đa ${formatCompNumber(config.maxCarryoverDays)} ngày` : ''}, hết hạn cuối tháng ${config.carryoverExpiryMonth ?? 3}`
-      : 'Hết hạn cuối năm (không lũy kế)',
+      ? `Lũy kế sang năm sau${config.maxCarryoverDays != null ? ` tối đa ${formatCompNumber(config.maxCarryoverDays)} ngày` : ' toàn bộ'}, ${
+          config.carryoverExpiryMonth === null ? 'không thời hạn' : `hết hạn cuối tháng ${config.carryoverExpiryMonth ?? 3}`
+        }`
+      : config.expiryExtraMonths
+        ? `Hết hạn cuối năm, được dùng thêm ${config.expiryExtraMonths} tháng đầu năm sau (không lũy kế)`
+        : 'Hết hạn cuối năm (không lũy kế)',
     accumulation: config.accumulationCapDays != null ? `Tối đa ${formatCompNumber(config.accumulationCapDays)} ngày` : 'Không giới hạn',
     usage: `Dùng theo bước ${formatCompNumber(config.usageStepDays)} ngày${config.usageStepDays <= 0.5 ? ', cho nghỉ nửa ngày' : ''}`,
     example: `Nếu một tháng làm thêm vượt trần ${formatCompNumber(extra)} giờ thì được ${formatCompNumber(days)} ngày nghỉ bù (${formatCompNumber(extra)} ÷ ${formatCompNumber(basis)} × ${formatCompNumber(config.compFactor)}).`,
