@@ -32,9 +32,21 @@ const STYLE_PROPERTIES = [
   'padding-left', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-collapse', 'border-color',
   'border-style', 'border-width', 'width', 'height', 'max-width', 'min-width', 'vertical-align', 'white-space', 'list-style-type',
   'text-indent', 'letter-spacing', 'word-break', 'display',
+  // Thư (hoá đơn, quảng cáo) giấu đoạn xem trước bằng các thuộc tính này; bỏ đi thì đoạn ẩn hiện ra đầu thư.
+  'visibility', 'opacity', 'max-height', 'min-height', 'overflow', 'overflow-x', 'overflow-y', 'text-overflow', 'font', 'font-variant',
+  // Nút bấm và khung trong thư.
+  'border-radius', 'border-spacing', 'table-layout', 'text-transform', 'box-sizing', 'float', 'clear', 'background', 'overflow-wrap',
+  'word-wrap', 'text-shadow', 'box-shadow',
 ];
 
 const RASTER_DATA_URL = /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
+
+/** Tên thuộc tính CSS viết thường (`DISPLAY:NONE` → `display:NONE`) để danh sách cho phép nhận ra; giá trị giữ nguyên. */
+function lowerStyleNames(attribs: Record<string, string>): Record<string, string> {
+  const style = attribs.style;
+  if (typeof style !== 'string' || !/[A-Z]/.test(style)) return attribs;
+  return { ...attribs, style: style.replace(/(^|;)\s*([A-Za-z-]+)\s*:/g, (_, sep: string, name: string) => `${sep}${name.toLowerCase()}:`) };
+}
 
 function safeHref(href: string): string | undefined {
   const value = href.trim();
@@ -73,6 +85,8 @@ export function sanitizeMailHtml(source: string, options: SanitizeMailOptions = 
     allowProtocolRelative: false,
     disallowedTagsMode: 'discard',
     transformTags: {
+      // Chạy sau biến đổi riêng của từng thẻ (a, img) nên áp cho mọi thẻ.
+      '*': (tagName, attribs) => ({ tagName, attribs: lowerStyleNames(attribs) }),
       a: (tagName, attribs) => {
         const next: Record<string, string> = { ...attribs };
         const href = typeof attribs.href === 'string' ? safeHref(attribs.href) : undefined;
