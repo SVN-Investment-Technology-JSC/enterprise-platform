@@ -45,6 +45,25 @@ describe('sanitizeMailHtml', () => {
     expect(html).not.toContain('expression');
   });
 
+  it('giữ cách giấu đoạn xem trước của thư (hoá đơn MISA…), kể cả tên thuộc tính viết hoa', () => {
+    const { html } = sanitizeMailHtml(
+      '<div style="display:none !important;visibility:hidden;max-height:0px;overflow:hidden;opacity:0;font-size:1px">Xem trước ##DownloadAttackFileInjectPosition##</div>' +
+        '<div style="max-height:0;overflow:hidden;opacity:0">b</div><span style="DISPLAY:NONE">c</span>',
+    );
+    expect(html).toContain('display:none !important');
+    expect(html).toContain('visibility:hidden');
+    expect(html).toContain('max-height:0;overflow:hidden;opacity:0');
+    expect(html).toContain('<span style="display:NONE">c</span>');
+  });
+
+  it('nút trong thư giữ nền, bo góc; nền url() vẫn bị bỏ', () => {
+    const { html } = sanitizeMailHtml(
+      '<a href="https://www.meinvoice.vn/tra-cuu" style="background:#1a73e8;border-radius:4px;padding:8px 16px;color:#fff">Xem hoá đơn</a><td style="background:url(https://t.com/p.png)">x</td>',
+    );
+    expect(html).toContain('background:#1a73e8;border-radius:4px');
+    expect(html).not.toContain('url(');
+  });
+
   it('cắt thư HTML quá lớn', () => {
     const { html } = sanitizeMailHtml(`<p>${'a'.repeat(3_000_000)}</p>`);
     expect(html.length).toBeLessThan(2_100_000);
