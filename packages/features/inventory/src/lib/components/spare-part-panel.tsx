@@ -76,8 +76,8 @@ export function SparePartPanel({
     void reload();
   }, [reload, assetCode]);
 
-  const { canManage } = useInventoryPermissions();
-  const disabled = !canManage || busy || saving;
+  const { canManage, canWriteAssets = canManage } = useInventoryPermissions();
+  const disabled = !canWriteAssets || busy || saving;
 
   /** Hàng thật trong kho của một mã; chưa đọc được thì coi như 0. */
   const stockOf = (code: string) => onHandByCode?.get(code) ?? 0;

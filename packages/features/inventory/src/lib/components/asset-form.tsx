@@ -96,11 +96,11 @@ export function AssetForm({
     <Dialog onEscape={isDirty ? undefined : onCancel}>
       <DialogContent
         className="max-w-[520px]"
-        aria-label={isRootOnly ? 'Tạo Thiết bị / Cụm gốc' : 'Thêm vật tư lắp đặt'}
+        aria-label={isRootOnly ? 'Tạo Thiết bị / Cụm gốc' : 'Khai thiết bị mới'}
       >
         <form onSubmit={submit} className="flex min-h-0 flex-col">
           <DialogHeader>
-            <DialogTitle>{isRootOnly ? 'Tạo Thiết bị / Cụm gốc' : 'Thêm vật tư lắp đặt'}</DialogTitle>
+            <DialogTitle>{isRootOnly ? 'Tạo Thiết bị / Cụm gốc' : 'Khai thiết bị mới'}</DialogTitle>
             <CloseGuard dirty={isDirty} busy={busy} onClose={onCancel}>
               <DialogCloseButton />
             </CloseGuard>
@@ -111,7 +111,7 @@ export function AssetForm({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <Label className="text-sm text-slate-700" required>
-                Thiết bị / Vật tư trong kho
+                {materials.length > 0 ? 'Thiết bị / Vật tư trong kho' : 'Mã thiết bị'}
               </Label>
               {materials.length > 0 && (
                 <Button

@@ -2,7 +2,21 @@
 
 import { createContext, useContext } from 'react';
 
-export const InventoryPermissionsContext = createContext({
+interface InventoryUiPermissions {
+  readonly canManage: boolean;
+  /** Khai, sửa hồ sơ thiết bị; bỏ trống = theo `canManage`. */
+  readonly canWriteAssets?: boolean;
+  readonly canWriteTransactions: boolean;
+  readonly canWriteQuality: boolean;
+  readonly canApproveDocuments: boolean;
+  readonly canReverseDocuments: boolean;
+  readonly canCreateStocktake: boolean;
+  readonly canApproveStocktake: boolean;
+  readonly canReadCost: boolean;
+  readonly canWriteCost: boolean;
+}
+
+export const InventoryPermissionsContext = createContext<InventoryUiPermissions>({
   canManage: false,
   canWriteTransactions: false,
   canWriteQuality: false,

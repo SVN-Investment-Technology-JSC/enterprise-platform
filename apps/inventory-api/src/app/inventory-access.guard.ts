@@ -76,7 +76,26 @@ function requiredInventoryPermission(request: Request): string | undefined {
     return 'inventory.transaction.write';
   }
 
-  // Còn lại là sửa danh mục (vật tư, thiết bị) — vẫn đòi quyền quản lý.
+  // Tạo, nhập Excel, sửa mã vật tư: quyền riêng, để người khai mã không kèm quyền duyệt chứng từ. Khớp trọn đường dẫn:
+  // ngừng dùng, xoá mã (DELETE) và vị trí lưu trữ của mã vẫn rơi xuống quyền quản lý.
+  if (
+    (request.method === 'POST' && /\/v1\/materials(\/import)?\/?$/.test(path)) ||
+    (request.method === 'PATCH' && /\/v1\/materials\/[^/]+\/?$/.test(path))
+  ) {
+    return 'inventory.material.write';
+  }
+
+  // Khai, sửa hồ sơ thiết bị kèm phụ tùng tiêu chuẩn và tài liệu: việc của người quản lý bảo trì. Khớp trọn đường dẫn:
+  // thanh lý (DELETE thiết bị), xoá tài liệu, lắp và tháo thiết bị vẫn rơi xuống quyền quản lý.
+  if (
+    (request.method === 'POST' && /\/v1\/assets(\/[^/]+\/(documents|spare-parts))?\/?$/.test(path)) ||
+    (request.method === 'PATCH' && /\/v1\/assets\/[^/]+\/?$/.test(path)) ||
+    (request.method === 'DELETE' && /\/v1\/assets\/[^/]+\/spare-parts\/[^/]+\/?$/.test(path))
+  ) {
+    return 'inventory.asset.write';
+  }
+
+  // Còn lại là sửa danh mục khác (kho, thanh lý thiết bị) và cấu hình — vẫn đòi quyền quản lý.
   return 'inventory.manage';
 }
 
@@ -131,7 +150,11 @@ export class InventoryAccessGuard implements CanActivate {
                     ? 'Bạn không có quyền duyệt và ghi sổ kiểm kê kho.'
                     : required === 'inventory.document.reverse'
                       ? 'Bạn không có quyền đảo chứng từ kho.'
-                      : 'Bạn không có quyền sửa danh mục kho.',
+                      : required === 'inventory.material.write'
+                        ? 'Bạn không có quyền tạo, sửa mã vật tư.'
+                        : required === 'inventory.asset.write'
+                          ? 'Bạn không có quyền khai, sửa thiết bị.'
+                          : 'Bạn không có quyền sửa danh mục kho.',
       });
     }
 
@@ -141,6 +164,8 @@ export class InventoryAccessGuard implements CanActivate {
       userId: decision.principal.userId,
       displayName: decision.principal.displayName,
       canManage: tenantActionHeld(held, 'inventory.manage'),
+      canWriteMaterials: tenantActionHeld(held, 'inventory.material.write'),
+      canWriteAssets: tenantActionHeld(held, 'inventory.asset.write'),
       canDeleteMaterial: tenantActionHeld(held, 'inventory.material.delete'),
       canWriteTransactions: tenantActionHeld(held, 'inventory.transaction.write'),
       canApproveDocuments: tenantActionHeld(held, 'inventory.document.approve'),
@@ -168,6 +193,8 @@ export class InventoryAccessGuard implements CanActivate {
       userId: INVENTORY_SYSTEM_ACTOR_ID,
       displayName: 'Hệ thống',
       canManage: false,
+      canWriteMaterials: false,
+      canWriteAssets: false,
       canWriteTransactions: true,
       // Dịch vụ không duyệt thay người: chứng từ cần duyệt phải có người duyệt thật.
       canApproveDocuments: false,

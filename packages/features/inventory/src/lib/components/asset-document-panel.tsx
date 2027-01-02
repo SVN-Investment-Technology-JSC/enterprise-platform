@@ -21,7 +21,7 @@ function formatSize(bytes?: number): string {
 
 /** Tài liệu đính kèm theo thiết bị: hướng dẫn, phiếu bảo hành, biên bản. */
 export function AssetDocumentPanel({ assetCode, busy }: { assetCode: string; busy?: boolean }) {
-  const { canManage } = useInventoryPermissions();
+  const { canManage, canWriteAssets = canManage } = useInventoryPermissions();
   const [documents, setDocuments] = useState<AssetDocument[]>();
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
@@ -144,7 +144,7 @@ export function AssetDocumentPanel({ assetCode, busy }: { assetCode: string; bus
       <input
         ref={fileInput}
         type="file"
-        disabled={!canManage || disabled}
+        disabled={!canWriteAssets || disabled}
         accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.txt"
         aria-label="Chọn tệp đính kèm"
         onChange={(event) => {

@@ -106,6 +106,7 @@ export function TradeItemDrawer({
   warehouses,
   stock,
   canManage,
+  canEdit = canManage,
   busy,
   catalog,
   units = [],
@@ -121,6 +122,8 @@ export function TradeItemDrawer({
   warehouses: readonly Warehouse[];
   stock: readonly StockRow[];
   canManage: boolean;
+  /** Sửa thông tin mã; bỏ trống = theo `canManage`. */
+  canEdit?: boolean;
   busy?: boolean;
   catalog?: InventoryTradeCatalog;
   /** Danh mục đơn vị tính khai ở Cài đặt; rỗng thì cho gõ tự do. */
@@ -285,7 +288,7 @@ export function TradeItemDrawer({
               <QrCode size={14} aria-hidden="true" />
               In mã QR
             </Button>
-            {canManage && item.isActive && !editing ? (
+            {canEdit && item.isActive && !editing ? (
               <Button type="button" variant="outline" onClick={startEdit}>
                 Sửa
               </Button>

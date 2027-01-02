@@ -45,7 +45,7 @@ Báo cáo tuỳ biến `/reports` hiện chỉ có nguồn Nhân sự và Dự �
 
 ## Sửa giá nhập, giá vốn (Kho)
 
-`inventory.manage` (sửa danh mục) vẫn sửa được vật tư, thiết bị. Đổi `purchasePrice` (giá nhập) cần thêm `inventory.cost.write`, đã nằm trong
+`inventory.manage` (sửa danh mục) sửa được vật tư, thiết bị; `inventory.material.write` chỉ tạo, nhập Excel và sửa mã vật tư. Đổi `purchasePrice` (giá nhập) cần thêm `inventory.cost.write`, đã nằm trong
 `inventory.manage` nên vai trò đang có không mất quyền. Người sửa được danh mục nhưng không có `inventory.cost.write`:
 
 - sửa các trường khác bình thường;

@@ -53,6 +53,8 @@ export class InventoryController {
     const actor = this.actor(request);
     return {
       canManage: actor.canManage,
+      canWriteMaterials: actor.canWriteMaterials ?? actor.canManage,
+      canWriteAssets: actor.canWriteAssets ?? actor.canManage,
       canDeleteMaterial: actor.canManage && actor.canDeleteMaterial === true,
       canWriteTransactions: actor.canManage || actor.canWriteTransactions === true,
       canWriteQuality: actor.canWriteQuality ?? actor.canManage,
@@ -511,7 +513,7 @@ export class InventoryController {
     return this.execute(() => this.documents.remove(this.actor(request), code, documentId));
   }
 
-  /** Phụ tùng tiêu chuẩn của thiết bị; đường dẫn rơi vào quyền `inventory.manage` khi ghi. */
+  /** Phụ tùng tiêu chuẩn của thiết bị; ghi cần quyền `inventory.asset.write`. */
   @Get('assets/:code/spare-parts')
   listSpareParts(@Req() request: InventoryRequest, @Param('code') code: string) {
     return this.execute(() => this.app.listAssetBom(this.actor(request), code));

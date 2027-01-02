@@ -797,6 +797,18 @@ describe('TradeItemsPage', () => {
       expect(screen.getByRole('dialog', { name: 'Chi tiết VT-001' })).toBeTruthy();
     });
 
+    it('chỉ có quyền tạo, sửa mã: có Tạo mới, Nhập Excel, Sửa; không có Ngừng dùng hay Xóa', async () => {
+      render(<TradeItemsPage canManage={false} canWriteMaterials warehouses={warehouses} />);
+      await screen.findByText('Cáp điện', { selector: 'td span' });
+      expect(screen.getByRole('button', { name: /Tạo mới/ })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Nhập Excel/ })).toBeTruthy();
+      fireEvent.click(await screen.findByText('Cáp điện', { selector: 'td span' }));
+      const drawer = screen.getByRole('dialog', { name: 'Chi tiết VT-001' });
+      expect(within(drawer).getByRole('button', { name: 'Sửa' })).toBeTruthy();
+      expect(within(drawer).queryByRole('button', { name: 'Ngừng dùng' })).toBeNull();
+      expect(within(drawer).queryByRole('button', { name: 'Xóa' })).toBeNull();
+    });
+
     it('người chỉ xem không thấy Dùng lại hay Xóa', async () => {
       render(<TradeItemsPage canManage={false} warehouses={warehouses} />);
       fireEvent.click(await screen.findByText('Cáp điện', { selector: 'td span' }));

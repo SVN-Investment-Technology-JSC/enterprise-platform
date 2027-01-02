@@ -58,6 +58,8 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `maintenance.schedule.delete` | Xóa lịch chưa sinh phiếu và gỡ kế hoạch khỏi ma trận; cần quyền quản trị Bảo trì. |
 | `maintenance.occurrence.override` | Đóng tay phiếu; cần quyền xử lý phiếu và lý do đóng tay. |
 | `maintenance.attachment.delete` | Xóa tệp đính kèm; cần quyền xử lý phiếu. |
+| `inventory.material.write` | Tạo, nhập Excel và sửa mã hàng hóa, dịch vụ. Không gồm ngừng dùng, dùng lại, xóa mã, duyệt chứng từ hay cấu hình; đổi giá nhập cần thêm `inventory.cost.write`. Quyền quản trị Kho đã gồm quyền này. |
+| `inventory.asset.write` | Khai và sửa hồ sơ thiết bị, thông số, đầu việc bảo trì, phụ tùng tiêu chuẩn, đính kèm tài liệu. Không gồm thanh lý, dùng lại, xóa tài liệu, lắp hay tháo thiết bị (có xuất, nhập kho). Quyền quản trị Kho đã gồm quyền này. |
 | `inventory.material.delete` | Xóa vĩnh viễn mã vật tư chưa có liên kết; cần quyền quản trị Kho. |
 | `crm.quote.delete` | Xóa báo giá một phiên bản ở trạng thái Nháp hoặc Chờ duyệt. Giữ điều kiện người phụ trách có quyền lập báo giá hoặc quản trị CRM. |
 | `crm.order.cancel.returned` | Hủy đơn còn hàng đã xuất và yêu cầu nhập trả, kể cả yêu cầu nhập trả lại sau hủy; cần quyền ghi đơn và phạm vi dữ liệu phù hợp. |

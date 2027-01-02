@@ -103,6 +103,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'finance.books.lock',
   // Kho & Tài sản
   'inventory.material.delete',
+  'inventory.asset.write',
   'inventory.document.reverse',
   'inventory.quality.write',
   // Bảo trì

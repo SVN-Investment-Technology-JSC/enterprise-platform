@@ -86,7 +86,7 @@ export class AssetDocumentService {
     assetCode: string,
     input: CreateAssetDocumentRequest,
   ): Promise<CreateAssetDocumentResponse> {
-    if (!actor.canManage) {
+    if (!(actor.canWriteAssets ?? actor.canManage)) {
       throw new InventoryError('FORBIDDEN', 'Bạn không có quyền đính kèm tài liệu.', 403);
     }
     const fileName = input?.fileName?.trim();

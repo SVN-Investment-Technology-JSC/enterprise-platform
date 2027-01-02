@@ -134,7 +134,7 @@ export function AssetDetail({
   onSelectAsset?: (id: string) => void;
 }) {
   const [activeSubTab, setActiveSubTab] = useState<AssetSubTab>('overview');
-  const { canManage } = useInventoryPermissions();
+  const { canManage, canWriteAssets = canManage } = useInventoryPermissions();
   const [editing, setEditing] = useState<'specs' | 'tasks'>();
   const [editingBasic, setEditingBasic] = useState(false);
   const [editName, setEditName] = useState(asset.name);
@@ -364,7 +364,10 @@ export function AssetDetail({
   // Kế hoạch bảo dưỡng: chỉ lấy lệnh bảo dưỡng định kỳ thật từ module Bảo trì.
   const maintenancePlans = maintenanceOccurrences.filter((occ) => occ.kind === 'preventive');
 
-  const statusOptions = Object.entries(ASSET_STATUS_LABEL).map(([value, label]) => ({ value, label: String(label) }));
+  // Thanh lý là việc của quản lý kho: người chỉ khai thiết bị không chọn được, trừ khi thiết bị vốn đã thanh lý.
+  const statusOptions = Object.entries(ASSET_STATUS_LABEL)
+    .filter(([value]) => value !== 'DISPOSED' || canManage || asset.status === 'DISPOSED')
+    .map(([value, label]) => ({ value, label: String(label) }));
   const criticalityOptions = Object.entries(ASSET_CRITICALITY_LABEL).map(([value, label]) => ({
     value,
     label: String(label),
@@ -475,7 +478,7 @@ export function AssetDetail({
                 <h2 className="m-0 break-words text-xl font-bold leading-snug text-slate-900">{asset.name}</h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {canManage ? (
+                {canWriteAssets ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -581,7 +584,7 @@ export function AssetDetail({
           <section className={CARD}>
             <div className={CARD_HEAD}>
               <h3>Thông số kỹ thuật &amp; Đặc tính danh định</h3>
-              {editing !== 'specs' && canManage ? (
+              {editing !== 'specs' && canWriteAssets ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -952,7 +955,7 @@ export function AssetDetail({
               <div>
                 <h3>Đầu việc bảo trì mặc định (Procedure Task Template)</h3>
               </div>
-              {editing !== 'tasks' && canManage ? (
+              {editing !== 'tasks' && canWriteAssets ? (
                 <Button
                   type="button"
                   variant="outline"

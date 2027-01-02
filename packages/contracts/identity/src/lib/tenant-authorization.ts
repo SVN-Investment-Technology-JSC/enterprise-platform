@@ -555,6 +555,8 @@ export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
   { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ (dùng kèm quyền duyệt chứng từ kho)' },
   { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết (dùng kèm quyền quản lý kho)' },
+  { key: 'inventory.material.write', group: 'Kho & Tài sản', label: 'Tạo, nhập Excel và sửa mã hàng hóa, dịch vụ (không gồm ngừng dùng, xoá, duyệt chứng từ, cấu hình)' },
+  { key: 'inventory.asset.write', group: 'Kho & Tài sản', label: 'Khai và sửa hồ sơ thiết bị, đầu việc bảo trì, phụ tùng, tài liệu (không gồm thanh lý, xuất nhập kho, cấu hình)' },
   { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, giá nhập, giá trị tồn và chênh lệch kiểm kê' },
   { key: 'inventory.cost.write', group: 'Kho & Tài sản', label: 'Sửa giá nhập và giá vốn của vật tư (đã gồm xem giá vốn)' },
   { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Vào Kho & Tài sản, xem tồn kho, chứng từ, thiết bị (không gồm giá vốn)' },
@@ -1035,6 +1037,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.organization.delete': ['core.organization.read'],
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
+  'inventory.material.write': ['inventory.read'],
+  'inventory.asset.write': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
   // Sửa giá nhập, giá vốn gồm xem được chúng (người sửa phải thấy số mình sửa).
   'inventory.cost.write': ['inventory.read', 'inventory.cost.read'],
@@ -1046,6 +1050,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.quality.write': ['inventory.read'],
   'inventory.manage': [
     'inventory.read',
+    'inventory.material.write',
+    'inventory.asset.write',
     'inventory.cost.read',
     'inventory.cost.write',
     'inventory.transaction.write',

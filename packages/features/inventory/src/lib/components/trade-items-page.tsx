@@ -67,6 +67,7 @@ function errorMessage(error: unknown, fallback: string): string {
  */
 export function TradeItemsPage({
   canManage,
+  canWriteMaterials = canManage,
   canDeleteMaterial,
   warehouses,
   stock = [],
@@ -77,7 +78,10 @@ export function TradeItemsPage({
   onChanged,
   onCatalogChanged,
 }: {
+  /** Ngừng dùng, dùng lại, vị trí lưu trữ và danh mục Cài đặt. */
   canManage: boolean;
+  /** Tạo, nhập Excel, sửa mã; bỏ trống = theo `canManage`. */
+  canWriteMaterials?: boolean;
   canDeleteMaterial?: boolean;
   warehouses: readonly Warehouse[];
   /** Tồn theo kho của mọi mặt hàng, để drawer hiện nhóm Tồn kho. */
@@ -185,6 +189,9 @@ export function TradeItemsPage({
   const addToCatalog = async (additions: CatalogAdditions) => {
     if (additions.goodsCategories.length + additions.serviceCategories.length + additions.usageModes.length === 0) {
       return;
+    }
+    if (!canManage) {
+      throw new Error('Tệp có phân loại hoặc cách sử dụng chưa khai trong Cài đặt. Nhờ người quản lý kho khai trước rồi nhập lại.');
     }
     const settings = await loadInventorySettings();
     const entry = settings['catalog.trade'];
@@ -432,7 +439,7 @@ export function TradeItemsPage({
           {isFiltered ? <FilterReset onClick={() => change(EMPTY_FILTER)} /> : null}
           </div>
           <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-            {canManage ? (
+            {canWriteMaterials ? (
               <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'import' })}>
                 <Upload size={14} />
                 Nhập Excel
@@ -446,7 +453,7 @@ export function TradeItemsPage({
               <Download size={14} />
               Xuất Excel
             </Button>
-            {canManage ? (
+            {canWriteMaterials ? (
               <Button type="button" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'form' })}>
                 <Plus size={14} />
                 Tạo mới
@@ -481,6 +488,7 @@ export function TradeItemsPage({
           warehouses={warehouses}
           stock={stock}
           canManage={canManage}
+          canEdit={canWriteMaterials}
           busy={saving}
           onRetire={() =>
             save(async () => {

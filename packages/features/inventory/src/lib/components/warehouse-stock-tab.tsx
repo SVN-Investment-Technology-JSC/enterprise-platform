@@ -69,7 +69,7 @@ export function WarehouseStockTab({
   materials,
   warehouses,
   stock,
-  canManage = false,
+  canWriteMaterials = false,
   categories = [],
   needOrderRequested = false,
   focusMaterialId,
@@ -83,8 +83,8 @@ export function WarehouseStockTab({
   materials: readonly Material[];
   warehouses: readonly Warehouse[];
   stock: readonly StockRow[];
-  /** Có quyền sửa danh mục (inventory.manage) thì sửa được Tối thiểu/Tối đa ngay trên dòng. */
-  canManage?: boolean;
+  /** Có quyền sửa mã vật tư (inventory.material.write) thì sửa được Tối thiểu/Tối đa ngay trên dòng. */
+  canWriteMaterials?: boolean;
   /** Phân loại hàng hóa khai trong Cài đặt, làm lựa chọn cho ô lọc. */
   categories?: readonly string[];
   /** Liên kết `#stock/warehouse/need-order` (từ Tổng quan): bật sẵn bộ lọc "Cần nhập". */
@@ -262,7 +262,7 @@ export function WarehouseStockTab({
       minWidth: 92,
       align: 'right',
       render: (row) =>
-        canManage ? (
+        canWriteMaterials ? (
           <LevelInput
             value={row[key]}
             label={`${header} của ${row.code}`}
@@ -317,7 +317,7 @@ export function WarehouseStockTab({
         render: (row) => <StockLevelBadge status={row.status} />,
       },
     ];
-  }, [canManage, saveLevels, savingCode, warehouse]);
+  }, [canWriteMaterials, saveLevels, savingCode, warehouse]);
 
   return (
     <section className="flex flex-col gap-3">
@@ -448,7 +448,7 @@ export function WarehouseStockTab({
               },
             },
           }}
-          summaryExtra={canManage ? 'Sửa Tối thiểu/Tối đa ngay trên dòng; Enter hoặc rời ô để lưu.' : undefined}
+          summaryExtra={canWriteMaterials ? 'Sửa Tối thiểu/Tối đa ngay trên dòng; Enter hoặc rời ô để lưu.' : undefined}
           empty={
             <span role={loadError ? 'alert' : undefined}>
               {loadError ?? (filtering ? 'Không có vật tư phù hợp bộ lọc.' : 'Chưa có tồn kho nào.')}
