@@ -3140,6 +3140,16 @@ export type HrmBoardDayStatus =
 
 export type HrmAbsenceStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 
+/** Một khoảng vắng trong đơn nhiều khoảng (khoảng chính và các khoảng bổ sung cùng lần gửi). */
+export interface HrmAbsenceGroupRange {
+  readonly id: string;
+  readonly workDate: string;
+  readonly fromAt: string;
+  readonly toAt: string;
+  readonly durationMinutes: number;
+  readonly status: HrmAbsenceStatus;
+}
+
 export interface HrmAbsenceRequest extends HrmRequestReasonView, HrmRequestOnBehalfView {
   readonly id: string;
   readonly tenantId: string;
@@ -3165,6 +3175,10 @@ export interface HrmAbsenceRequest extends HrmRequestReasonView, HrmRequestOnBeh
   readonly approvedAt?: string | null;
   readonly rejectionReason?: string | null;
   readonly appliedAt?: string | null;
+  /** Đơn nhiều khoảng: id của khoảng chính (khoảng chính có `groupId` bằng `id`); duyệt hoặc từ chối khoảng chính là cả nhóm. */
+  readonly groupId?: string | null;
+  /** Chỉ có ở khoảng chính của đơn nhiều khoảng: toàn bộ các khoảng, theo thứ tự thời gian. */
+  readonly groupRanges?: readonly HrmAbsenceGroupRange[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -3181,6 +3195,11 @@ export interface CreateAbsenceRequestPayload extends RequestReasonInput {
   readonly toAt: string;
   /** Lý do tạo hộ (bắt buộc khi tạo hộ). */
   readonly onBehalfReason?: string;
+  /**
+   * Các khoảng vắng bổ sung của cùng một đơn (khoảng chính là `fromAt`/`toAt` ở trên; mỗi khoảng theo đúng quy tắc của khoảng
+   * chính). Tạo trong một giao dịch: một khoảng không hợp lệ thì không khoảng nào được gửi; cả nhóm được duyệt hoặc từ chối cùng lúc.
+   */
+  readonly extraRanges?: readonly { readonly fromAt: string; readonly toAt: string }[];
 }
 
 export interface HrmBoardLeaveInfo {

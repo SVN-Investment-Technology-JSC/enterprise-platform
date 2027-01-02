@@ -1,6 +1,9 @@
 import {
   absenceEndDate,
+  absenceExtrasProblem,
+  absenceGroupSummary,
   absencePayload,
+  nextAbsenceWindow,
   absencePresetFromQuery,
   correctionPresetFromQuery,
   correctionPresetHref,
@@ -64,5 +67,66 @@ describe('đơn vắng mặt: mô hình giao diện', () => {
     expect(correctionPresetFromQuery(href.slice(href.indexOf('?')))).toEqual({ date: '2026-11-17', employeeId: 'emp-1' });
     expect(correctionPresetFromQuery('?new=correction&date=bad')).toBeNull();
     expect(correctionPresetFromQuery('?new=absence&date=2026-11-17')).toBeNull();
+  });
+});
+
+describe('đơn vắng mặt nhiều khoảng', () => {
+  const main = { date: '2026-11-03', from: '07:30', to: '08:30' };
+  const extra = (id: string, date: string, from: string, to: string, s: typeof shift | null = shift) => ({ id, date, from, to, shift: s });
+
+  it('thân gửi kèm các khoảng bổ sung; không có khoảng bổ sung thì không có extraRanges', () => {
+    const base = { employeeId: 'e', reasonId: 'r', description: '', ...main };
+    expect(absencePayload(base)).not.toHaveProperty('extraRanges');
+    expect(absencePayload({ ...base, extras: [] })).not.toHaveProperty('extraRanges');
+    expect(absencePayload({ ...base, extras: [{ date: '2026-11-04', from: '09:00', to: '10:00' }, { date: '2026-11-24', from: '23:30', to: '00:30' }] })).toMatchObject({
+      fromAt: '2026-11-03T07:30',
+      toAt: '2026-11-03T08:30',
+      extraRanges: [
+        { fromAt: '2026-11-04T09:00', toAt: '2026-11-04T10:00' },
+        { fromAt: '2026-11-24T23:30', toAt: '2026-11-25T00:30' },
+      ],
+    });
+  });
+
+  it('khoảng gợi ý kế tiếp là ngày liền sau, giữ giờ đi và giờ về', () => {
+    expect(nextAbsenceWindow(main)).toEqual({ date: '2026-11-04', from: '07:30', to: '08:30' });
+    expect(nextAbsenceWindow({ ...main, date: '2026-11-30' }).date).toBe('2026-12-01');
+    expect(nextAbsenceWindow({ ...main, date: '' }).date).toBe('');
+  });
+
+  it('kiểm từng khoảng bổ sung theo ca của ngày đó, có tên khoảng trong lỗi', () => {
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-04', '08:00', '09:00')])).toBeNull();
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-04', '08:00', '09:00'), extra('b', '2026-11-05', '06:00', '08:00')])).toMatchObject({
+      title: 'Khoảng vắng 3 chưa hợp lệ',
+      message: expect.stringMatching(/^Khoảng vắng 3: .*trong ca/),
+    });
+    expect(absenceExtrasProblem(main, [extra('a', '', '08:00', '09:00')])?.message).toMatch(/Khoảng vắng 2: Chọn ngày/);
+    // Ca chưa biết: chỉ kiểm thứ tự giờ.
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-04', '09:00', '08:00', null)])?.message).toMatch(/sau giờ bắt đầu/);
+  });
+
+  it('chặn các khoảng chồng giờ nhau, kể cả với khoảng chính', () => {
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-03', '08:00', '09:00')])).toMatchObject({ title: 'Khoảng vắng 1 trùng thời gian' });
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-04', '08:00', '09:00'), extra('b', '2026-11-04', '08:30', '09:30')])?.message).toMatch(
+      /Khoảng vắng 2 và Khoảng vắng 3 trùng thời gian/,
+    );
+    // Liền kề không chồng.
+    expect(absenceExtrasProblem(main, [extra('a', '2026-11-03', '08:30', '09:30')])).toBeNull();
+  });
+
+  it('tóm tắt đơn nhiều khoảng từ khoảng chính; đơn một khoảng và khoảng nghỉ/làm thêm không phải đơn vắng mặt', () => {
+    const range = (id: string, workDate: string, fromAt: string, toAt: string, durationMinutes: number) => ({ id, workDate, fromAt, toAt, durationMinutes, status: 'PENDING' });
+    const summary = absenceGroupSummary({
+      groupRanges: [
+        range('1', '2026-11-03', '2026-11-03T00:30:00.000Z', '2026-11-03T01:30:00.000Z', 60),
+        range('2', '2026-11-04', '2026-11-04T02:00:00.000Z', '2026-11-04T02:30:00.000Z', 30),
+      ],
+    });
+    expect(summary).toMatchObject({ count: 2, totalMinutes: 90 });
+    expect(summary?.periods).toEqual(['03/11/2026 07:30 -> 03/11/2026 08:30', '04/11/2026 09:00 -> 04/11/2026 09:30']);
+    expect(absenceGroupSummary({})).toBeNull();
+    expect(absenceGroupSummary({ groupRanges: [range('1', '2026-11-03', '2026-11-03T00:30:00.000Z', '2026-11-03T01:30:00.000Z', 60)] })).toBeNull();
+    expect(absenceGroupSummary({ groupRanges: [{ plannedMinutes: 60 }, { plannedMinutes: 60 }] })).toBeNull();
+    expect(absenceGroupSummary({ groupRanges: [{ duration: 1 }, { duration: 1 }] })).toBeNull();
   });
 });

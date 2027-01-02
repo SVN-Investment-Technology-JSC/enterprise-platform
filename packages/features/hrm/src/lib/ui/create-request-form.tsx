@@ -7,7 +7,14 @@ import {
 } from '../hrm-correction-sessions';
 import { HrmCorrectionPunches } from './hrm-correction-punches';
 import { AbsenceTimeFields } from './absence-time-fields';
-import { absencePayload, absenceWindowProblem, type AbsenceShiftHours } from '../absence-model';
+import { AbsenceExtraRanges } from './absence-extra-ranges';
+import {
+  absenceExtrasProblem,
+  absencePayload,
+  absenceWindowProblem,
+  type AbsenceExtraRange,
+  type AbsenceShiftHours,
+} from '../absence-model';
 
 import {
   AlertCircle,
@@ -649,6 +656,8 @@ export function CreateRequestForm({
   const [absenceFrom, setAbsenceFrom] = useState(start.startTime ?? '07:30');
   const [absenceTo, setAbsenceTo] = useState(start.endTime ?? '08:30');
   const [absenceShift, setAbsenceShift] = useState<AbsenceShiftHours | null>(null);
+  // Các khoảng vắng bổ sung của đơn nhiều khoảng (gửi cùng khoảng chính thành MỘT đơn).
+  const [absenceExtras, setAbsenceExtras] = useState<AbsenceExtraRange[]>([]);
   useEffect(() => {
     // Tạo hộ: bảng công tải về là của người đang đăng nhập, không phải của nhân viên được làm hộ; máy chủ kiểm ca khi gửi.
     if (selectedCatalogId !== 'absence' || onBehalf || !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) return;
@@ -1720,6 +1729,14 @@ export function CreateRequestForm({
           notifyFormError('Thời gian không hợp lệ', problem);
           return;
         }
+        // Đơn nhiều khoảng: kiểm từng khoảng bổ sung theo ca của ngày đó và chồng giờ giữa các khoảng trước khi gửi.
+        const extraProblem = absenceExtras.length
+          ? absenceExtrasProblem({ date: fromDate, from: absenceFrom, to: absenceTo }, absenceExtras)
+          : null;
+        if (!saveAsDraft && extraProblem) {
+          notifyFormError(extraProblem.title, extraProblem.message);
+          return;
+        }
         try {
           if (!saveAsDraft && reasonId) window.localStorage.setItem('hrm.absence.lastReasonId', reasonId);
         } catch {
@@ -1740,10 +1757,17 @@ export function CreateRequestForm({
               to: absenceTo,
               reasonId,
               description,
+              // Bản nháp chỉ giữ khoảng chính (như đơn nghỉ và làm thêm giờ).
+              extras: saveAsDraft ? [] : absenceExtras,
             }),
             attributes: dynamicValues,
           }),
         });
+        // Đơn nhiều khoảng gửi bằng MỘT yêu cầu (máy chủ tạo cả nhóm trong một giao dịch).
+        if (!saveAsDraft && absenceExtras.length) {
+          groupAttempt = true;
+          if (res.ok) groupSize = absenceExtras.length + 1;
+        }
       } else if (selectedCatalogId === 'custom' && selectedCustomType) {
         if (!saveAsDraft && customNeedsTransport) {
           const transportProblem = transportError(customTransport);
@@ -1947,7 +1971,7 @@ export function CreateRequestForm({
             title: saveAsDraft
               ? 'Đã lưu bản nháp'
               : groupSize > 1
-                ? (selectedCatalogId === 'ot' ? `Đã gửi đơn làm thêm (${groupSize} khoảng)` : `Đã gửi đơn nghỉ (${groupSize} khoản)`)
+                ? (selectedCatalogId === 'ot' ? `Đã gửi đơn làm thêm (${groupSize} khoảng)` : selectedCatalogId === 'absence' ? `Đã gửi đơn vắng mặt (${groupSize} khoảng)` : `Đã gửi đơn nghỉ (${groupSize} khoản)`)
                 : submittedCount > 1
                   ? `Đã gửi ${submittedCount} đơn`
                   : 'Đã gửi đơn',
@@ -1964,7 +1988,7 @@ export function CreateRequestForm({
           label: [
             selectedTypeTitle,
             selectedCatalogId === 'custom' ? '' : period,
-            groupSize > 1 ? `(${groupSize} ${selectedCatalogId === 'ot' ? 'khoảng' : 'khoản'})` : submittedCount > 1 ? `(${submittedCount} đơn)` : '',
+            groupSize > 1 ? `(${groupSize} ${selectedCatalogId === 'ot' || selectedCatalogId === 'absence' ? 'khoảng' : 'khoản'})` : submittedCount > 1 ? `(${submittedCount} đơn)` : '',
           ]
             .filter((part) => part && part !== '----')
             .join(' '),
@@ -1999,11 +2023,11 @@ export function CreateRequestForm({
             unavailable
               ? 'Procedure Engine không khả dụng'
               : groupAttempt
-                ? (selectedCatalogId === 'ot' ? 'Đơn nhiều khoảng chưa gửi được' : 'Đơn nhiều khoản chưa gửi được')
+                ? (selectedCatalogId === 'ot' || selectedCatalogId === 'absence' ? 'Đơn nhiều khoảng chưa gửi được' : 'Đơn nhiều khoản chưa gửi được')
                 : failure
                   ? `${rangeLabel(failure.index, failure.kind)} gửi không thành công`
                   : 'Tạo đơn thất bại',
-            groupAttempt && !unavailable ? `${errMsg} Chưa có ${selectedCatalogId === 'ot' ? 'khoảng' : 'khoản'} nào được gửi.` : errMsg,
+            groupAttempt && !unavailable ? `${errMsg} Chưa có ${selectedCatalogId === 'ot' || selectedCatalogId === 'absence' ? 'khoảng' : 'khoản'} nào được gửi.` : errMsg,
           );
         }
       }
@@ -3302,19 +3326,28 @@ export function CreateRequestForm({
 
         {/* FORM: VẮNG MẶT MỘT KHOẢNG GIỜ TRONG CA */}
         {selectedCatalogId === 'absence' && (
-          <AbsenceTimeFields
-            date={fromDate}
-            from={absenceFrom}
-            to={absenceTo}
-            shift={absenceShift}
-            disabled={isSubmitting}
-            onChange={(next) => {
-              setFromDate(next.date);
-              setToDate(next.date);
-              setAbsenceFrom(next.from);
-              setAbsenceTo(next.to);
-            }}
-          />
+          <>
+            <AbsenceTimeFields
+              date={fromDate}
+              from={absenceFrom}
+              to={absenceTo}
+              shift={absenceShift}
+              disabled={isSubmitting}
+              onChange={(next) => {
+                setFromDate(next.date);
+                setToDate(next.date);
+                setAbsenceFrom(next.from);
+                setAbsenceTo(next.to);
+              }}
+            />
+            <AbsenceExtraRanges
+              main={{ date: fromDate, from: absenceFrom, to: absenceTo }}
+              ranges={absenceExtras}
+              onChange={setAbsenceExtras}
+              disabled={isSubmitting}
+              loadShift={!onBehalf}
+            />
+          </>
         )}
 
         {/* FORM 6: TẠM ỨNG LƯƠNG */}

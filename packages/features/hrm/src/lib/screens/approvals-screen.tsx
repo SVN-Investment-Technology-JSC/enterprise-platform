@@ -21,6 +21,7 @@ import {
   splitEmployeeLabel,
 } from '../hrm-approval-kinds';
 import { formatRequestPeriod } from '../request-time-format';
+import { absenceGroupSummary } from '../absence-model';
 import { isLeaveGroupFollower, leaveGroupSummary, overtimeGroupSummary } from '../leave-group-view';
 import { otPeriodCompact } from '../ot-request-view';
 import { HRM_PERMISSIONS_REFRESH_FRESH_EVENT, useHrmPermissions } from '../hrm-permissions';
@@ -293,11 +294,13 @@ function ApprovalsContent() {
           const kind = available[i].kind;
           const group = kind === 'LEAVE' ? leaveGroupSummary(r) : null;
           const otGroup = kind === 'OT' ? overtimeGroupSummary(r) : null;
+          const absenceGroup = kind === 'ABSENCE' ? absenceGroupSummary(r) : null;
           const otPeriod = kind === 'OT' ? otPeriodCompact(r) : null;
           return {
             ...withDirectApprover(r, isPendingStatus(String(r.status)), directApprovers.names),
             ...(group ? { duration: group.totalDays, groupCount: group.count } : {}),
             ...(otGroup ? { plannedMinutes: otGroup.totalMinutes } : {}),
+            ...(absenceGroup ? { durationMinutes: absenceGroup.totalMinutes, groupCount: absenceGroup.count } : {}),
             // Đơn đã duyệt rồi bị huỷ hiệu lực: tách khỏi "Đã rút / hủy".
             status: r.status === 'CANCELLED' && reversedReasons.has(r.id) ? 'REVERSED' : r.status,
             reversalReason: reversedReasons.get(r.id),
@@ -308,7 +311,7 @@ function ApprovalsContent() {
             department: person?.department ?? '',
             approvedByName,
             created: r.createdAt || r.created_at || '',
-            period: group ? group.periods.join('\n') : otPeriod ? otPeriod.lines.join('\n') : formatRequestPeriod(r),
+            period: group ? group.periods.join('\n') : absenceGroup ? absenceGroup.periods.join('\n') : otPeriod ? otPeriod.lines.join('\n') : formatRequestPeriod(r),
             ...(otPeriod ? { periodTitle: otPeriod.title } : {}),
             ...reasonColumns(available[i].kind, r),
             link: linkOf.get(`${available[i].kind}:${r.id}`),

@@ -69,8 +69,8 @@ export function firstOverlap(ranges: readonly TimeRangeInput[]): [number, number
   return null;
 }
 
-export const rangeLabel = (index: number, kind: 'leave' | 'ot' | 'trip'): string =>
-  `Khoảng ${kind === 'leave' ? 'nghỉ' : kind === 'ot' ? 'làm thêm' : 'công tác'} ${index + 1}`;
+export const rangeLabel = (index: number, kind: 'leave' | 'ot' | 'trip' | 'absence'): string =>
+  `Khoảng ${kind === 'leave' ? 'nghỉ' : kind === 'ot' ? 'làm thêm' : kind === 'absence' ? 'vắng' : 'công tác'} ${index + 1}`;
 
 /**
  * Lỗi của các khoảng bổ sung trước khi gửi (tiếng Việt, kèm tên khoảng) hoặc null nếu hợp lệ.

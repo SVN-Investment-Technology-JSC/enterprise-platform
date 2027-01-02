@@ -31,16 +31,23 @@ import {
 } from '../infrastructure/hrm-applied-range.js';
 import { resolveDraftSubmission, type DraftSubmission } from '../infrastructure/hrm-request-drafts.js';
 import { submitHrmRequest } from '../infrastructure/hrm-submission.js';
-import { descriptionColumn, resolveReasonInput } from '../infrastructure/hrm-request-reason-input.js';
+import { resolveReasonInput } from '../infrastructure/hrm-request-reason-input.js';
 import { markOnBehalf } from '../infrastructure/hrm-request-proxy.js';
 import { attachProxyOwners, proxyCreatedScope } from '../infrastructure/hrm-request-proxy-list.js';
 import { readReplacement } from '../infrastructure/hrm-request-edit.js';
-import { assertNoRequestOverlap, employeeShiftWindowOf } from '../infrastructure/hrm-request-overlap.js';
 import { throwWhyNotRejectable } from '../infrastructure/hrm-request-reject.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { lockEmployee } from '../infrastructure/hrm-time.js';
 import { rejectionNote } from '../infrastructure/hrm-validation.js';
-import { ABSENCE_NOT_FOUND, approveAbsence, mapAbsence, resolveAbsenceWindow } from '../infrastructure/hrm-absence.js';
+import {
+  ABSENCE_NOT_FOUND,
+  absenceGroupRangesSql,
+  approveAbsenceGroup,
+  cascadeAbsenceGroupStatus,
+  createAbsenceGroup,
+  mapAbsence,
+  parseAbsenceGroupRanges,
+} from '../infrastructure/hrm-absence.js';
 
 /**
  * Đơn vắng mặt (kind 'absence'): vắng một khoảng giờ trong ca. Cùng khuôn với giải trình công: tạo, danh sách, duyệt, từ chối,
@@ -87,46 +94,29 @@ export class HrmAbsenceController {
         await lockEmployee(db, tenantId, employeeId);
         // Lý do chọn từ danh mục (kind ABSENCE) mang hai cờ có lương / tính công; đơn lưu bản chụp của hai cờ.
         const { reason, description } = await resolveReasonInput(db, tenantId, 'ABSENCE', body);
-        const window = await resolveAbsenceWindow(db, tenantId, employeeId, body.fromAt, body.toAt);
-        const fromAt = new Date(window.fromMs).toISOString();
-        const toAt = new Date(window.toMs).toISOString();
-        await assertNoRequestOverlap(
+        // Đơn nhiều khoảng: mọi khoảng tạo trong giao dịch này; một khoảng không hợp lệ thì không khoảng nào được gửi.
+        const extra = parseAbsenceGroupRanges(body.extraRanges);
+        return createAbsenceGroup(
           db,
           tenantId,
-          employeeId,
-          { kind: 'absence', fromDate: window.workDate, toDate: window.workDate, fromAt, toAt },
-          { shiftOf: employeeShiftWindowOf(db, tenantId, employeeId), timeZone: window.timezone },
+          principal.userId,
+          { employeeId, fromAt: body.fromAt, toAt: body.toAt, reason, description },
+          extra,
+          {
+            requestTypeLabel: 'Đơn vắng mặt',
+            afterCreate: onBehalf
+              ? (created) =>
+                  markOnBehalf(db, created, {
+                    tenantId,
+                    table: 'absence_requests',
+                    kind: 'absence',
+                    employeeId,
+                    actorUserId: principal.userId,
+                    reason: onBehalf.reason,
+                  })
+              : undefined,
+          },
         );
-        const inserted = await db.query(
-          `INSERT INTO hrm_schema.absence_requests
-             (tenant_id, employee_id, work_date, from_at, to_at, duration_minutes, reason_id, reason_name, reason,
-              paid, counts_as_work, status, submitted_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'PENDING',$12) RETURNING *`,
-          [
-            tenantId,
-            employeeId,
-            window.workDate,
-            fromAt,
-            toAt,
-            window.durationMinutes,
-            reason.id,
-            reason.name,
-            descriptionColumn(description),
-            reason.paid,
-            reason.paid,
-            principal.userId,
-          ],
-        );
-        return onBehalf
-          ? markOnBehalf(db, inserted.rows[0], {
-              tenantId,
-              table: 'absence_requests',
-              kind: 'absence',
-              employeeId,
-              actorUserId: principal.userId,
-              reason: onBehalf.reason,
-            })
-          : inserted.rows[0];
       },
     );
     return {
@@ -181,14 +171,18 @@ export class HrmAbsenceController {
       applied,
     );
     const filterParams = [tenantId, employeeScopeParam({ employeeId, employeeIds: branchEmployeeIds }), status || null, ...approvalScope.params, ...progress.params, ...range.params];
+    // Người duyệt chỉ thấy khoảng chính của đơn nhiều khoảng; duyệt khoảng chính là duyệt cả nhóm.
+    const hideFollowers = forApproval === '1' ? 'AND (group_id IS NULL OR group_id = id)' : '';
     const whereSql = `tenant_id = $1
          AND ($2::uuid[] IS NULL OR employee_id = ANY($2::uuid[]))
          AND ($3::text IS NULL OR status = $3)
+         ${hideFollowers}
          AND ${approvalScope.sql}
          AND ${progress.sql}
          AND ${range.sql}`;
     const res = await pool.query(
-      `SELECT * FROM hrm_schema.absence_requests
+      `SELECT absence_requests.*, ${absenceGroupRangesSql('absence_requests')}
+         FROM hrm_schema.absence_requests
        WHERE ${whereSql}
        ORDER BY ${appliedRangeOrder('absence_requests', 'work_date DESC, from_at DESC', applied)}${applied.limit ? ` LIMIT ${applied.limit}` : ''}`,
       filterParams,
@@ -214,7 +208,7 @@ export class HrmAbsenceController {
     // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
     const gate = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'absence');
     if (gate.partial) return gate.partial;
-    const row = await gate.run(() => hrmTransaction(pool, (db) => approveAbsence(db, tenantId, principal.userId, id)));
+    const row = await gate.run(() => hrmTransaction(pool, (db) => approveAbsenceGroup(db, tenantId, principal.userId, id)));
     return { data: mapAbsence(row) };
   }
 
@@ -224,14 +218,17 @@ export class HrmAbsenceController {
     const { pool, tenantId, principal } = await this.ctx.approverContext(req, 'hrm.request.approve', 'absence', id);
     await this.approvals.assertCanDecide({ pool, tenantId, principal }, id, 'absence', 'reject');
     const note = rejectionNote(reason);
-    const res = await hrmTransaction(pool, (db) =>
-      db.query(
+    const res = await hrmTransaction(pool, async (db) => {
+      const result = await db.query(
         `UPDATE hrm_schema.absence_requests
             SET status='REJECTED', approved_by=$3, rejection_reason=$4, updated_at=now()
           WHERE tenant_id=$1 AND id=$2 AND status='PENDING' RETURNING *`,
         [tenantId, id, principal.userId, note],
-      ),
-    );
+      );
+      // Đơn nhiều khoảng: từ chối khoảng chính thì các khoảng còn chờ cùng nhóm cũng bị từ chối.
+      if (result.rowCount) await cascadeAbsenceGroupStatus(db, tenantId, principal.userId, id, 'REJECTED', note);
+      return result;
+    });
     if (res.rows.length === 0)
       await throwWhyNotRejectable(pool, 'absence_requests', tenantId, id, ABSENCE_NOT_FOUND);
     return { data: mapAbsence(res.rows[0]), meta: { requestId: req.headers['x-request-id'] as string } };
@@ -242,13 +239,16 @@ export class HrmAbsenceController {
   async cancel(@Req() req: Request, @Param('id') id: string) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.request.approve');
     await this.approvals.assertCanDecide({ pool, tenantId, principal }, id, 'absence', 'cancel');
-    const res = await hrmTransaction(pool, (db) =>
-      db.query(
+    const res = await hrmTransaction(pool, async (db) => {
+      const result = await db.query(
         `UPDATE hrm_schema.absence_requests SET status='CANCELLED', updated_at=now()
           WHERE tenant_id=$1 AND id=$2 AND status='PENDING' RETURNING *`,
         [tenantId, id],
-      ),
-    );
+      );
+      // Đơn nhiều khoảng: hủy khoảng chính thì các khoảng còn chờ cùng nhóm cũng bị hủy.
+      if (result.rowCount) await cascadeAbsenceGroupStatus(db, tenantId, principal.userId, id, 'CANCELLED');
+      return result;
+    });
     if (res.rows.length === 0)
       throw new BadRequestException({
         code: 'HRM_ABSENCE_CANNOT_CANCEL',
@@ -269,7 +269,8 @@ export class HrmAbsenceController {
         ? { sql: 'employee_id = $3', params: [employeeId] as unknown[] }
         : await this.approvals.listFilter({ pool, tenantId, principal }, 'absence', 'absence_requests', 3);
     const res = await pool.query(
-      `SELECT * FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND id=$2 AND ${scope.sql}`,
+      `SELECT absence_requests.*, ${absenceGroupRangesSql('absence_requests')}
+         FROM hrm_schema.absence_requests WHERE tenant_id=$1 AND id=$2 AND ${scope.sql}`,
       [tenantId, id, ...scope.params],
     );
     if (!res.rows[0]) throw new NotFoundException(ABSENCE_NOT_FOUND);

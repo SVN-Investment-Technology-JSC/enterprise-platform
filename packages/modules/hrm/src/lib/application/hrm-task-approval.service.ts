@@ -317,7 +317,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            FROM hrm_schema.absence_requests ab
            LEFT JOIN hrm_schema.employee_directory ed ON ed.employee_id = ab.employee_id
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = ab.tenant_id AND pl.request_kind = 'absence' AND pl.request_id = ab.id
-          WHERE ab.tenant_id = $1 AND ab.status = 'PENDING' AND ${scope.sql}
+          WHERE ab.tenant_id = $1 AND ab.status = 'PENDING' AND (ab.group_id IS NULL OR ab.group_id = ab.id) AND ${scope.sql}
           ORDER BY ab.created_at DESC LIMIT $${scope.params.length + 2}`,
         [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );

@@ -39,7 +39,7 @@ export interface ApprovalCountsResult extends ApprovalTabCounts {
 /** Loại đơn có màn Duyệt đơn (các loại đã ẩn khỏi giao diện không đếm). */
 export const APPROVAL_COUNT_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'business_trip', 'correction', 'absence', 'custom'];
 
-const GROUPED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot'];
+const GROUPED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'absence'];
 
 const VI_FROM = 'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ';
 const VI_TO = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';

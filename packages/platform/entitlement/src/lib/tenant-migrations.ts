@@ -829,6 +829,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0113-hrm-contract-amendments',
       path: 'tenant/hrm/0113-hrm-contract-amendments.sql',
     },
+    {
+      version: '0114-hrm-absence-request-groups',
+      path: 'tenant/hrm/0114-hrm-absence-request-groups.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

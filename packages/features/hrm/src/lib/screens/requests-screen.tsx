@@ -110,7 +110,7 @@ import {
   type RequestFormInitial,
   type RequestKind,
 } from '../ui/create-request-form';
-import { absencePresetFromQuery, correctionPresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
+import { absenceGroupSummary, absencePresetFromQuery, correctionPresetFromQuery, absenceRangeLength, absenceTimeOf, absenceTreatmentLabel } from '../absence-model';
 import { isHiddenRequestKind, requestShareLinks, splitEmployeeLabel } from '../hrm-approval-kinds';
 import { leaveBalancesOf, type LeaveTypeItem, type ShiftItem } from '../request-form-model';
 import { TripDayLinesPanel } from '../ui/trip-day-lines-panel';
@@ -974,6 +974,9 @@ export default function RequestsPage() {
       if (absenceRes?.ok) {
         const payload = await absenceRes.json();
         for (const item of payload.data || []) {
+          // Đơn nhiều khoảng: chỉ hiện khoảng chính; các khoảng bổ sung được duyệt, từ chối, hủy cùng khoảng chính.
+          if (isLeaveGroupFollower(item)) continue;
+          const group = absenceGroupSummary(item);
           const isApproved = item.status === 'APPROVED';
           const wfStatus = isApproved
             ? 'APPROVED'
@@ -998,8 +1001,12 @@ export default function RequestsPage() {
             createdAt: item.createdAt ? formatDateTime(item.createdAt) : '----',
             rawCreatedAt: item.createdAt,
             createdTimeMs: item.createdAt ? new Date(item.createdAt).getTime() : 0,
-            effectiveDate: item.workDate ? `${formatDate(item.workDate)} ${from} - ${to}` : '----',
-            duration: `${absenceRangeLength(Number(item.durationMinutes) || 0)} · ${absenceTreatmentLabel(item)}`,
+            effectiveDate: group
+              ? group.periods.join('\n')
+              : item.workDate
+                ? `${formatDate(item.workDate)} ${from} - ${to}`
+                : '----',
+            duration: `${absenceRangeLength(group ? group.totalMinutes : Number(item.durationMinutes) || 0)}${group ? ` (${group.count} khoảng)` : ''} · ${absenceTreatmentLabel(item)}`,
             ...requestReasonView(item),
             approver: approverFallbackLabel(item.approvedBy, wfStatus === 'PENDING_APPROVAL', nameLookup),
             workflowStatus: wfStatus,

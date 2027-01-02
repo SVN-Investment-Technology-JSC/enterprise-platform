@@ -1,3 +1,4 @@
+import { cascadeAbsenceGroupStatus } from './hrm-absence.js';
 import { cascadeOvertimeGroupStatus } from './hrm-overtime.js';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
@@ -74,6 +75,8 @@ export async function supersedeRequest(
     ]);
     // Đơn làm thêm nhiều khoảng: các khoảng còn chờ cùng nhóm cũng phải hủy, tránh để lại khoảng mồ côi.
     if (input.kind === 'ot') await cascadeOvertimeGroupStatus(db, input.tenantId, input.actorId, replacement.id, 'CANCELLED');
+    // Đơn vắng mặt nhiều khoảng: như trên.
+    if (input.kind === 'absence') await cascadeAbsenceGroupStatus(db, input.tenantId, input.actorId, replacement.id, 'CANCELLED');
   }
 }
 

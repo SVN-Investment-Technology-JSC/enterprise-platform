@@ -114,6 +114,8 @@ const LEAVE_ONLY_FIELDS: readonly string[] = ['duration', 'groupCount', 'startTi
  * bảng các khoảng, sáng hôm sau).
  */
 export function detailFieldsOf(kind: string): Record<string, string> {
+  // Đơn vắng mặt nhiều khoảng: số khoảng thay cho số khoản nghỉ.
+  if (kind === 'ABSENCE') return { ...detailFields, groupCount: 'Số khoảng vắng' };
   if (kind !== 'OT') return detailFields;
   return Object.fromEntries(Object.entries(detailFields).filter(([key]) => !LEAVE_ONLY_FIELDS.includes(key)));
 }

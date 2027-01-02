@@ -3,6 +3,10 @@
  * (docs/hrm-don-vang-mat.md); ở đây chỉ báo sớm để người dùng sửa ngay.
  */
 
+import type { HrmAbsenceGroupRange } from '@enterprise-platform/contracts-hrm';
+import { firstOverlap, rangeLabel } from './request-ranges';
+import { formatRequestPeriod } from './request-time-format';
+
 /** Hai cách tính của một lý do vắng mặt: có lương (đã tính công, không trừ) hoặc không lương (trừ khỏi công và lương). */
 export type AbsenceTreatment = 'PAID' | 'UNPAID';
 
@@ -91,6 +95,27 @@ export function absenceRangeText(from: string, to: string): string {
   return `${from} – ${to} (${absenceRangeLength(b - a)})`;
 }
 
+/** Một khoảng vắng: ngày, từ giờ, đến giờ ("HH:mm"). */
+export interface AbsenceWindowInput {
+  readonly date: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Khoảng vắng bổ sung của đơn nhiều khoảng; `shift` là ca của ngày đó (null khi chưa biết). */
+export interface AbsenceExtraRange extends AbsenceWindowInput {
+  readonly id: string;
+  readonly shift: AbsenceShiftHours | null;
+}
+
+/** Khoảng vắng thành cặp "từ ngày giờ đến ngày giờ" (`YYYY-MM-DDTHH:mm`, giờ địa phương của tenant). */
+export function absenceRangeAt(window: AbsenceWindowInput): { fromAt: string; toAt: string } {
+  return {
+    fromAt: `${window.date}T${window.from}`,
+    toAt: `${absenceEndDate(window.date, window.from, window.to)}T${window.to}`,
+  };
+}
+
 /** Thân gửi POST /absence-requests: giờ địa phương theo múi giờ của tenant (máy chủ hiểu như vậy khi không có múi giờ). */
 export function absencePayload(input: {
   employeeId: string;
@@ -100,16 +125,64 @@ export function absencePayload(input: {
   reasonId: string;
   description: string;
   onBehalfReason?: string;
+  /** Các khoảng vắng bổ sung: gửi cùng khoảng chính thành MỘT đơn nhiều khoảng. */
+  extras?: readonly AbsenceWindowInput[];
 }): Record<string, unknown> {
   const description = input.description.trim();
   const onBehalf = input.onBehalfReason?.trim();
   return {
     employeeId: input.employeeId,
-    fromAt: `${input.date}T${input.from}`,
-    toAt: `${absenceEndDate(input.date, input.from, input.to)}T${input.to}`,
+    ...absenceRangeAt(input),
     reasonId: input.reasonId,
     ...(description ? { description } : {}),
     ...(onBehalf ? { onBehalfReason: onBehalf } : {}),
+    ...(input.extras?.length ? { extraRanges: input.extras.map(absenceRangeAt) } : {}),
+  };
+}
+
+/** Khoảng gợi ý kế tiếp: ngày liền sau khoảng cuối, cùng giờ đi và giờ về (ca của ngày đó do người dùng chỉnh lại). */
+export function nextAbsenceWindow(last: AbsenceWindowInput): AbsenceWindowInput {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(last.date)) return { date: '', from: last.from, to: last.to };
+  const next = new Date(`${last.date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return { date: next.toISOString().slice(0, 10), from: last.from, to: last.to };
+}
+
+/**
+ * Lỗi của các khoảng vắng bổ sung trước khi gửi (tiếng Việt, kèm tên khoảng) hoặc null nếu hợp lệ. Khoảng chính do form chính
+ * kiểm tra; ở đây kiểm tra từng khoảng bổ sung theo ca của ngày đó và chồng giờ giữa mọi khoảng.
+ */
+export function absenceExtrasProblem(
+  main: AbsenceWindowInput,
+  extras: readonly AbsenceExtraRange[],
+): { title: string; message: string } | null {
+  for (const [i, extra] of extras.entries()) {
+    const label = rangeLabel(i + 1, 'absence');
+    const problem = absenceWindowProblem(extra.date, extra.from, extra.to, extra.shift);
+    if (problem) return { title: `${label} chưa hợp lệ`, message: `${label}: ${problem}` };
+  }
+  const clash = firstOverlap([main, ...extras].map(absenceRangeAt));
+  if (clash)
+    return {
+      title: `${rangeLabel(clash[0], 'absence')} trùng thời gian`,
+      message: `${rangeLabel(clash[0], 'absence')} và ${rangeLabel(clash[1], 'absence')} trùng thời gian; mỗi thời điểm chỉ thuộc một khoảng.`,
+    };
+  return null;
+}
+
+/**
+ * Tóm tắt đơn vắng mặt nhiều khoảng từ khoảng chính: thời gian từng khoảng và tổng số phút. Đơn một khoảng hoặc dòng không phải
+ * khoảng chính trả null.
+ */
+export function absenceGroupSummary(r: object): { count: number; periods: string[]; totalMinutes: number } | null {
+  const value = (r as { groupRanges?: unknown }).groupRanges;
+  const ranges = Array.isArray(value) ? (value as readonly HrmAbsenceGroupRange[]) : [];
+  // Khoảng nghỉ và làm thêm giờ cũng có `groupRanges` nhưng không có `durationMinutes`: không phải đơn vắng mặt nhiều khoảng.
+  if (ranges.length < 2 || !ranges.every((g) => typeof g.durationMinutes === 'number')) return null;
+  return {
+    count: ranges.length,
+    periods: ranges.map((g) => formatRequestPeriod(g)),
+    totalMinutes: ranges.reduce((n, g) => n + (Number(g.durationMinutes) || 0), 0),
   };
 }
 
